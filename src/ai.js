@@ -34,19 +34,54 @@ async function aiConfig(db, orgId, env=process.env) {
     monthly_budget_sar: Number(s.ai_monthly_budget_sar || 20),
     price_in_per_1m_sar: s.ai_price_in_per_1m_sar === '' || s.ai_price_in_per_1m_sar == null ? null : Number(s.ai_price_in_per_1m_sar),
     price_out_per_1m_sar: s.ai_price_out_per_1m_sar === '' || s.ai_price_out_per_1m_sar == null ? null : Number(s.ai_price_out_per_1m_sar),
+    daily_request_limit: Math.max(0, Number(s.ai_daily_request_limit || 0)),
     share_customer_data: s.ai_share_customer_data === '1',
     timeout_ms: Math.min(Math.max(Number(env.ADRA_AI_TIMEOUT_MS || 30000), 1000), 120000),
   };
 }
+/** Groq free preset, verified against GroqDocs 2026-12-20: model
+ * qwen/qwen3.8-27b, OpenAI-compatible base https://api.groq.com/openai/v1,
+ * published limits 10 RPM / 100 RPD / 8K TPM / 200K TPD (exact org limits
+ * may differ; see console limits page). Internal cap 90/day leaves margin.
+ * Token prices are 0 ONLY within the free plan; upgrading the Groq plan
+ * requires updating prices/budget here. No key is created or stored. */
+const GROQ_FREE_PRESET = {
+  ai_enabled:'1', ai_provider:'groq', ai_model:'qwen/qwen3.8-27b',
+  ai_base_url:'https://api.groq.com/openai/v1',
+  ai_monthly_budget_sar:'0', ai_price_in_per_1m_sar:'0', ai_price_out_per_1m_sar:'0',
+  ai_daily_request_limit:'90',
+};
+const GROQ_FREE_LIMITS_AR = 'حدود Groq المجانية المنشورة للنموذج: 10 طلبات/دقيقة، 100 طلب/يوم، 8 آلاف توكن/دقيقة، 200 ألف توكن/يوم (قد تختلف حدود منظمتك؛ تحقق من صفحة Limits في Groq). حد أدرى الداخلي 90 طلباً/يوم بهامش أمان، والأسعار صفرية ضمن الخطة المجانية فقط.';
+const GROQ_KEY_STEPS_AR = [
+  'أنشئ حساباً مجانياً في Groq Console ثم افتح API Keys وأنشئ مفتاحاً جديداً.',
+  'في Vercel افتح مشروع adraone ثم Settings ثم Environment Variables وأضف ADRA_AI_API_KEY بقيمة المفتاح في Production، دون إرساله في المحادثة أو إدخاله في واجهة أدرى.',
+  'أعد نشر المشروع (Redeploy) ثم اضغط «اختبار اتصال الذكاء» في إعدادات أدرى.',
+];
+async function applyGroqFreePreset(db, user, env=process.env) {
+  if (user.role !== 'owner') throw err('إعداد Groq المجاني للإدارة العليا فقط','FORBIDDEN');
+  await ops.setSettings(db, user, { ...GROQ_FREE_PRESET });
+  await audit(db, { orgId:user.org_id, userId:user.id, action:'ai.preset.groq_free',
+    details:{ model:GROQ_FREE_PRESET.ai_model, daily_request_limit:90 } });
+  return { ok:true, preset:{ ...GROQ_FREE_PRESET }, limits_ar:GROQ_FREE_LIMITS_AR,
+    key_steps_ar:GROQ_KEY_STEPS_AR, status: await aiStatus(db, user, env),
+    note:'طُبّق إعداد Groq المجاني. لا يزال يلزم مفتاحك في Vercel باسم ADRA_AI_API_KEY لتفعيل النموذج؛ حتى ذلك يعمل المساعد الحتمي موسوماً.' };
+}
+async function todayAiUsage(db, orgId) {
+  const day = new Date().toISOString().slice(0,10); // UTC day, provider-style reset
+  const row = await db.prepare(`SELECT COUNT(*) c, COALESCE(SUM(quantity),0) q FROM cost_events
+    WHERE org_id=? AND provider LIKE 'ai:%' AND kind='api_calls' AND substr(created_at,1,10)=?`).get(orgId, day);
+  return { day, requests_today: Number(row.c)||0 };
+}
 async function monthSpend(db, orgId) {
   const month = mv.today().slice(0,7);
   const row = await db.prepare(`SELECT COALESCE(SUM(cost_sar),0) c, COALESCE(SUM(quantity),0) q
-    FROM cost_events WHERE org_id=? AND provider LIKE 'ai:%' AND substr(created_at,1,7)=?`).get(orgId, month);
+    FROM cost_events WHERE org_id=? AND provider LIKE 'ai:%' AND kind='tokens' AND substr(created_at,1,7)=?`).get(orgId, month);
   return { month, spent_sar: r4(row.c), tokens: Number(row.q)||0 };
 }
 async function aiStatus(db, user, env=process.env) {
   const cfg = await aiConfig(db, user.org_id, env);
   const spend = await monthSpend(db, user.org_id);
+  const today = await todayAiUsage(db, user.org_id);
   const ready = cfg.enabled && cfg.has_key && !!cfg.model;
   return { enabled: cfg.enabled, provider: cfg.provider, model: cfg.model || null,
     base_url: cfg.base_url, has_key: cfg.has_key, ready,
@@ -55,6 +90,9 @@ async function aiStatus(db, user, env=process.env) {
       : 'وضع بلا نموذج لغوي: يعمل المساعد الحتمي من بيانات أدرى فقط حتى ضبط مفتاح ونموذج في الخادم',
     monthly_budget_sar: cfg.monthly_budget_sar, ...spend,
     budget_left_sar: r4(cfg.monthly_budget_sar - spend.spent_sar),
+    daily_request_limit: cfg.daily_request_limit, ...today,
+    groq_free_preset: cfg.provider==='groq' && cfg.model===GROQ_FREE_PRESET.ai_model
+      ? { limits_ar:GROQ_FREE_LIMITS_AR, key_steps_ar:GROQ_KEY_STEPS_AR } : null,
     share_customer_data: cfg.share_customer_data,
     note: 'المفتاح يُضبط في متغيرات بيئة الخادم ADRA_AI_API_KEY فقط، ولا يظهر في الواجهة أو الكود.' };
 }
@@ -202,7 +240,13 @@ async function callProvider(cfg, messages, fetchImpl) {
     });
     const text = await res.text();
     let data = null; try { data = JSON.parse(text); } catch(e) {}
-    if (!res.ok) throw err(`مزود الذكاء رد ${res.status}: ${(data?.error?.message||text||'').slice(0,200)}`, 'AI_PROVIDER');
+    if (!res.ok) {
+      if (res.status === 429) {
+        const retry = res.headers?.get?.('retry-after');
+        throw err('بلغت حد معدل مزود الذكاء (429)؛ انتظر' + (retry ? ` نحو ${retry} ثانية` : ' قليلاً') + ' ثم جرّب مجدداً', 'AI_RATE_LIMIT');
+      }
+      throw err(`مزود الذكاء رد ${res.status}: ${(data?.error?.message||text||'').slice(0,200)}`, 'AI_PROVIDER');
+    }
     if (!data?.choices?.[0]?.message) throw err('رد مزود الذكاء غير مفهوم', 'AI_PROVIDER');
     return data;
   } catch (e) {
@@ -221,14 +265,18 @@ async function chatAI(db, user, rawMessage, { env=process.env, fetchImpl=globalT
   if (user.role === 'courier') throw err('المساعد الذكي للإدارة ومشرفي الفروع ومستلمي الطلبات والمحاسب','FORBIDDEN');
   const cfg = await aiConfig(db, user.org_id, env);
   const spend = await monthSpend(db, user.org_id);
-  const overBudget = cfg.monthly_budget_sar > 0 && spend.spent_sar >= cfg.monthly_budget_sar;
+  const overBudget = cfg.monthly_budget_sar > 0 ? spend.spent_sar >= cfg.monthly_budget_sar
+    : spend.spent_sar > 0; // budget 0 = zero-spend (free preset); cost 0 stays allowed
+  const today = await todayAiUsage(db, user.org_id);
+  const overDaily = cfg.daily_request_limit > 0 && today.requests_today >= cfg.daily_request_limit;
   await audit(db, { orgId:user.org_id, userId:user.id, action:'ai.chat',
     details:{ chars:message.length, provider:cfg.provider, model:cfg.model||null,
-      mode: cfg.enabled && cfg.has_key && cfg.model && !overBudget ? 'llm' : 'deterministic-no-llm' } });
-  if (!cfg.enabled || !cfg.has_key || !cfg.model || overBudget) {
+      mode: cfg.enabled && cfg.has_key && cfg.model && !overBudget && !overDaily ? 'llm' : 'deterministic-no-llm' } });
+  if (!cfg.enabled || !cfg.has_key || !cfg.model || overBudget || overDaily) {
     const { runAgent } = require('./agents'); // lazy: agents may require ai later
     const det = await runAgent(db, user, message);
     const why = !cfg.enabled ? 'الذكاء اللغوي موقوف من الإعدادات'
+      : overDaily ? `بلغ حد طلبات الذكاء اليومي الداخلي ${cfg.daily_request_limit} طلباً (المستخدم اليوم ${today.requests_today})؛ يتجدد غداً`
       : overBudget ? `تجاوز حد إنفاق الشهر ${cfg.monthly_budget_sar} ر.س (المصروف ${spend.spent_sar})`
       : 'لا مفتاح مزود أو نموذج مضبوط في الخادم بعد';
     return { ...det, mode:'deterministic-no-llm',
@@ -237,8 +285,11 @@ async function chatAI(db, user, rawMessage, { env=process.env, fetchImpl=globalT
   }
   const messages = [ { role:'system', content:SYSTEM_AR }, { role:'user', content:message } ];
   let inTok = 0, outTok = 0, answer = null; const toolsUsed = [];
+  try {
   for (let round = 0; round < 4; round++) {
     const data = await callProvider(cfg, messages, fetchImpl);
+    await recordCost(db, { orgId:user.org_id, agent:'AI', kind:'api_calls',
+      quantity:1, costSar:0, provider:`ai:${cfg.provider}:${cfg.model}` });
     inTok += Number(data.usage?.prompt_tokens)||0;
     outTok += Number(data.usage?.completion_tokens)||0;
     const msg = data.choices[0].message;
@@ -255,6 +306,15 @@ async function chatAI(db, user, rawMessage, { env=process.env, fetchImpl=globalT
       messages.push({ role:'tool', tool_call_id: call.id,
         content: JSON.stringify(result).slice(0,12000) });
     }
+  }
+  } catch (e) {
+    if (e.code !== 'AI_RATE_LIMIT') throw e;
+    await audit(db, { orgId:user.org_id, userId:user.id, action:'ai.rate_limit', details:{ provider:cfg.provider } });
+    const { runAgent } = require('./agents');
+    const det = await runAgent(db, user, message);
+    return { ...det, mode:'deterministic-no-llm',
+      mode_ar:`وضع بلا نموذج لغوي (${e.message}) — إجابة المساعد الحتمي من بيانات أدرى`,
+      answer_ar: det.answer_ar, usage:null, cost_sar:0, rate_limited:true };
   }
   if (!answer) answer = 'تعذر إكمال الإجابة بعد استدعاء الأدوات؛ جرّب سؤالاً أضيق.';
   const cost = (cfg.price_in_per_1m_sar != null && cfg.price_out_per_1m_sar != null)
@@ -282,6 +342,7 @@ async function testConnection(db, user, { env=process.env, fetchImpl=globalThis.
   try {
     const data = await callProvider(cfg,
       [{ role:'user', content:'رد بكلمة: جاهز' }], fetchImpl);
+    await recordCost(db, { orgId:user.org_id, agent:'AI', kind:'api_calls', quantity:1, costSar:0, provider:`ai:${cfg.provider}:${cfg.model}` });
     await audit(db, { orgId:user.org_id, userId:user.id, action:'ai.test', details:{ ok:true, model:cfg.model } });
     return { ok:true, ...status, reply: sanitize(data.choices[0].message.content).slice(0,80),
       usage: data.usage || null, note:'الاتصال بالمزود ناجح دون كشف المفتاح' };
@@ -291,5 +352,5 @@ async function testConnection(db, user, { env=process.env, fetchImpl=globalThis.
   }
 }
 
-module.exports = { aiConfig, aiStatus, chatAI, testConnection, executeTool,
+module.exports = { aiConfig, aiStatus, chatAI, testConnection, executeTool, applyGroqFreePreset, GROQ_FREE_PRESET, GROQ_FREE_LIMITS_AR, GROQ_KEY_STEPS_AR,
   searchRecords, dailySummary, sanitize, TOOL_DEFS };

@@ -33,7 +33,7 @@ const DEFAULT_SETTINGS = { close_time:'23:00', escalation_minutes:'60', waste_li
   // AI layer (2026-12-20): key NEVER here — server env ADRA_AI_API_KEY only.
   ai_enabled:'1', ai_provider:'openai-compatible', ai_model:'', ai_base_url:'',
   ai_monthly_budget_sar:'20', ai_price_in_per_1m_sar:'', ai_price_out_per_1m_sar:'',
-  ai_share_customer_data:'0' };
+  ai_daily_request_limit:'0', ai_share_customer_data:'0' };
 async function getSettings(db, orgId) {
   const rows = await db.prepare('SELECT key,value FROM settings WHERE org_id=?').all(orgId);
   const settings = { ...DEFAULT_SETTINGS, ...Object.fromEntries(rows.map(r=>[r.key,r.value])) };
@@ -65,6 +65,7 @@ async function setSettings(db, user, patch={}) {
     if (k==='theme_default' && v && !['dark','light'].includes(v)) throw err('المظهر الافتراضي: dark أو light');
     if (k==='alerts_enabled' && v && !['0','1'].includes(v)) throw err('تفعيل التنبيهات: 0 أو 1');
     if (['ai_enabled','ai_share_customer_data'].includes(k) && v && !['0','1'].includes(v)) throw err('قيمة تفعيل الذكاء: 0 أو 1');
+    if (k==='ai_daily_request_limit' && (!Number.isInteger(Number(v))||Number(v)<0)) throw err('حد طلبات الذكاء اليومي عدد صحيح غير سالب (0 = بلا حد داخلي)');
     if (k==='ai_monthly_budget_sar' && (!Number.isFinite(Number(v))||Number(v)<0)) throw err('حد إنفاق الذكاء رقم غير سالب');
     if (['ai_price_in_per_1m_sar','ai_price_out_per_1m_sar'].includes(k) && v!=='' && (!Number.isFinite(Number(v))||Number(v)<0)) throw err('سعر التوكن رقم غير سالب أو فارغ');
     if (k==='ai_base_url' && v && !/^https:\/\//.test(v) && !/^http:\/\/(localhost|127\.0\.0\.1)/.test(v)) throw err('رابط مزود الذكاء يجب أن يكون https (أو localhost للنموذج المحلي)');

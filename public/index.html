@@ -357,7 +357,9 @@
     <label>سعر مليون توكن إدخال ر.س (فارغ = غير محسوب)<input id="setAiPriceIn" type="number" min="0" step="any"></label>
     <label>سعر مليون توكن إخراج ر.س<input id="setAiPriceOut" type="number" min="0" step="any"></label>
     <label>مشاركة بيانات العملاء مع المزود<select id="setAiShare"><option value="0">لا — تُحذف من الأدوات (الافتراضي)</option><option value="1">نعم — بحد لازم وبقرار الإدارة</option></select></label>
-    <div class="row wrap"><button type="button" id="aiTestBtn">اختبار اتصال الذكاء</button></div>
+    <label>حد طلبات الذكاء اليومي الداخلي (0 = بلا حد)<input id="setAiDaily" type="number" min="0" step="1"></label>
+    <div class="row wrap"><button type="button" id="aiGroqPresetBtn">تجهيز Groq المجاني بضغطة واحدة</button><button type="button" id="aiTestBtn">اختبار اتصال الذكاء</button></div>
+    <p class="hint" id="aiGroqHelp">إعداد Groq المجاني: نموذج qwen/qwen3.8-27b عبر https://api.groq.com/openai/v1، أسعار صفرية ضمن الخطة المجانية فقط، وحد داخلي 90 طلباً/يوم. حدود Groq المنشورة: 10 طلبات/دقيقة، 100/يوم، 8 آلاف توكن/دقيقة، 200 ألف/يوم، وقد تختلف حدود منظمتك. لتفعيل المفتاح: 1) أنشئ مفتاحاً مجانياً من Groq Console ← API Keys. 2) ضعه بنفسك في Vercel ← مشروع adraone ← Settings ← Environment Variables باسم ADRA_AI_API_KEY في Production، دون إرساله في المحادثة أو إدخاله هنا. 3) أعد النشر Redeploy ثم اضغط اختبار اتصال الذكاء.</p>
     <p class="hint">بلا مفتاح يعمل المساعد الحتمي موسوماً «وضع بلا نموذج لغوي». الإجراءات مقترحات معلقة باعتماد الإدارة، ولا وصول مباشر من النموذج لقاعدة البيانات.</p>
     <h4>المستخدمون والأدوار والنسخ والتصدير</h4>
     <p class="hint">إنشاء الموظفين والأدوار من قسم «النمو والتشغيل»، والمندوبين من أيقونة «المناديب». النسخ الاحتياطي والتصدير من «التقارير» والتصدير الأسبوعي من «النمو والتشغيل».</p>

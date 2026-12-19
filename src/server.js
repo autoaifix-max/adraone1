@@ -215,6 +215,8 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
         }
         if (url.pathname === '/api/ai/status' && req.method === 'GET')
           return send(res, 200, await ai.aiStatus(db, user, env), undefined, {}, env);
+        if (url.pathname === '/api/ai/preset/groq' && req.method === 'POST')
+          return send(res, 200, await ai.applyGroqFreePreset(db, user, env), undefined, {}, env);
         if (url.pathname === '/api/ai/test' && req.method === 'POST')
           return send(res, 200, await ai.testConnection(db, user, { env }), undefined, {}, env);
         if (url.pathname === '/api/ai/summary' && req.method === 'GET')

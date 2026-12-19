@@ -5,7 +5,7 @@ const $6 = id => document.getElementById(id);
 async function loadAiStatus(){
   try{
     const st = await api('/api/ai/status');
-    const txt = 'حالة الذكاء: '+st.mode_ar+' | إنفاق الشهر '+st.spent_sar+' من '+st.monthly_budget_sar+' ر.س';
+    const txt = 'حالة الذكاء: '+st.mode_ar+' | إنفاق الشهر '+st.spent_sar+' من '+st.monthly_budget_sar+' ر.س'+(st.daily_request_limit ? ' | طلبات اليوم '+st.requests_today+' من '+st.daily_request_limit : '');
     if($6('aiMode')) $6('aiMode').textContent = txt;
     if($6('aiStatus')) $6('aiStatus').textContent = txt+' | مفتاح مضبوط في الخادم: '+(st.has_key?'نعم':'لا');
     return st;
@@ -19,7 +19,7 @@ async function loadAiSettings(){
     set('setAiModel', s.ai_model || ''); set('setAiBase', s.ai_base_url || '');
     set('setAiBudget', s.ai_monthly_budget_sar || '20');
     set('setAiPriceIn', s.ai_price_in_per_1m_sar || ''); set('setAiPriceOut', s.ai_price_out_per_1m_sar || '');
-    set('setAiShare', s.ai_share_customer_data || '0');
+    set('setAiShare', s.ai_share_customer_data || '0'); set('setAiDaily', s.ai_daily_request_limit || '0');
     loadAiStatus();
   }catch(e){}
 }
@@ -39,6 +39,15 @@ if($6('aiTestBtn')) $6('aiTestBtn').onclick = async ()=>{
   }catch(e){ alert(e.message); }
   $6('aiTestBtn').disabled = false;
 };
+if($6('aiGroqPresetBtn')) $6('aiGroqPresetBtn').onclick = async ()=>{
+  $6('aiGroqPresetBtn').disabled = true;
+  try{
+    const r = await api('/api/ai/preset/groq', { method:'POST', body:'{}' });
+    await loadAiSettings();
+    alert(r.note + '\n\n' + r.limits_ar + '\n\nخطوات تفعيل المفتاح:\n' + r.key_steps_ar.map((x,i)=>(i+1)+') '+x).join('\n'));
+  }catch(e){ alert(e.message); }
+  $6('aiGroqPresetBtn').disabled = false;
+};
 /* Chain onto the existing settings save (app5 already chained app2). */
 const prevSetSave6 = $6('setSave')?.onclick;
 if($6('setSave')) $6('setSave').onclick = async ()=>{
@@ -50,7 +59,7 @@ if($6('setSave')) $6('setSave').onclick = async ()=>{
       ai_monthly_budget_sar:$6('setAiBudget').value,
       ai_price_in_per_1m_sar:$6('setAiPriceIn').value,
       ai_price_out_per_1m_sar:$6('setAiPriceOut').value,
-      ai_share_customer_data:$6('setAiShare').value })});
+      ai_daily_request_limit:$6('setAiDaily').value, ai_share_customer_data:$6('setAiShare').value })});
     loadAiStatus();
   }catch(e){ alert(e.message); }
 };

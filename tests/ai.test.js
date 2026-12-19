@@ -128,3 +128,42 @@ test('ai: provider error/timeout surface honestly; settings validation',async()=
   assert.equal(st.model,'local-test');
   await db.close();
 });
+
+test('ai: Groq free preset one-click, zero prices, daily cap, 429 fallback (mock only)',async()=>{
+  const {db,owner,mgrF}=await fixture();
+  await assert.rejects(()=>ai.applyGroqFreePreset(db,mgrF,{}),/العليا فقط/);
+  const r=await ai.applyGroqFreePreset(db,owner,{});
+  assert.equal(r.ok,true);
+  assert.equal(r.preset.ai_provider,'groq');
+  assert.equal(r.preset.ai_model,'qwen/qwen3.8-27b');
+  assert.equal(r.preset.ai_base_url,'https://api.groq.com/openai/v1');
+  assert.equal(r.preset.ai_monthly_budget_sar,'0');
+  assert.equal(r.preset.ai_price_in_per_1m_sar,'0');
+  assert.equal(r.preset.ai_daily_request_limit,'90');
+  assert.match(r.limits_ar,/100 طلب\/يوم/); assert.equal(r.key_steps_ar.length,3);
+  assert.match(r.key_steps_ar[1],/ADRA_AI_API_KEY/);
+  assert.equal(r.status.ready,false,'no key yet => deterministic, honestly');
+  assert.equal(r.status.daily_request_limit,90);
+  // With a mock key the preset model is used at zero cost and requests count.
+  const env={ADRA_AI_API_KEY:'test-only-mock-key'};
+  const fetchImpl=mockFetch([{role:'assistant',content:'جاهز من نموذج وهمي للاختبار.'}]);
+  const chat=await ai.chatAI(db,owner,'كيف الوضع اليوم؟',{env,fetchImpl});
+  assert.equal(chat.mode,'llm'); assert.equal(chat.cost_sar,0);
+  assert.equal(fetchImpl.seen[0].url,'https://api.groq.com/openai/v1/chat/completions');
+  assert.equal(fetchImpl.seen[0].body.model,'qwen/qwen3.8-27b');
+  const st=await ai.aiStatus(db,owner,env);
+  assert.equal(st.requests_today,1); assert.equal(st.spent_sar,0);
+  // 429 => Arabic rate-limit message + deterministic fallback, no throw.
+  const fetch429=async()=>({ok:false,status:429,headers:{get:()=>'30'},
+    text:async()=>JSON.stringify({error:{message:'rate limit (mock)'}})});
+  const limited=await ai.chatAI(db,owner,'كيف الوضع اليوم؟',{env,fetchImpl:fetch429});
+  assert.equal(limited.mode,'deterministic-no-llm'); assert.equal(limited.rate_limited,true);
+  assert.match(limited.mode_ar,/حد معدل/); assert.match(limited.answer_ar,/فعلية/);
+  // Daily internal cap reached => fallback without calling provider.
+  await ops.setSettings(db,owner,{ai_daily_request_limit:'1'});
+  const fetch2=mockFetch([{role:'assistant',content:'لن يُستدعى'}]);
+  const capped=await ai.chatAI(db,owner,'كيف الوضع اليوم؟',{env,fetchImpl:fetch2});
+  assert.equal(capped.mode,'deterministic-no-llm'); assert.match(capped.mode_ar,/حد طلبات الذكاء اليومي/);
+  assert.equal(fetch2.seen.length,0);
+  await db.close();
+});
