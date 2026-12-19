@@ -68,7 +68,8 @@ async function loadOrders(){ try{
   $2('orderList').innerHTML=rows.length?rows.map(o=>`<div class="line"><div>
     <b>${esc(o.code)}</b> <span class="badge">${esc(o.status_ar)}</span> <span class="badge">${esc(o.channel)}</span>
     <small>${esc(o.branch)} · ${esc(o.customer_name)} ${esc(o.customer_phone)}${o.customer_address?' · '+esc(o.customer_address):''}</small>
-    <small>${o.items.map(i=>`${esc(i.product_name)} ×${i.qty}`).join('، ')} · ${o.total_complete?o.total_sar+' ر.س':'الإجمالي يُؤكد'} · الدفع: عند التسليم${o.courier_name?' · المندوب: '+esc(o.courier_name):''}</small></div>
+    <small>${o.items.map(i=>`${esc(i.product_name)} ×${i.qty}`).join('، ')} · ${o.total_complete?o.total_sar+' ر.س':'الإجمالي يُؤكد'} · الدفع: عند التسليم${o.courier_name?' · المندوب: '+esc(o.courier_name):''}</small>
+    <small>${o.fulfillment==='delivery'?'توصيل'+(o.delivery_zone?' '+esc(o.delivery_zone):'')+(o.delivery_fee?' رسوم '+o.delivery_fee:' مجاني'):'استلام'}${o.scheduled_slot?' · فتحة '+esc(o.scheduled_slot.replace('T',' ')):''}${o.discount_sar?' · خصم '+o.discount_sar+(o.coupon_code?' ('+esc(o.coupon_code)+')':''):''}</small></div>
     <span>${o.status==='ready'?`<select id="ordCourier${o.id}"><option value="">اختر مندوباً</option>${couriers.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select>`:''}
     ${(NEXT[o.status]||[]).map(([s,label])=>`<button onclick="ordTransition(${o.id},'${s}')">${label}</button>`).join(' ')}</span></div>`).join('')
     :'<p>لا طلبات في هذه الحالة.</p>';
@@ -102,12 +103,22 @@ async function loadSettings(){ try{
   const s=await api2('/api/settings');
   $2('setClose').value=s.close_time; $2('setEsc').value=s.escalation_minutes;
   $2('setWaste').value=s.waste_limit_pct; $2('setWa').value=s.whatsapp_number||'';
+  $2('setFee').value=s.delivery_fee_default; $2('setMinOrder').value=s.delivery_min_order;
+  $2('setFreeOver').value=s.delivery_free_over; $2('setZones').value=s.delivery_zones_json||'';
+  $2('setOpen').value=s.open_time; $2('setSlotClose').value=s.close_time_slots;
+  $2('setSlotMin').value=s.slot_minutes; $2('setSlotCap').value=s.slot_capacity_per_branch;
+  $2('setStockH').value=s.stockout_threshold_hours;
   const w=await fetch('/api/whatsapp/status').then(r=>r.json());
   $2('waStatus').textContent='حالة واتساب: '+w.note;
 }catch(e){ $2('waStatus').textContent=e.message; } }
 $2('setSave').onclick=async()=>{ try{
   await api2('/api/settings',{method:'PUT',body:JSON.stringify({close_time:$2('setClose').value,
-    escalation_minutes:$2('setEsc').value,waste_limit_pct:$2('setWaste').value,whatsapp_number:$2('setWa').value})});
+    escalation_minutes:$2('setEsc').value,waste_limit_pct:$2('setWaste').value,whatsapp_number:$2('setWa').value,
+    delivery_fee_default:$2('setFee').value,delivery_min_order:$2('setMinOrder').value,
+    delivery_free_over:$2('setFreeOver').value,delivery_zones_json:$2('setZones').value,
+    open_time:$2('setOpen').value,close_time_slots:$2('setSlotClose').value,
+    slot_minutes:$2('setSlotMin').value,slot_capacity_per_branch:$2('setSlotCap').value,
+    stockout_threshold_hours:$2('setStockH').value})});
   alert('حُفظت الإعدادات'); loadSettings();
 }catch(e){ alert(e.message); } };
 /* day report share */

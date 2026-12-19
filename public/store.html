@@ -9,13 +9,35 @@
 <section class="card"><h2>المنتجات</h2><p id="storeNote" class="hint"></p>
 <div id="catalog" class="grid"></div></section>
 <section class="card"><h2>سلة الطلب</h2><div id="cart"></div>
+<label>طريقة الاستلام<select id="stFulfil"><option value="delivery">توصيل</option><option value="pickup">استلام من الفرع</option></select></label>
+<label>منطقة التوصيل<select id="stZone"></select></label>
+<p id="deliveryNote" class="hint"></p>
 <label>فرع التنفيذ<select id="stBranch"></select></label>
+<p id="branchSuggest" class="hint"></p>
+<label>فتحة الاستلام/التوصيل (اختياري)<select id="stSlot"><option value="">أقرب وقت ممكن</option></select></label>
 <label>الاسم<input id="stName" autocomplete="name"></label>
 <label>رقم الجوال<input id="stPhone" inputmode="tel" autocomplete="tel"></label>
 <label>العنوان (للتوصيل)<input id="stAddr" autocomplete="street-address"></label>
+<div class="row wrap"><label>كوبون خصم<input id="stCoupon" placeholder="اختياري"></label>
+<button id="couponBtn" type="button">تحقق من الكوبون</button></div>
+<p id="couponOut" class="hint"></p>
+<label>استبدال نقاط ولاء (نقطة = 1 ر.س، حد 20% من الأصناف)<input id="stPoints" type="number" min="0" value="0" inputmode="numeric"></label>
 <label>ملاحظة<input id="stNote"></label>
 <button id="stOrder" class="big">إرسال الطلب</button>
 <p id="stOut" class="hint"></p></section>
+<section class="card"><h2>طلباتي: إعادة طلب وعناوين ونقاط</h2>
+<p class="hint">التعريف برقم الجوال + رمز تتبع طلب سابق (لا كلمة مرور). حدّ هذا التحقق: من يملك رابط تتبع قديماً يرى العناوين والنقاط؛ رمز تحقق جوال ينتظر ربط واتساب الرسمي.</p>
+<div class="row wrap"><label>رقم الجوال<input id="pfPhone" inputmode="tel"></label>
+<label>رمز تتبع طلب سابق<input id="pfToken"></label>
+<button id="pfBtn" type="button">عرض حسابي</button></div>
+<div id="pfOut"></div></section>
+<section class="card"><h2>تقييم طلب بعد التسليم</h2>
+<div class="row wrap"><label>رقم الطلب<input id="fbCode" placeholder="AD-XXXXXX"></label>
+<label>رمز التقييم<input id="fbToken"></label>
+<label>التقييم<select id="fbRating"><option value="">—</option><option>5</option><option>4</option><option>3</option><option>2</option><option>1</option></select></label></div>
+<label>شكوى أو ملاحظة (اختياري)<input id="fbComplaint"></label>
+<button id="fbBtn" type="button">إرسال التقييم/الشكوى</button>
+<p id="fbOut" class="hint"></p></section>
 <section class="card"><h2>تتبع طلبك</h2>
 <div class="row wrap"><label>رقم الطلب<input id="trCode" placeholder="AD-XXXXXX"></label>
 <label>رمز التتبع<input id="trToken"></label><button id="trBtn">تتبع</button></div>

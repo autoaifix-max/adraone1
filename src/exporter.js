@@ -7,10 +7,12 @@ const HEADERS = [['date','التاريخ'],['branch','الفرع'],['status_ar',
   ['waste_total','إجمالي الهدر'],['transfer_out','تحويل صادر'],['remaining','متبقي نهائي'],
   ['entered_by','أدخلها'],['approved_by','اعتمد الإغلاق'],['note','ملاحظة']];
 const cell = v => v===null||v===undefined?'':v;
+const csvEsc = v => { const s=String(cell(v)); return /[",\n]/.test(s)?'"'+s.replaceAll('"','""')+'"':s; };
+function toCsvRows(headers, rows) { // headers: [labels], rows: [[values]]
+  return '\uFEFF' + [headers.map(csvEsc).join(','), ...rows.map(r=>r.map(csvEsc).join(','))].join('\r\n');
+}
 function toCsv(rows) {
-  const esc = v => { const s=String(cell(v)); return /[",\n]/.test(s)?'"'+s.replaceAll('"','""')+'"':s; };
-  return '\uFEFF' + [HEADERS.map(h=>h[1]).join(','),
-    ...rows.map(r=>HEADERS.map(h=>esc(r[h[0]])).join(','))].join('\r\n');
+  return toCsvRows(HEADERS.map(h=>h[1]), rows.map(r=>HEADERS.map(h=>r[h[0]])));
 }
 const CRC_TABLE = Array.from({length:256},(_,n)=>{let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;return c>>>0;});
 function crc32(buf){let c=0xFFFFFFFF;for(const b of buf)c=CRC_TABLE[(c^b)&0xFF]^(c>>>8);return (c^0xFFFFFFFF)>>>0;}
@@ -37,7 +39,10 @@ function zipStore(files) { // files: [{name, data:Buffer}]
 const xmlEsc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 const colName = i => { let s=''; i++; while(i){const m=(i-1)%26; s=String.fromCharCode(65+m)+s; i=(i-m-1)/26;} return s; };
 function toXlsx(rows) {
-  const all=[HEADERS.map(h=>h[1]),...rows.map(r=>HEADERS.map(h=>cell(r[h[0]])))];
+  return toXlsxRows(HEADERS.map(h=>h[1]), rows.map(r=>HEADERS.map(h=>r[h[0]])));
+}
+function toXlsxRows(headers, rows) {
+  const all=[headers,...rows.map(r=>r.map(cell))];
   const sheetRows=all.map((r,ri)=>`<row r="${ri+1}">`+r.map((v,ci)=>{
     const ref=colName(ci)+(ri+1);
     return typeof v==='number' ? `<c r="${ref}"><v>${v}</v></c>`
@@ -51,4 +56,4 @@ function toXlsx(rows) {
   ];
   return zipStore(files);
 }
-module.exports={toCsv,toXlsx,HEADERS};
+module.exports={toCsv,toXlsx,toCsvRows,toXlsxRows,HEADERS};

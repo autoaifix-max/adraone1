@@ -26,7 +26,7 @@
     <button data-tab="dash">لوحة الإدارة</button><button data-tab="products">المنتجات</button>
     <button data-tab="chat">المساعد</button><button data-tab="reports">التقارير</button>
     <button data-tab="todaynow">اليوم الآن</button><button data-tab="orders">الطلبات والمندوبون</button>
-    <button data-tab="alerts">التنبيهات</button><button data-tab="settings">الإعدادات</button>
+    <button data-tab="alerts">التنبيهات</button><button data-tab="growth">النمو والتشغيل</button><button data-tab="settings">الإعدادات</button>
   </nav>
 
   <div class="card tab" id="tab-day">
@@ -156,16 +156,62 @@
     <h3>التنبيهات</h3><button id="alertsLoad" class="big">تحديث التنبيهات</button>
     <div id="alertList"></div>
   </div>
+  <div class="card tab" id="tab-growth" hidden>
+    <h3>لوحة المندوب (طلباتي المسندة)</h3>
+    <button id="boardLoad" class="big">عرض طلبات التوصيل مرتبة بالفتحة</button>
+    <div id="boardList"></div>
+    <h3>تنبيه نفاد متوقع واقتراح تحويل</h3>
+    <button id="stockLoad" class="big">فحص النفاد المتوقع الآن</button>
+    <div id="stockOut"></div>
+    <h3>الكوبونات والعروض وقياس أثرها</h3>
+    <div id="couponList"></div>
+    <div class="row wrap"><label>الرمز<input id="cpCode" placeholder="WELCOME10"></label>
+    <label>النوع<select id="cpKind"><option value="percent">نسبة %</option><option value="fixed">مبلغ ثابت</option><option value="free_delivery">توصيل مجاني</option></select></label>
+    <label>القيمة<input id="cpValue" type="number" min="0" step="any" value="10"></label>
+    <label>حد أدنى للأصناف<input id="cpMin" type="number" min="0" value="0"></label>
+    <label>حد استخدام<input id="cpMax" type="number" min="0" placeholder="بلا حد"></label>
+    <label>انتهاء<input id="cpExp" type="date"></label>
+    <button id="cpCreate" class="big">إنشاء كوبون (إدارة عليا)</button></div>
+    <h3>تقييمات وشكاوى العملاء</h3>
+    <button id="fbLoad">عرض التقييمات</button><div id="fbList"></div>
+    <h3>الموظفون والأدوار</h3>
+    <div id="staffList"></div>
+    <div class="row wrap"><label>الاسم<input id="stfName"></label><label>البريد<input id="stfEmail" type="email"></label>
+    <label>الدور<select id="stfRole"><option value="order_receiver">مستلم طلبات</option>
+    <option value="branch_supervisor">مشرف فرع</option><option value="branch_manager">مدير فرع</option>
+    <option value="accountant_readonly">محاسب قراءة فقط</option><option value="courier">مندوب</option></select></label>
+    <label>الفرع<select id="stfBranch"></select></label>
+    <label>كلمة مرور 12+<input id="stfPass" type="password" autocomplete="new-password"></label>
+    <button id="stfCreate" class="big">إنشاء حساب موظف (إدارة عليا)</button></div>
+    <p class="hint">مستلم الطلبات: طلبات فرعه فقط. مشرف الفرع: يوم وطلبات بلا اعتماد إغلاق. المحاسب: قراءة وتصدير فقط.</p>
+    <h3>التصدير الأسبوعي</h3>
+    <p id="exportStatus" class="hint"></p>
+    <div class="row wrap"><button id="expWeekCsv">تنزيل أسبوعي CSV</button>
+    <button id="expWeekXlsx">تنزيل أسبوعي Excel</button></div>
+    <h3>واتساب الرسمي — تجهيز الربط</h3>
+    <button id="waSetupLoad">عرض حالة وخطوات الربط</button>
+    <div id="waSetupOut"></div>
+  </div>
   <div class="card tab" id="tab-settings" hidden>
     <h3>الإعدادات (الإدارة العليا)</h3>
     <label>وقت تنبيه الإغلاق المتأخر<input id="setClose" type="time"></label>
     <label>التصعيد بعد (دقيقة)<input id="setEsc" type="number" min="5"></label>
     <label>حد الهدر الافتراضي % من المتاح<input id="setWaste" type="number" min="0" step="any"></label>
     <label>رقم واتساب المتجر (دولي بلا +)<input id="setWa" inputmode="tel" placeholder="9665xxxxxxxx"></label>
+    <h4>التوصيل والفتحات (قيم افتراضية قابلة للتعديل — ليست معتمدة بعد)</h4>
+    <label>رسوم توصيل افتراضية ر.س<input id="setFee" type="number" min="0" step="any"></label>
+    <label>حد أدنى لطلب التوصيل ر.س<input id="setMinOrder" type="number" min="0" step="any"></label>
+    <label>توصيل مجاني فوق ر.س<input id="setFreeOver" type="number" min="0" step="any"></label>
+    <label>مناطق التوصيل JSON [{name,fee,min_order,free_over}]<input id="setZones" placeholder="اتركه فارغاً للمناطق الافتراضية"></label>
+    <label>بداية فتحات الاستلام<input id="setOpen" type="time"></label>
+    <label>نهاية الفتحات<input id="setSlotClose" type="time"></label>
+    <label>مدة الفتحة (دقيقة)<input id="setSlotMin" type="number" min="15"></label>
+    <label>طاقة الفتحة لكل فرع (طلبات)<input id="setSlotCap" type="number" min="1"></label>
+    <label>تنبيه نفاد قبل (ساعات)<input id="setStockH" type="number" min="0" step="any"></label>
     <button id="setSave" class="big">حفظ الإعدادات</button>
     <p id="waStatus" class="hint"></p>
     <p class="hint">روابط wa.me تعمل برقم المتجر. الإرسال الرسمي عبر WhatsApp Business API غير مفعّل حتى ربط الحساب وضبط بيانات الاعتماد في الخادم.</p>
   </div>
 </section>
 </main>
-<script src="voice-parse.js"></script><script src="app.js"></script><script src="app2.js"></script></body></html>
+<script src="voice-parse.js"></script><script src="app.js"></script><script src="app2.js"></script><script src="app3.js"></script></body></html>

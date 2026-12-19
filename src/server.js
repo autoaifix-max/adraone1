@@ -14,7 +14,8 @@ const { runAgent } = require('./agents');
 const { audit } = require('./audit');
 const mv = require('./movement');
 const ops = require('./ops');
-const { toCsv, toXlsx } = require('./exporter');
+const growth = require('./growth');
+const { toCsv, toXlsx, toCsvRows, toXlsxRows } = require('./exporter');
 const { backupDb, verifyBackup, POSTGRES_BACKUP_MSG } = require('./backup');
 const { createLoginLimiter } = require('./ratelimit');
 
@@ -124,6 +125,44 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
       const trackM = url.pathname.match(/^\/api\/store\/orders\/([A-Za-z0-9-]+)$/);
       if (trackM && req.method === 'GET')
         return send(res, 200, await ops.trackOrder(db, trackM[1], q.token), undefined, {}, env);
+      if (url.pathname === '/api/store/slots' && req.method === 'GET') {
+        const oid = await ops.orgId(db);
+        const settings = await ops.getSettings(db, oid);
+        const slots = await growth.listSlots(db, oid, settings, q.date || mv.today());
+        slots.suggestion = await growth.suggestBranch(db, oid, settings, q.slot || null);
+        return send(res, 200, slots, undefined, {}, env);
+      }
+      if (url.pathname === '/api/store/coupon/validate' && req.method === 'POST') {
+        const body = await json(req);
+        const v = await growth.validateCoupon(db, await ops.orgId(db), body.code, Number(body.subtotal || 0), body.phone || null);
+        return send(res, 200, { code: v.code, kind: v.kind, discount: v.discount, free_delivery: v.free_delivery }, undefined, {}, env);
+      }
+      if (url.pathname === '/api/store/feedback' && req.method === 'POST') {
+        const body = await json(req);
+        return send(res, 201, await growth.submitFeedback(db, await ops.orgId(db), body), undefined, {}, env);
+      }
+      if (url.pathname === '/api/store/profile' && req.method === 'POST') {
+        const body = await json(req);
+        return send(res, 200, await growth.customerProfile(db, await ops.orgId(db), body.phone, body.token), undefined, {}, env);
+      }
+      if (url.pathname === '/api/store/reorder' && req.method === 'POST') {
+        const key = `${clientIp(req, env)}|store-order`;
+        const gate = limiter.check(key);
+        if (!gate.allowed) return send(res, 429, { error: 'طلبات كثيرة؛ انتظر ثم حاول مجدداً' }, undefined, {}, env);
+        const body = await json(req);
+        const profile = await growth.customerProfile(db, await ops.orgId(db), body.phone, body.token);
+        if (!profile.last_order?.items?.length) return send(res, 422, { error: 'لا طلب سابق لإعادته' }, undefined, {}, env);
+        const r = await ops.createOrder(db, {
+          branch_id: Number(body.branch_id || profile.last_order.branch_id),
+          customer_name: body.customer_name || profile.name || 'عميل',
+          customer_phone: body.phone, customer_address: body.customer_address || null,
+          fulfillment: body.fulfillment || (body.customer_address ? 'delivery' : 'pickup'),
+          delivery_zone: body.delivery_zone || null, scheduled_slot: body.scheduled_slot || null,
+          coupon_code: body.coupon_code || null, channel: 'store',
+          items: profile.last_order.items.map(i => ({ product_id: i.product_id, qty: i.qty })) });
+        limiter.recordSuccess(key);
+        return send(res, 201, r, undefined, {}, env);
+      }
       if (url.pathname === '/api/whatsapp/status' && req.method === 'GET')
         return send(res, 200, ops.whatsappStatus(env), undefined, {}, env);
       if (url.pathname === '/api/whatsapp/webhook' && req.method === 'GET') {
@@ -140,9 +179,21 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
       if (url.pathname.startsWith('/api/')) {
         const user = await authed(req); if (!user) return send(res, 401, { error: 'يلزم تسجيل الدخول' }, undefined, {}, env);
         // Courier isolation: own assigned orders only.
-        if (user.role === 'courier' && !['/api/me','/api/logout','/api/orders','/api/scan'].includes(url.pathname)
+        if (user.role === 'courier' && !['/api/me','/api/logout','/api/orders','/api/scan','/api/courier/board'].includes(url.pathname)
             && !/^\/api\/orders\/\d+\/transition$/.test(url.pathname))
           return send(res, 403, { error: 'حساب المندوب يصل إلى طلباته المسندة فقط' }, undefined, {}, env);
+        // Fine-grained roles: accountant is read-only; order receiver is orders-scoped.
+        if (user.role === 'accountant_readonly' && req.method !== 'GET'
+            && !['/api/logout','/api/chat'].includes(url.pathname))
+          return send(res, 403, { error: 'المحاسب قراءة فقط' }, undefined, {}, env);
+        if (user.role === 'order_receiver'
+            && !['/api/me','/api/logout','/api/orders','/api/couriers','/api/alerts','/api/settings',
+                 '/api/scan','/api/feedback','/api/stockout','/api/products'].includes(url.pathname)
+            && !/^\/api\/orders\/\d+\/transition$/.test(url.pathname)
+            && !/^\/api\/alerts\/\d+\/ack$/.test(url.pathname))
+          return send(res, 403, { error: 'مستلم الطلبات يصل إلى الطلبات وما يتصل بها فقط' }, undefined, {}, env);
+        if (user.role === 'order_receiver' && url.pathname === '/api/settings' && req.method !== 'GET')
+          return send(res, 403, { error: 'الإعدادات للإدارة العليا' }, undefined, {}, env);
         const date = q.date || mv.today();
         if (url.pathname === '/api/me') return send(res, 200, { user }, undefined, {}, env);
         if (url.pathname === '/api/logout' && req.method === 'POST') {
@@ -243,7 +294,7 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
         if (url.pathname === '/api/orders' && req.method === 'GET')
           return send(res, 200, { rows: await ops.listOrders(db, user, { status: q.status || null }) }, undefined, {}, env);
         if (url.pathname === '/api/orders' && req.method === 'POST') {
-          if (user.role === 'courier') return send(res, 403, { error: 'إنشاء الطلبات للإدارة ومديري الفروع والمتجر' }, undefined, {}, env);
+          if (['courier','accountant_readonly'].includes(user.role)) return send(res, 403, { error: 'إنشاء الطلبات للإدارة ومشرفي الفروع ومستلمي الطلبات والمتجر' }, undefined, {}, env);
           const body = await json(req);
           await mv.dayView(db, user, Number(body.branch_id), mv.today()).catch(e=>{ if(e.code==='FORBIDDEN') throw e; });
           return send(res, 201, await ops.createOrder(db, { ...body, channel: body.channel==='whatsapp'?'whatsapp':'admin', created_by: user.id, org_id: user.org_id }), undefined, {}, env);
@@ -265,6 +316,52 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
           if (user.role === 'courier') return send(res, 403, { error: 'إرسال واتساب للإدارة ومديري الفروع' }, undefined, {}, env);
           const body = await json(req);
           return send(res, 200, await ops.whatsappSend(db, { orgId: user.org_id, phone: body.phone, text: body.text }, env), undefined, {}, env);
+        }
+        /* ---- growth: coupons/feedback/stockout/courier board/staff/export/whatsapp setup ---- */
+        if (url.pathname === '/api/coupons' && req.method === 'GET')
+          return send(res, 200, { rows: await growth.listCoupons(db, user) }, undefined, {}, env);
+        if (url.pathname === '/api/coupons' && req.method === 'POST')
+          return send(res, 201, await growth.createCoupon(db, user, await json(req)), undefined, {}, env);
+        const coupM = url.pathname.match(/^\/api\/coupons\/(\d+)$/);
+        if (coupM && req.method === 'PUT')
+          return send(res, 200, await growth.updateCoupon(db, user, Number(coupM[1]), await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/feedback' && req.method === 'GET')
+          return send(res, 200, await growth.listFeedback(db, user), undefined, {}, env);
+        if (url.pathname === '/api/stockout' && req.method === 'GET')
+          return send(res, 200, await growth.stockoutForecast(db, user, await ops.getSettings(db, user.org_id)), undefined, {}, env);
+        if (url.pathname === '/api/courier/board' && req.method === 'GET')
+          return send(res, 200, await growth.courierBoard(db, user), undefined, {}, env);
+        if (url.pathname === '/api/staff' && req.method === 'GET')
+          return send(res, 200, { rows: await growth.listStaff(db, user) }, undefined, {}, env);
+        if (url.pathname === '/api/staff' && req.method === 'POST')
+          return send(res, 201, await growth.createStaff(db, user, await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/whatsapp/setup' && req.method === 'GET') {
+          if (user.role !== 'owner') return send(res, 403, { error: 'إعداد واتساب الرسمي للإدارة العليا' }, undefined, {}, env);
+          return send(res, 200, growth.whatsappSetup(env, await ops.getSettings(db, user.org_id)), undefined, {}, env);
+        }
+        if (url.pathname === '/api/export/weekly/status' && req.method === 'GET') {
+          const last = await db.prepare('SELECT * FROM export_runs WHERE org_id=? ORDER BY id DESC LIMIT 1').get(user.org_id);
+          return send(res, 200, growth.exportStatus(await ops.getSettings(db, user.org_id), last || null), undefined, {}, env);
+        }
+        if ((url.pathname === '/api/export/weekly' && req.method === 'GET')
+            || (url.pathname === '/api/export/weekly/run' && req.method === 'POST')) {
+          const body = req.method === 'POST' ? await json(req) : {};
+          const format = body.format || q.format || 'csv';
+          const data = await growth.weeklyExportRows(db, user, { from: body.from || q.from || null, to: body.to || q.to || null });
+          const headers = ['النوع','التاريخ/الوقت','الفرع','المنتج/رقم الطلب','الحالة','المتاح/الأصناف','المباع/الخصم','الهدر/رسوم التوصيل','المتبقي/الإجمالي','ملاحظة'];
+          const rows = [
+            ...data.movement.map(r => ['حركة كميات', r.date, r.branch, r.product, r.status_ar, r.available, r.sold, r.waste_total, r.remaining, r.note || '']),
+            ...data.orders.map(o => ['طلب', o.created_at, o.branch, o.code, o.status, o.subtotal_sar, o.discount_sar, o.delivery_fee, o.total_sar,
+              [o.fulfillment, o.scheduled_slot, o.coupon_code].filter(Boolean).join(' · ')]),
+          ];
+          await db.prepare('INSERT INTO export_runs(org_id,format,period_from,period_to,rows_count,created_by,created_at) VALUES(?,?,?,?,?,?,?)')
+            .run(user.org_id, format, data.from, data.to, rows.length, user.id, now());
+          await audit(db, { orgId: user.org_id, userId: user.id, action: 'export.weekly', details: { format, from: data.from, to: data.to, rows: rows.length } });
+          if (format === 'xlsx') return send(res, 200, toXlsxRows(headers, rows),
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            { 'Content-Disposition': `attachment; filename="adra-weekly-${data.from}-${data.to}.xlsx"` }, env);
+          return send(res, 200, toCsvRows(headers, rows), 'text/csv; charset=utf-8',
+            { 'Content-Disposition': `attachment; filename="adra-weekly-${data.from}-${data.to}.csv"` }, env);
         }
         if (url.pathname === '/api/backup' && req.method === 'POST') {
           if (user.role !== 'owner') return send(res, 403, { error: 'النسخ الاحتياطي للإدارة العليا' }, undefined, {}, env);

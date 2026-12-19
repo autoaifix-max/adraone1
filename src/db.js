@@ -84,7 +84,7 @@ const bind = args => args.map(a => (a === undefined ? null : a));
 const SQLITE_SCHEMA = `
   CREATE TABLE IF NOT EXISTS organizations(id INTEGER PRIMARY KEY, name TEXT NOT NULL, slug TEXT UNIQUE NOT NULL, created_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS branches(id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL REFERENCES organizations(id), name_ar TEXT NOT NULL, name_en TEXT NOT NULL, city TEXT NOT NULL, slug TEXT NOT NULL, UNIQUE(org_id, slug));
-  CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL REFERENCES organizations(id), email TEXT UNIQUE NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('owner','branch_manager','courier')), password_hash TEXT NOT NULL, created_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL REFERENCES organizations(id), email TEXT UNIQUE NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('owner','branch_manager','courier','order_receiver','branch_supervisor','accountant_readonly')), password_hash TEXT NOT NULL, created_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS user_branches(user_id INTEGER NOT NULL REFERENCES users(id), branch_id INTEGER NOT NULL REFERENCES branches(id), PRIMARY KEY(user_id, branch_id));
   CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), expires_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS imports(id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL, source TEXT NOT NULL, filename TEXT, rows_total INTEGER NOT NULL, rows_inserted INTEGER NOT NULL, rows_duplicate INTEGER NOT NULL, rows_rejected INTEGER NOT NULL, imported_by INTEGER, imported_at TEXT NOT NULL);
@@ -132,6 +132,13 @@ const SQLITE_SCHEMA = `
   CREATE TABLE IF NOT EXISTS order_events(id INTEGER PRIMARY KEY,order_id INTEGER NOT NULL REFERENCES orders(id),actor_id INTEGER,actor_label TEXT,from_status TEXT,to_status TEXT NOT NULL,note TEXT,created_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS forecast_decisions(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,branch_id INTEGER NOT NULL,product_id INTEGER NOT NULL,target_date TEXT NOT NULL,suggested_qty REAL,approved_qty REAL NOT NULL,decided_by INTEGER,created_at TEXT NOT NULL,UNIQUE(branch_id,product_id,target_date));
   CREATE TABLE IF NOT EXISTS whatsapp_messages(id INTEGER PRIMARY KEY,org_id INTEGER,direction TEXT NOT NULL,phone TEXT,body TEXT,status TEXT NOT NULL,provider_id TEXT,created_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS coupons(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,code TEXT NOT NULL,name TEXT,kind TEXT NOT NULL CHECK(kind IN ('percent','fixed','free_delivery')),value REAL NOT NULL DEFAULT 0,min_subtotal REAL NOT NULL DEFAULT 0,max_uses INTEGER,used_count INTEGER NOT NULL DEFAULT 0,per_phone_limit INTEGER,starts_at TEXT,expires_at TEXT,active INTEGER NOT NULL DEFAULT 1,created_by INTEGER,created_at TEXT NOT NULL,UNIQUE(org_id,code));
+  CREATE TABLE IF NOT EXISTS customers(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,phone TEXT NOT NULL,name TEXT,points_balance INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,UNIQUE(org_id,phone));
+  CREATE TABLE IF NOT EXISTS customer_addresses(id INTEGER PRIMARY KEY,customer_id INTEGER NOT NULL REFERENCES customers(id),label TEXT NOT NULL DEFAULT 'المنزل',address TEXT NOT NULL,zone TEXT,created_at TEXT NOT NULL,UNIQUE(customer_id,label,address));
+  CREATE TABLE IF NOT EXISTS loyalty_ledger(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,customer_id INTEGER NOT NULL REFERENCES customers(id),order_id INTEGER,kind TEXT NOT NULL,points INTEGER NOT NULL,note TEXT,created_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS order_feedback(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,order_id INTEGER NOT NULL UNIQUE REFERENCES orders(id),branch_id INTEGER NOT NULL,courier_id INTEGER,rating INTEGER CHECK(rating BETWEEN 1 AND 5),complaint TEXT,status TEXT NOT NULL DEFAULT 'open',created_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS delivery_proofs(id INTEGER PRIMARY KEY,order_id INTEGER NOT NULL REFERENCES orders(id),courier_id INTEGER,kind TEXT NOT NULL,filename TEXT,mime TEXT,data BLOB,created_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS export_runs(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,format TEXT NOT NULL,period_from TEXT,period_to TEXT,rows_count INTEGER NOT NULL DEFAULT 0,created_by INTEGER,created_at TEXT NOT NULL);
 `;
 
 function migrateSqlite(raw) {
@@ -145,10 +152,14 @@ function migrateSqlite(raw) {
   if (!cols('products').includes('barcode')) raw.exec('ALTER TABLE products ADD COLUMN barcode TEXT');
   if (!cols('products').includes('min_qty')) raw.exec('ALTER TABLE products ADD COLUMN min_qty REAL');
   if (!cols('users').includes('phone')) raw.exec('ALTER TABLE users ADD COLUMN phone TEXT');
+  const orderCols={fulfillment:"TEXT NOT NULL DEFAULT 'pickup'",delivery_zone:'TEXT',delivery_fee:'REAL NOT NULL DEFAULT 0',
+    subtotal_sar:'REAL',discount_sar:'REAL NOT NULL DEFAULT 0',coupon_code:'TEXT',scheduled_slot:'TEXT',
+    customer_id:'INTEGER',loyalty_redeemed:'INTEGER NOT NULL DEFAULT 0',loyalty_earned:'INTEGER NOT NULL DEFAULT 0',rating_token:'TEXT'};
+  for (const [c,t] of Object.entries(orderCols)) if (!cols('orders').includes(c)) raw.exec(`ALTER TABLE orders ADD COLUMN ${c} ${t}`);
   const usersSql = (raw.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").get()||{}).sql||'';
-  if (!usersSql.includes("'courier'")) {
+  if (!usersSql.includes("'order_receiver'")) {
     raw.exec(`PRAGMA foreign_keys=OFF;
-      CREATE TABLE users_new(id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL REFERENCES organizations(id), email TEXT UNIQUE NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('owner','branch_manager','courier')), password_hash TEXT NOT NULL, created_at TEXT NOT NULL, phone TEXT);
+      CREATE TABLE users_new(id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL REFERENCES organizations(id), email TEXT UNIQUE NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('owner','branch_manager','courier','order_receiver','branch_supervisor','accountant_readonly')), password_hash TEXT NOT NULL, created_at TEXT NOT NULL, phone TEXT);
       INSERT INTO users_new(id,org_id,email,name,role,password_hash,created_at,phone) SELECT id,org_id,email,name,role,password_hash,created_at,phone FROM users;
       DROP TABLE users; ALTER TABLE users_new RENAME TO users; PRAGMA foreign_keys=ON;`);
   }
@@ -187,7 +198,7 @@ function createSqliteDb(dbPath) {
 const POSTGRES_SCHEMA = `
   CREATE TABLE IF NOT EXISTS organizations(id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL, slug TEXT UNIQUE NOT NULL, created_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS branches(id BIGSERIAL PRIMARY KEY, org_id BIGINT NOT NULL REFERENCES organizations(id), name_ar TEXT NOT NULL, name_en TEXT NOT NULL, city TEXT NOT NULL, slug TEXT NOT NULL, UNIQUE(org_id, slug));
-  CREATE TABLE IF NOT EXISTS users(id BIGSERIAL PRIMARY KEY, org_id BIGINT NOT NULL REFERENCES organizations(id), email TEXT UNIQUE NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('owner','branch_manager','courier')), password_hash TEXT NOT NULL, created_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS users(id BIGSERIAL PRIMARY KEY, org_id BIGINT NOT NULL REFERENCES organizations(id), email TEXT UNIQUE NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('owner','branch_manager','courier','order_receiver','branch_supervisor','accountant_readonly')), password_hash TEXT NOT NULL, created_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS user_branches(user_id BIGINT NOT NULL REFERENCES users(id), branch_id BIGINT NOT NULL REFERENCES branches(id), PRIMARY KEY(user_id, branch_id));
   CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES users(id), expires_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS imports(id BIGSERIAL PRIMARY KEY, org_id BIGINT NOT NULL, source TEXT NOT NULL, filename TEXT, rows_total BIGINT NOT NULL, rows_inserted BIGINT NOT NULL, rows_duplicate BIGINT NOT NULL, rows_rejected BIGINT NOT NULL, imported_by BIGINT, imported_at TEXT NOT NULL);
@@ -235,13 +246,32 @@ const POSTGRES_SCHEMA = `
   CREATE TABLE IF NOT EXISTS order_events(id BIGSERIAL PRIMARY KEY,order_id BIGINT NOT NULL REFERENCES orders(id),actor_id BIGINT,actor_label TEXT,from_status TEXT,to_status TEXT NOT NULL,note TEXT,created_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS forecast_decisions(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,branch_id BIGINT NOT NULL,product_id BIGINT NOT NULL,target_date TEXT NOT NULL,suggested_qty DOUBLE PRECISION,approved_qty DOUBLE PRECISION NOT NULL,decided_by BIGINT,created_at TEXT NOT NULL,UNIQUE(branch_id,product_id,target_date));
   CREATE TABLE IF NOT EXISTS whatsapp_messages(id BIGSERIAL PRIMARY KEY,org_id BIGINT,direction TEXT NOT NULL,phone TEXT,body TEXT,status TEXT NOT NULL,provider_id TEXT,created_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS coupons(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,code TEXT NOT NULL,name TEXT,kind TEXT NOT NULL CHECK(kind IN ('percent','fixed','free_delivery')),value DOUBLE PRECISION NOT NULL DEFAULT 0,min_subtotal DOUBLE PRECISION NOT NULL DEFAULT 0,max_uses BIGINT,used_count BIGINT NOT NULL DEFAULT 0,per_phone_limit BIGINT,starts_at TEXT,expires_at TEXT,active BIGINT NOT NULL DEFAULT 1,created_by BIGINT,created_at TEXT NOT NULL,UNIQUE(org_id,code));
+  CREATE TABLE IF NOT EXISTS customers(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,phone TEXT NOT NULL,name TEXT,points_balance BIGINT NOT NULL DEFAULT 0,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,UNIQUE(org_id,phone));
+  CREATE TABLE IF NOT EXISTS customer_addresses(id BIGSERIAL PRIMARY KEY,customer_id BIGINT NOT NULL REFERENCES customers(id),label TEXT NOT NULL DEFAULT 'المنزل',address TEXT NOT NULL,zone TEXT,created_at TEXT NOT NULL,UNIQUE(customer_id,label,address));
+  CREATE TABLE IF NOT EXISTS loyalty_ledger(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,customer_id BIGINT NOT NULL REFERENCES customers(id),order_id BIGINT,kind TEXT NOT NULL,points BIGINT NOT NULL,note TEXT,created_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS order_feedback(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,order_id BIGINT NOT NULL UNIQUE REFERENCES orders(id),branch_id BIGINT NOT NULL,courier_id BIGINT,rating BIGINT CHECK(rating BETWEEN 1 AND 5),complaint TEXT,status TEXT NOT NULL DEFAULT 'open',created_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS delivery_proofs(id BIGSERIAL PRIMARY KEY,order_id BIGINT NOT NULL REFERENCES orders(id),courier_id BIGINT,kind TEXT NOT NULL,filename TEXT,mime TEXT,data BYTEA,created_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS export_runs(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,format TEXT NOT NULL,period_from TEXT,period_to TEXT,rows_count BIGINT NOT NULL DEFAULT 0,created_by BIGINT,created_at TEXT NOT NULL);
+
+  ALTER TABLE orders ADD COLUMN IF NOT EXISTS fulfillment TEXT NOT NULL DEFAULT 'pickup';
+  ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_zone TEXT;
+  ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_fee DOUBLE PRECISION NOT NULL DEFAULT 0;
+  ALTER TABLE orders ADD COLUMN IF NOT EXISTS subtotal_sar DOUBLE PRECISION;
+  ALTER TABLE orders ADD COLUMN IF NOT EXISTS discount_sar DOUBLE PRECISION NOT NULL DEFAULT 0;
+  ALTER TABLE orders ADD COLUMN IF NOT EXISTS coupon_code TEXT;
+  ALTER TABLE orders ADD COLUMN IF NOT EXISTS scheduled_slot TEXT;
+  ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_id BIGINT;
+  ALTER TABLE orders ADD COLUMN IF NOT EXISTS loyalty_redeemed BIGINT NOT NULL DEFAULT 0;
+  ALTER TABLE orders ADD COLUMN IF NOT EXISTS loyalty_earned BIGINT NOT NULL DEFAULT 0;
+  ALTER TABLE orders ADD COLUMN IF NOT EXISTS rating_token TEXT;
 
   ALTER TABLE products ADD COLUMN IF NOT EXISTS waste_limit_pct DOUBLE PRECISION;
   ALTER TABLE products ADD COLUMN IF NOT EXISTS barcode TEXT;
   ALTER TABLE products ADD COLUMN IF NOT EXISTS min_qty DOUBLE PRECISION;
   ALTER TABLE users ADD COLUMN IF NOT EXISTS phone TEXT;
   ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
-  ALTER TABLE users ADD CONSTRAINT users_role_check CHECK(role IN ('owner','branch_manager','courier'));
+  ALTER TABLE users ADD CONSTRAINT users_role_check CHECK(role IN ('owner','branch_manager','courier','order_receiver','branch_supervisor','accountant_readonly'));
 `;
 
 /** Wrap a pg Pool (or a mock with query/end) in the unified interface. */

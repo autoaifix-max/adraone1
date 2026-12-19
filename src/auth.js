@@ -54,9 +54,26 @@ async function login(db, email, password) {
   if (!row || !verifyPassword(String(password || ''), row.password_hash)) return null;
   return { token: await createSession(db, row.id), user: await publicUser(db, row) };
 }
-/** Branch ids the user may access. Owner: all org branches. Manager: assigned only. */
+const ROLES = { owner:'إدارة عليا', branch_manager:'مدير فرع', branch_supervisor:'مشرف فرع',
+  order_receiver:'مستلم طلبات', courier:'مندوب', accountant_readonly:'محاسب (قراءة فقط)' };
+/** Permission matrix (fine-grained roles, 2026-12-19). Branch scope is separate:
+ * every non-owner is limited to assigned branches (accountant with none = all, read-only). */
+const PERMISSIONS = {
+  owner: ['*'],
+  branch_manager: ['day.read','day.write','day.approve','transfers','orders.read','orders.write','alerts','reports.read','export','feedback.read','stockout','couriers.read'],
+  branch_supervisor: ['day.read','day.write','transfers','orders.read','orders.write','alerts','reports.read','export','feedback.read','stockout','couriers.read'],
+  order_receiver: ['orders.read','orders.write','alerts.read','feedback.read','stockout','couriers.read','products.read'],
+  accountant_readonly: ['day.read','orders.read','reports.read','export','feedback.read','coupons.read','stockout'],
+  courier: ['orders.own'],
+};
+const can = (user, perm) => { const list = PERMISSIONS[user?.role] || [];
+  return list.includes('*') || list.includes(perm); };
+function assertCan(user, perm) { if (!can(user, perm)) {
+  const e = new Error(`لا صلاحية (${ROLES[user?.role]||user?.role}) لهذا الإجراء`); e.code='FORBIDDEN'; throw e; } }
+/** Branch ids the user may access. Owner: all. Accountant w/o assignment: all (read-only). Others: assigned only. */
 async function allowedBranchIds(db, user) {
-  if (user.role === 'owner') return (await db.prepare('SELECT id FROM branches WHERE org_id=?').all(user.org_id)).map(r => r.id);
+  if (user.role === 'owner' || (user.role === 'accountant_readonly' && !user.branches.length))
+    return (await db.prepare('SELECT id FROM branches WHERE org_id=?').all(user.org_id)).map(r => r.id);
   return user.branches.map(b => b.id);
 }
 async function assertBranchAccess(db, user, branchId) {
@@ -65,4 +82,4 @@ async function assertBranchAccess(db, user, branchId) {
   }
 }
 module.exports = { hashPassword, verifyPassword, login, userFromToken, publicUser,
-  allowedBranchIds, assertBranchAccess, sessionCookie, tokenFromCookieHeader, SESSION_COOKIE };
+  allowedBranchIds, assertBranchAccess, ROLES, PERMISSIONS, can, assertCan, sessionCookie, tokenFromCookieHeader, SESSION_COOKIE };

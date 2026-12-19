@@ -6,7 +6,8 @@
  * is shown as "يُؤكد عند الطلب", never invented. No payment gateway. */
 const crypto = require('node:crypto');
 const { now } = require('./db');
-const { hashPassword, allowedBranchIds, assertBranchAccess } = require('./auth');
+const { hashPassword, allowedBranchIds, assertBranchAccess, assertCan, can } = require('./auth');
+const growth = require('./growth');
 const { audit } = require('./audit');
 const mv = require('./movement');
 
@@ -17,7 +18,12 @@ const ORDER_FLOW = { new:['confirmed','cancelled'], confirmed:['preparing','canc
   ready:['out_for_delivery','delivered','cancelled'], out_for_delivery:['delivered'], delivered:[], cancelled:[] };
 
 /* ---------- settings ---------- */
-const DEFAULT_SETTINGS = { close_time:'23:00', escalation_minutes:'60', waste_limit_pct:'5', whatsapp_number:'' };
+const DEFAULT_SETTINGS = { close_time:'23:00', escalation_minutes:'60', waste_limit_pct:'5', whatsapp_number:'',
+  // Growth defaults — labelled «افتراضية قابلة للتعديل» everywhere, NOT owner facts.
+  delivery_fee_default:'10', delivery_min_order:'20', delivery_free_over:'80', delivery_zones_json:'',
+  open_time:'12:00', close_time_slots:'23:00', slot_minutes:'60', slot_capacity_per_branch:'10',
+  stockout_threshold_hours:'3', loyalty_points_per_10sar:'1', loyalty_max_discount_pct:'20',
+  export_schedule_enabled:'0', export_schedule_day:'saturday', export_schedule_time:'09:00' };
 async function getSettings(db, orgId) {
   const rows = await db.prepare('SELECT key,value FROM settings WHERE org_id=?').all(orgId);
   const settings = { ...DEFAULT_SETTINGS, ...Object.fromEntries(rows.map(r=>[r.key,r.value])) };
@@ -33,6 +39,13 @@ async function setSettings(db, user, patch={}) {
     const v = String(patch[k]).trim();
     if (k==='close_time' && !/^\d{2}:\d{2}$/.test(v)) throw err('وقت الإغلاق بصيغة HH:MM');
     if (k==='whatsapp_number' && v && !/^\d{9,15}$/.test(v.replace(/[+\s-]/g,''))) throw err('رقم واتساب غير صالح');
+    if (['open_time','close_time_slots','export_schedule_time'].includes(k) && v && !/^\d{2}:\d{2}$/.test(v)) throw err('الوقت بصيغة HH:MM');
+    if (['delivery_fee_default','delivery_min_order','delivery_free_over','slot_minutes','slot_capacity_per_branch',
+      'stockout_threshold_hours','loyalty_points_per_10sar','loyalty_max_discount_pct'].includes(k)
+      && (!Number.isFinite(Number(v))||Number(v)<0)) throw err(`قيمة رقمية غير صالحة: ${k}`);
+    if (k==='delivery_zones_json' && v) { try { const z=JSON.parse(v);
+      if(!Array.isArray(z)||z.some(x=>!x.name||!(Number(x.fee)>=0))) throw 0; }
+      catch(e){ throw err('مناطق التوصيل JSON غير صالح: [{name,fee,min_order,free_over}]'); } }
     await db.prepare('INSERT INTO settings(org_id,key,value) VALUES(?,?,?) ON CONFLICT(org_id,key) DO UPDATE SET value=excluded.value')
       .run(user.org_id,k,k==='whatsapp_number'?v.replace(/[+\s-]/g,''):v);
   }
@@ -51,7 +64,7 @@ async function raiseAlert(db,{orgId,branchId=null,kind,level=1,title,details=nul
  * safe to call on every dashboard/alerts load. External sending only via a
  * configured channel (WhatsApp layer below); alerts always land in-system. */
 async function checkAlerts(db, user, at=new Date()) {
-  if (user.role==='courier') return [];
+  if (!can(user,'alerts')&&!can(user,'alerts.read')) return [];
   const settings = await getSettings(db,user.org_id);
   const today = mv.today();
   const riyadh = new Date(at.toLocaleString('en-US',{timeZone:'Asia/Riyadh'}));
@@ -90,7 +103,7 @@ async function checkAlerts(db, user, at=new Date()) {
   return created;
 }
 async function listAlerts(db,user,{status=null}={}) {
-  if (user.role==='courier') throw err('التنبيهات للإدارة ومديري الفروع','FORBIDDEN');
+  if (!can(user,'alerts')&&!can(user,'alerts.read')) throw err('التنبيهات للإدارة ومشرفي الفروع ومستلمي الطلبات','FORBIDDEN');
   await checkAlerts(db,user);
   const ids = await allowedBranchIds(db,user);
   return db.prepare(`SELECT a.*,b.name_ar branch FROM alerts a LEFT JOIN branches b ON b.id=a.branch_id
@@ -98,6 +111,7 @@ async function listAlerts(db,user,{status=null}={}) {
     ${status?'AND a.status=?':''} ORDER BY a.id DESC LIMIT 100`).all(user.org_id,...ids,...(status?[status]:[]));
 }
 async function ackAlert(db,user,id) {
+  assertCan(user,'alerts');
   const r = await db.prepare("UPDATE alerts SET status='acked',acked_by=?,acked_at=? WHERE id=? AND org_id=? AND status='open'")
     .run(user.id,now(),id,user.org_id);
   if (!Number(r.changes)) throw err('تنبيه غير موجود أو مؤكد سابقاً','NOT_FOUND');
@@ -166,7 +180,7 @@ async function weeklyComparison(db,user) {
     unclosed:dash.unclosed,source:'حركة كميات أدرى الفعلية آخر 7 أيام' };
 }
 async function todayNow(db,user) {
-  if (user.role==='courier') throw err('لوحة اليوم الآن للإدارة ومديري الفروع','FORBIDDEN');
+  assertCan(user,'reports.read');
   await checkAlerts(db,user);
   const date=mv.today(), out=[];
   for (const branchId of await allowedBranchIds(db,user)) {
@@ -194,7 +208,7 @@ async function createCourier(db,user,{name,email,password,phone=null,branch_ids=
   return { id,name,email:String(email).trim().toLowerCase(),role:'courier',phone };
 }
 async function listCouriers(db,user) {
-  if (user.role==='courier') throw err('قائمة المندوبين للإدارة ومديري الفروع','FORBIDDEN');
+  assertCan(user,'couriers.read');
   return db.prepare(`SELECT u.id,u.name,u.email,u.phone,
     (SELECT COUNT(*) FROM orders o WHERE o.courier_id=u.id AND o.status='out_for_delivery') active_deliveries,
     (SELECT COUNT(*) FROM orders o WHERE o.courier_id=u.id AND o.status='delivered') delivered_total
@@ -211,10 +225,13 @@ async function storeCatalog(db) {
     .map(p=>({...p,price:p.reference_price,price_known:p.reference_price!==null,
       min_qty:p.min_qty??(/حد أدنى 5/.test(p.notes||'')?5:1)}));
   return { branches,products,whatsapp_number:settings.whatsapp_number||'',
+    delivery:growth.deliveryConfig(settings), slots:growth.slotConfig(settings),
+    slot_times:growth.slotTimes(settings),
     payment:'الدفع عند الاستلام/التسليم — لا دفع إلكتروني مفعّل بعد',
     note:'الأسعار المعروضة من قائمة درة العنب المعتمدة؛ الأصناف بلا سعر يُؤكد سعرها عند تأكيد الطلب.' };
 }
-async function createOrder(db,{branch_id,customer_name,customer_phone,customer_address=null,note=null,items=[],channel='store',created_by=null,org_id=null}={}) {
+async function createOrder(db,{branch_id,customer_name,customer_phone,customer_address=null,note=null,items=[],channel='store',created_by=null,org_id=null,
+    fulfillment=null,delivery_zone=null,scheduled_slot=null,coupon_code=null,loyalty_redeem_points=0,address_label=null}={}) {
   const oid=org_id||await orgId(db); if(!oid) throw err('المتجر غير مهيأ بعد','NOT_FOUND');
   const branch=await db.prepare('SELECT * FROM branches WHERE id=? AND org_id=?').get(branch_id,oid);
   if(!branch) throw err('فرع غير معروف');
@@ -222,32 +239,66 @@ async function createOrder(db,{branch_id,customer_name,customer_phone,customer_a
   const phone=String(customer_phone||'').replace(/[^\d+]/g,'');
   if(phone.replace(/\D/g,'').length<9) throw err('رقم جوال العميل مطلوب بصيغة صحيحة');
   if(!Array.isArray(items)||!items.length) throw err('الطلب بلا أصناف');
-  const lines=[]; let total=0, complete=true;
+  const lines=[]; let subtotal=0, complete=true;
   for (const it of items) {
     const p=await db.prepare('SELECT * FROM products WHERE id=? AND org_id=? AND active=1').get(Number(it.product_id),oid);
     if(!p) throw err('صنف غير معروف في الطلب');
     const qty=num(it.qty,'الكمية'); if(qty<=0) throw err(`كمية ${p.name} يجب أن تكون أكبر من صفر`);
     const min=p.min_qty??(/حد أدنى 5/.test(p.notes||'')?5:1);
     if(qty<min) throw err(`${p.name}: الحد الأدنى ${min} ${p.unit}`);
-    if(p.reference_price===null) complete=false; else total+=p.reference_price*qty;
+    if(p.reference_price===null) complete=false; else subtotal+=p.reference_price*qty;
     lines.push({p,qty});
   }
+  subtotal=growth.round2(subtotal);
+  const settings=await getSettings(db,oid);
+  // No address + no explicit fulfillment = pickup (legacy/admin orders unchanged).
+  const fulfil = fulfillment==='delivery' ? 'delivery'
+    : fulfillment==='pickup' ? 'pickup' : (customer_address ? 'delivery' : 'pickup');
+  if (fulfil==='delivery' && !String(customer_address||'').trim()) throw err('عنوان التوصيل مطلوب لطلبات التوصيل');
+  await growth.validateSlot(db,oid,settings,branch_id,scheduled_slot||null);
+  let discount=0, coupon=null;
+  if (coupon_code) { const v=await growth.validateCoupon(db,oid,coupon_code,subtotal,phone);
+    coupon=v; discount+=v.discount; }
+  const customer=await growth.upsertCustomer(db,oid,phone,String(customer_name).trim());
+  let loyaltyRedeemed=0;
+  const wantPoints=Math.floor(num(loyalty_redeem_points||0,'نقاط الولاء'));
+  if (wantPoints>0) {
+    if (wantPoints>customer.points_balance) throw err(`رصيد نقاطك ${customer.points_balance} فقط`);
+    const cap=Math.floor(subtotal*Number(settings.loyalty_max_discount_pct||20)/100);
+    loyaltyRedeemed=Math.min(wantPoints,cap);
+    if (loyaltyRedeemed<=0) throw err('لا يمكن استبدال نقاط على هذا الطلب');
+    discount+=loyaltyRedeemed; // 1 point = 1 SAR
+  }
+  discount=growth.round2(Math.min(discount,subtotal));
+  const discounted=growth.round2(subtotal-discount);
+  const quote=growth.quoteDelivery(settings,{fulfillment:fulfil,zone:delivery_zone,subtotal:discounted});
+  if (coupon?.free_delivery) quote.fee=0;
+  if (fulfil==='delivery' && complete && subtotal<quote.min_order)
+    throw err(`الحد الأدنى لطلب التوصيل ${quote.min_order} ر.س (قيمة أصنافك ${subtotal} ر.س) — قيمة افتراضية قابلة للتعديل من الإدارة`);
+  const total=complete?growth.round2(discounted+quote.fee):null;
   const code='AD-'+crypto.randomBytes(3).toString('hex').toUpperCase();
   const tracking=crypto.randomBytes(12).toString('hex');
+  const ratingToken=crypto.randomBytes(9).toString('hex');
   const deliveryCode=String(crypto.randomInt(1000,10000));
-  const id=Number((await db.prepare(`INSERT INTO orders(org_id,branch_id,code,channel,customer_name,customer_phone,customer_address,note,status,total_sar,total_complete,tracking_token,delivery_code,created_by,created_at,updated_at)
-    VALUES(?,?,?,?,?,?,?,?, 'new',?,?,?,?,?,?,?)`)
+  const id=Number((await db.prepare(`INSERT INTO orders(org_id,branch_id,code,channel,customer_name,customer_phone,customer_address,note,status,total_sar,total_complete,tracking_token,delivery_code,created_by,created_at,updated_at,fulfillment,delivery_zone,delivery_fee,subtotal_sar,discount_sar,coupon_code,scheduled_slot,customer_id,loyalty_redeemed,rating_token)
+    VALUES(?,?,?,?,?,?,?,?, 'new',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
     .run(oid,branch_id,code,channel,String(customer_name).trim(),phone,customer_address,note,
-      complete?total:null,complete?1:0,tracking,deliveryCode,created_by,now(),now())).lastInsertRowid);
+      total,complete?1:0,tracking,deliveryCode,created_by,now(),now(),fulfil,quote.zone,quote.fee,
+      complete?subtotal:null,discount,coupon?coupon.code:null,scheduled_slot||null,customer.id,loyaltyRedeemed,ratingToken)).lastInsertRowid);
   for (const {p,qty} of lines)
     await db.prepare('INSERT INTO order_items(order_id,product_id,product_name,unit,qty,unit_price) VALUES(?,?,?,?,?,?)')
       .run(id,p.id,p.name,p.unit,qty,p.reference_price);
+  if (coupon) await db.prepare('UPDATE coupons SET used_count=used_count+1 WHERE id=?').run(coupon.coupon.id);
+  if (loyaltyRedeemed) await growth.loyaltyMove(db,oid,customer.id,id,'redeem',-loyaltyRedeemed,'استبدال عند الطلب '+code);
+  if (customer_address) await growth.saveAddress(db,customer.id,customer_address,quote.zone,address_label||'المنزل');
   await db.prepare('INSERT INTO order_events(order_id,actor_id,actor_label,to_status,note,created_at) VALUES(?,?,?,?,?,?)')
-    .run(id,created_by,channel==='store'?'العميل (المتجر)':'الإدارة','new',null,now());
-  await audit(db,{orgId:oid,userId:created_by,action:'order.create',entity:`order:${id}`,details:{code,channel,branch_id,items:lines.length}});
-  const settings=await getSettings(db,oid);
+    .run(id,created_by,channel==='store'?'العميل (المتجر)':'الإدارة','new',scheduled_slot?`فتحة ${scheduled_slot}`:null,now());
+  await audit(db,{orgId:oid,userId:created_by,action:'order.create',entity:`order:${id}`,details:{code,channel,branch_id,items:lines.length,fulfillment:fulfil,coupon:coupon?.code||null,slot:scheduled_slot||null}});
   const order=await getOrder(db,id);
-  return { ...order,tracking_token:tracking,delivery_code:deliveryCode,
+  const freshCustomer=await db.prepare('SELECT points_balance FROM customers WHERE id=?').get(customer.id);
+  return { ...order,tracking_token:tracking,delivery_code:deliveryCode,rating_token:ratingToken,
+    rating_link:`/store?rate=${code}&token=${ratingToken}`,
+    points_balance:freshCustomer.points_balance,
     whatsapp_link:whatsappOrderLink(settings.whatsapp_number,order) };
 }
 async function getOrder(db,id) {
@@ -257,10 +308,11 @@ async function getOrder(db,id) {
   o.items=await db.prepare('SELECT * FROM order_items WHERE order_id=? ORDER BY id').all(id);
   o.events=await db.prepare('SELECT * FROM order_events WHERE order_id=? ORDER BY id').all(id);
   o.status_ar=ORDER_STATUS_AR[o.status];
-  delete o.tracking_token; delete o.delivery_code;
+  delete o.tracking_token; delete o.delivery_code; delete o.rating_token;
   return o;
 }
 async function listOrders(db,user,{status=null}={}) {
+  if (user.role!=='courier') assertCan(user,'orders.read');
   let rows;
   if (user.role==='courier') {
     rows=await db.prepare(`SELECT o.id FROM orders o WHERE o.org_id=? AND o.courier_id=? ${status?'AND o.status=?':''} ORDER BY o.id DESC LIMIT 100`)
@@ -272,13 +324,13 @@ async function listOrders(db,user,{status=null}={}) {
   }
   const out=[]; for (const r of rows) out.push(await getOrder(db,r.id)); return out;
 }
-async function transitionOrder(db,user,id,{status,courier_id=null,delivery_code=null,note=null}={}) {
+async function transitionOrder(db,user,id,{status,courier_id=null,delivery_code=null,note=null,proof_photo=null}={}) {
   const o=await db.prepare('SELECT * FROM orders WHERE id=? AND org_id=?').get(id,user.org_id);
   if(!o) throw err('طلب غير موجود','NOT_FOUND');
   if (user.role==='courier') {
     if (o.courier_id!==user.id) throw err('هذا الطلب ليس مسنداً إليك','FORBIDDEN');
     if (!['out_for_delivery','delivered'].includes(status)) throw err('المندوب يؤكد الاستلام والتسليم فقط','FORBIDDEN');
-  } else await assertBranchAccess(db,user,o.branch_id);
+  } else { assertCan(user,'orders.write'); await assertBranchAccess(db,user,o.branch_id); }
   if (!(ORDER_FLOW[o.status]||[]).includes(status))
     throw err(`لا يمكن نقل الطلب من «${ORDER_STATUS_AR[o.status]}» إلى «${ORDER_STATUS_AR[status]||status}»`);
   let courierId=o.courier_id;
@@ -288,10 +340,26 @@ async function transitionOrder(db,user,id,{status,courier_id=null,delivery_code=
     const c=await db.prepare("SELECT id FROM users WHERE id=? AND org_id=? AND role='courier'").get(courierId,user.org_id);
     if(!c) throw err('مندوب غير معروف');
   }
-  if (status==='delivered' && o.courier_id && user.role==='courier' && String(delivery_code||'')!==o.delivery_code)
-    throw err('رمز تأكيد التسليم غير صحيح؛ اطلبه من العميل');
+  if (status==='delivered' && o.courier_id && user.role==='courier'
+      && String(delivery_code||'')!==o.delivery_code && !proof_photo)
+    throw err('أكّد التسليم برمز العميل أو صورة تسليم');
   await db.prepare('UPDATE orders SET status=?,courier_id=?,updated_at=?,delivered_at=? WHERE id=?')
     .run(status,courierId,now(),status==='delivered'?now():o.delivered_at,id);
+  if (status==='delivered' && proof_photo)
+    await growth.saveDeliveryProof(db,id,courierId||user.id,proof_photo);
+  if (status==='delivered' && o.customer_id && !o.loyalty_earned) {
+    const settings=await getSettings(db,user.org_id);
+    const earned=Math.floor((o.total_sar||0)/10)*Number(settings.loyalty_points_per_10sar||1);
+    if (earned>0) { await growth.loyaltyMove(db,user.org_id,o.customer_id,id,'earn',earned,'نقاط تسليم '+o.code);
+      await db.prepare('UPDATE orders SET loyalty_earned=? WHERE id=?').run(earned,id); }
+  }
+  if (status==='cancelled') { // refund coupon use + redeemed points, once
+    if (o.coupon_code) await db.prepare('UPDATE coupons SET used_count=CASE WHEN used_count>0 THEN used_count-1 ELSE 0 END WHERE org_id=? AND code=?').run(user.org_id,o.coupon_code);
+    if (o.customer_id && o.loyalty_redeemed) {
+      const already=await db.prepare("SELECT id FROM loyalty_ledger WHERE order_id=? AND kind='refund'").get(id);
+      if (!already) await growth.loyaltyMove(db,user.org_id,o.customer_id,id,'refund',o.loyalty_redeemed,'إلغاء '+o.code);
+    }
+  }
   await db.prepare('INSERT INTO order_events(order_id,actor_id,actor_label,from_status,to_status,note,created_at) VALUES(?,?,?,?,?,?,?)')
     .run(id,user.id,user.name,o.status,status,note,now());
   await audit(db,{orgId:user.org_id,userId:user.id,action:'order.transition',entity:`order:${id}`,details:{code:o.code,from:o.status,to:status,courier_id:courierId}});
@@ -301,17 +369,24 @@ async function trackOrder(db,code,token) {
   const o=await db.prepare('SELECT id FROM orders WHERE code=? AND tracking_token=?').get(String(code||'').trim().toUpperCase(),String(token||''));
   if(!o) throw err('طلب غير موجود أو رابط تتبع غير صالح','NOT_FOUND');
   const full=await getOrder(db,o.id);
-  const raw=await db.prepare('SELECT delivery_code FROM orders WHERE id=?').get(o.id);
+  const raw=await db.prepare('SELECT delivery_code,rating_token FROM orders WHERE id=?').get(o.id);
   return { code:full.code,status:full.status,status_ar:full.status_ar,branch:full.branch,items:full.items,
     total_sar:full.total_sar,total_complete:full.total_complete,payment_status:full.payment_status,
-    delivery_code:raw.delivery_code,events:full.events.map(e=>({to_status:e.to_status,status_ar:ORDER_STATUS_AR[e.to_status],created_at:e.created_at})) };
+    delivery_code:raw.delivery_code,fulfillment:full.fulfillment,delivery_zone:full.delivery_zone,
+    delivery_fee:full.delivery_fee,subtotal_sar:full.subtotal_sar,discount_sar:full.discount_sar,
+    coupon_code:full.coupon_code,scheduled_slot:full.scheduled_slot,
+    rating_link:full.status==='delivered'?`/store?rate=${full.code}&token=${raw.rating_token}`:null,
+    events:full.events.map(e=>({to_status:e.to_status,status_ar:ORDER_STATUS_AR[e.to_status],created_at:e.created_at})) };
 }
 
 /* ---------- WhatsApp layer (links live; official API gated on credentials) ---------- */
 function waLink(number,text){ return number?`https://wa.me/${String(number).replace(/\D/g,'')}?text=${encodeURIComponent(text)}`:null; }
 function orderSummaryText(o){
   const lines=o.items.map(i=>`- ${i.product_name}: ${i.qty} ${i.unit}${i.unit_price!==null?` × ${i.unit_price} ر.س`:''}`).join('\n');
-  return `طلب درة العنب ${o.code} (${o.branch})\n${lines}\n${o.total_complete?`الإجمالي: ${o.total_sar} ر.س`:'الإجمالي يُؤكد عند تأكيد الطلب'}\nالعميل: ${o.customer_name} ${o.customer_phone}${o.customer_address?'\nالعنوان: '+o.customer_address:''}`;
+  const extra=[o.scheduled_slot?`الفتحة: ${o.scheduled_slot.replace('T',' ')}`:null,
+    o.discount_sar?`خصم: ${o.discount_sar} ر.س${o.coupon_code?' ('+o.coupon_code+')':''}`:null,
+    o.delivery_fee?`رسوم توصيل: ${o.delivery_fee} ر.س`:null].filter(Boolean).join('\n');
+  return `طلب درة العنب ${o.code} (${o.branch})\n${lines}\n${extra?extra+'\n':''}${o.total_complete?`الإجمالي: ${o.total_sar} ر.س`:'الإجمالي يُؤكد عند تأكيد الطلب'}\nالعميل: ${o.customer_name} ${o.customer_phone}${o.customer_address?'\nالعنوان: '+o.customer_address:''}`;
 }
 const whatsappOrderLink=(number,o)=>waLink(number,orderSummaryText(o));
 function whatsappStatus(env=process.env){
@@ -383,5 +458,5 @@ async function scanLookup(db,user,code){
 module.exports={ ORDER_STATUS_AR,getSettings,setSettings,checkAlerts,listAlerts,ackAlert,
   forecastV2,saveForecastDecision,weeklyComparison,todayNow,createCourier,listCouriers,
   storeCatalog,createOrder,getOrder,listOrders,transitionOrder,trackOrder,
-  waLink,orderSummaryText,whatsappOrderLink,whatsappStatus,whatsappSend,
+  orgId,growth,waLink,orderSummaryText,whatsappOrderLink,whatsappStatus,whatsappSend,
   whatsappWebhookVerify,whatsappWebhookReceive,dayReport,scanLookup,addDays };

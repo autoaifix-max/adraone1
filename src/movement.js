@@ -3,7 +3,7 @@
  * inventory by owner decision (2026-12-19): quantities only, no money values. */
 const crypto = require('node:crypto');
 const { now } = require('./db');
-const { allowedBranchIds, assertBranchAccess } = require('./auth');
+const { allowedBranchIds, assertBranchAccess, assertCan } = require('./auth');
 const { audit } = require('./audit');
 
 const WASTE_FIELDS = ['waste_damaged','waste_broken','waste_burnt','waste_unfit','waste_internal','waste_adjustment'];
@@ -101,6 +101,7 @@ async function dayView(db, user, branchId, date=today()) {
 }
 function assertDayWritable(day) { if (day.status==='closed') throw err('اليوم معتمد ومغلق؛ التعديل بصلاحية الإدارة مع سبب','CLOSED'); }
 async function saveReceiving(db, user, branchId, date, lines=[]) {
+  assertCan(user,'day.write');
   const day = await ensureDay(db,user,branchId,date); assertDayWritable(day);
   const upd = db.prepare(`UPDATE day_lines SET received=?,received_source=?,received_at=?,received_note=?,entered_by=?,updated_at=? WHERE day_id=? AND product_id=?`);
   for (const l of lines) await upd.run(num(l.received,'المستلم'), l.source||null, l.received_at||now(), l.note||null, user.id, now(), day.id, Number(l.product_id));
@@ -109,12 +110,14 @@ async function saveReceiving(db, user, branchId, date, lines=[]) {
   return await dayView(db,user,branchId,date);
 }
 async function markReady(db,user,branchId,date) {
+  assertCan(user,'day.write');
   const day = await ensureDay(db,user,branchId,date); assertDayWritable(day);
   await db.prepare(`UPDATE branch_days SET status='ready' WHERE id=?`).run(day.id);
   await audit(db,{orgId:user.org_id,userId:user.id,action:'day.ready',entity:`day:${day.id}`});
   return await dayView(db,user,branchId,date);
 }
 async function saveClosingDraft(db,user,branchId,date,lines=[],note=null) {
+  assertCan(user,'day.write');
   const day = await ensureDay(db,user,branchId,date); assertDayWritable(day);
   for (const l of lines) {
     const vals = WASTE_FIELDS.map(f=>num(l[f],f));
@@ -140,6 +143,7 @@ function closingErrors(view) {
   return errors;
 }
 async function approveClose(db,user,branchId,date) {
+  assertCan(user,'day.approve');
   const view = await dayView(db,user,branchId,date); assertDayWritable(view.day);
   const errors = closingErrors(view);
   if (errors.length) throw err('لا يمكن اعتماد الإغلاق: '+errors.join('؛ '));
@@ -174,6 +178,7 @@ const MAX_ATTACHMENT_BYTES = 5*1024*1024;
  * BYTEA), never on local disk: Vercel's filesystem is ephemeral, so a file
  * written there would silently vanish. `path` stays as legacy metadata. */
 async function saveAttachment(db,user,branchId,date,{filename,mime,data_base64}={}) {
+  assertCan(user,'day.write');
   const day = await ensureDay(db,user,branchId,date);
   if (!/^image\/(png|jpeg|webp)$/.test(mime||'')) throw err('الصورة يجب أن تكون PNG أو JPEG أو WebP');
   const buf = Buffer.from(String(data_base64||''),'base64');
@@ -198,6 +203,7 @@ async function getAttachment(db,user,id) {
 
 /* ---------- transfers ---------- */
 async function createTransfer(db,user,{from_branch_id,to_branch_id,product_id,qty,date=today(),note=null,idempotency_key=null}={}) {
+  assertCan(user,'transfers');
   await assertBranchAccess(db,user,from_branch_id);
   if (Number(from_branch_id)===Number(to_branch_id)) throw err('لا تحويل داخل الفرع نفسه');
   const to = await branchRow(db,to_branch_id); if (!to || to.org_id!==user.org_id) throw err('فرع مستلم غير معروف','NOT_FOUND');
@@ -213,6 +219,7 @@ async function createTransfer(db,user,{from_branch_id,to_branch_id,product_id,qt
   return await db.prepare('SELECT * FROM transfers WHERE id=?').get(id);
 }
 async function confirmTransfer(db,user,id,{qty_received,date=today()}={}) {
+  assertCan(user,'transfers');
   const t = await db.prepare('SELECT * FROM transfers WHERE id=? AND org_id=?').get(id,user.org_id);
   if (!t) throw err('تحويل غير موجود','NOT_FOUND');
   await assertBranchAccess(db,user,t.to_branch_id);
