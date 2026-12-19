@@ -9,6 +9,9 @@ const { audit } = require('./audit');
 const WASTE_FIELDS = ['waste_damaged','waste_broken','waste_burnt','waste_unfit','waste_internal','waste_adjustment'];
 const STATUS_AR = { not_started:'لم يبدأ', receiving:'قيد الاستلام', ready:'جاهز للبيع', closed:'تم الإغلاق' };
 const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Riyadh' });
+/** Riyadh calendar date of an ISO timestamp. Stored timestamps are UTC, so
+ * substr(...,1,10) is wrong between 21:00Z and midnight Riyadh. */
+const riyadhDate = iso => iso ? new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Asia/Riyadh' }) : null;
 const num = (v, name) => { const n = Number(v ?? 0); if (!Number.isFinite(n) || n < 0) throw err(`قيمة غير صالحة: ${name}`); return n; };
 function err(m, code='VALIDATION') { const e = new Error(m); e.code = code; return e; }
 const branchRow = async (db,id) => db.prepare('SELECT * FROM branches WHERE id=?').get(id);
@@ -81,15 +84,24 @@ async function dayView(db, user, branchId, date=today()) {
   for (const l of rawLines) {
       const t = await transferSums(db,branchId,date,l.product_id);
       const waste = WASTE_FIELDS.reduce((s,f)=>s+(l[f]||0),0);
-      // Delivered customer orders that day: part of computed sold, shown and
-      // validated so the closing equation stays intact (no POS, no double count).
-      let orders_qty = 0;
-      try { orders_qty = (await db.prepare(`SELECT COALESCE(SUM(oi.qty),0) s FROM order_items oi
-        JOIN orders o ON o.id=oi.order_id WHERE o.branch_id=? AND oi.product_id=?
-        AND o.status='delivered' AND substr(o.delivered_at,1,10)=?`).get(branchId,l.product_id,date)).s; } catch(e) {}
+      // Delivered customer orders + in-house cashier sales that day: part of
+      // computed sold, shown and validated so the closing equation stays
+      // intact (no external POS, no double count). Delivered timestamps are
+      // UTC; compare by Riyadh date, not substr.
+      let orders_qty = 0, pos_qty = 0;
+      try {
+        const delivered = await db.prepare(`SELECT oi.qty, o.delivered_at FROM order_items oi
+          JOIN orders o ON o.id=oi.order_id WHERE o.branch_id=? AND oi.product_id=?
+          AND o.status='delivered'`).all(branchId,l.product_id);
+        orders_qty = delivered.filter(r=>riyadhDate(r.delivered_at)===date)
+          .reduce((s,r)=>s+r.qty,0);
+      } catch(e) {}
+      try { pos_qty = (await db.prepare(`SELECT COALESCE(SUM(pi.qty),0) s FROM pos_sale_items pi
+        JOIN pos_sales ps ON ps.id=pi.sale_id WHERE ps.branch_id=? AND pi.product_id=?
+        AND ps.sale_date=?`).get(branchId,l.product_id,date)).s; } catch(e) {}
       const available = l.carryover + l.received + t.transfer_in;
       const sold = l.closing_remaining===null && available>0 ? null : available - (l.closing_remaining??0) - t.transfer_out - waste;
-      lines.push({ ...l, ...t, waste_total:waste, available, sold, orders_qty });
+      lines.push({ ...l, ...t, waste_total:waste, available, sold, orders_qty, pos_qty });
   }
   const totals = lines.reduce((a,l)=>({ carryover:a.carryover+l.carryover, received:a.received+l.received,
     transfer_in:a.transfer_in+l.transfer_in, transfer_out:a.transfer_out+l.transfer_out, available:a.available+l.available,
@@ -138,7 +150,8 @@ function closingErrors(view) {
     if (l.closing_remaining===null) continue;
     if (l.sold<0) errors.push(`${l.product_name}: المباع المحسوب سالب (${l.sold}) — راجع المتاح ${l.available} والمتبقي ${l.closing_remaining} والهدر ${l.waste_total} والتحويل الصادر ${l.transfer_out}`);
     if (l.closing_remaining>l.available) errors.push(`${l.product_name}: المتبقي أكبر من المتاح`);
-    if ((l.orders_qty||0)>0 && l.sold<l.orders_qty) errors.push(`${l.product_name}: المباع المحسوب (${l.sold}) أقل من طلبات العملاء المسلّمة (${l.orders_qty}) — راجع المتبقي والهدر`);
+    const recorded = (l.orders_qty||0) + (l.pos_qty||0);
+    if (recorded>0 && l.sold<recorded) errors.push(`${l.product_name}: المباع المحسوب (${l.sold}) أقل من طلبات العملاء المسلّمة والمباع المسجل (طلبات مسلّمة ${l.orders_qty||0} + كاشير ${l.pos_qty||0}) — راجع المتبقي والهدر`);
   }
   return errors;
 }
@@ -310,6 +323,6 @@ async function forecastTomorrow(db,user,branchId) {
   return { branch:(await branchRow(db,branchId)).name_ar, based_on_closed_days:closed.map(d=>d.date), rows:out,
     source:'سجل إغلاقات أدرى الفعلي' };
 }
-module.exports = { WASTE_FIELDS, STATUS_AR, today, listProducts, createProduct, updateProduct, ensureDay, dayView,
+module.exports = { WASTE_FIELDS, STATUS_AR, today, riyadhDate, listProducts, createProduct, updateProduct, ensureDay, dayView,
   saveReceiving, markReady, saveClosingDraft, closingErrors, approveClose, correctClosed, saveAttachment, getAttachment,
   createTransfer, confirmTransfer, listTransfers, historyRows, dashboard, forecastTomorrow };

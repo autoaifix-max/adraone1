@@ -15,6 +15,8 @@ const { audit } = require('./audit');
 const mv = require('./movement');
 const ops = require('./ops');
 const growth = require('./growth');
+const smart = require('./smart');
+const apps = require('./apps');
 const { toCsv, toXlsx, toCsvRows, toXlsxRows } = require('./exporter');
 const { backupDb, verifyBackup, POSTGRES_BACKUP_MSG } = require('./backup');
 const { createLoginLimiter } = require('./ratelimit');
@@ -179,7 +181,7 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
       if (url.pathname.startsWith('/api/')) {
         const user = await authed(req); if (!user) return send(res, 401, { error: 'يلزم تسجيل الدخول' }, undefined, {}, env);
         // Courier isolation: own assigned orders only.
-        if (user.role === 'courier' && !['/api/me','/api/logout','/api/orders','/api/scan','/api/courier/board'].includes(url.pathname)
+        if (user.role === 'courier' && !['/api/me','/api/logout','/api/orders','/api/scan','/api/courier/board','/api/smart/route'].includes(url.pathname)
             && !/^\/api\/orders\/\d+\/transition$/.test(url.pathname))
           return send(res, 403, { error: 'حساب المندوب يصل إلى طلباته المسندة فقط' }, undefined, {}, env);
         // Fine-grained roles: accountant is read-only; order receiver is orders-scoped.
@@ -188,7 +190,9 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
           return send(res, 403, { error: 'المحاسب قراءة فقط' }, undefined, {}, env);
         if (user.role === 'order_receiver'
             && !['/api/me','/api/logout','/api/orders','/api/couriers','/api/alerts','/api/settings',
-                 '/api/scan','/api/feedback','/api/stockout','/api/products'].includes(url.pathname)
+                 '/api/scan','/api/feedback','/api/stockout','/api/products','/api/smart/overview',
+                 '/api/home','/api/pos/sales','/api/warehouse','/api/factory-orders',
+                 '/api/smart/assignment','/api/smart/proposals','/api/smart/churn','/api/smart/route'].includes(url.pathname)
             && !/^\/api\/orders\/\d+\/transition$/.test(url.pathname)
             && !/^\/api\/alerts\/\d+\/ack$/.test(url.pathname))
           return send(res, 403, { error: 'مستلم الطلبات يصل إلى الطلبات وما يتصل بها فقط' }, undefined, {}, env);
@@ -363,6 +367,77 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
           return send(res, 200, toCsvRows(headers, rows), 'text/csv; charset=utf-8',
             { 'Content-Disposition': `attachment; filename="adra-weekly-${data.from}-${data.to}.csv"` }, env);
         }
+
+        /* ---- smart decision layer: proposals execute only after owner approval ---- */
+        if (url.pathname === '/api/smart/overview') return send(res, 200, await smart.overview(db, user), undefined, {}, env);
+        if (url.pathname === '/api/smart/anomalies') return send(res, 200, await smart.anomalies(db, user), undefined, {}, env);
+        if (url.pathname === '/api/smart/prep' && req.method === 'GET') {
+          const target = q.date || ops.addDays(mv.today(), 1);
+          const prep = await smart.getPrepOrder(db, user, target);
+          if (q.format === 'csv') return send(res, 200, await smart.prepOrderCsv(db, user, target), 'text/csv; charset=utf-8',
+            { 'Content-Disposition': `attachment; filename="adra-prep-${target}.csv"` }, env);
+          return send(res, 200, prep || { target_date: target, status: 'none', lines: [] }, undefined, {}, env);
+        }
+        if (url.pathname === '/api/smart/prep/generate' && req.method === 'POST')
+          return send(res, 201, await smart.generatePrepOrder(db, user, await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/smart/prep/approve' && req.method === 'POST') {
+          const body = await json(req);
+          return send(res, 200, await smart.approvePrepOrder(db, user, body.target_date), undefined, {}, env);
+        }
+        if (url.pathname === '/api/smart/offers' && req.method === 'GET')
+          return send(res, 200, await smart.offerSuggestions(db, user), undefined, {}, env);
+        if (url.pathname === '/api/smart/offers/propose' && req.method === 'POST')
+          return send(res, 201, await smart.offerSuggestions(db, user, { createProposals: true }), undefined, {}, env);
+        if (url.pathname === '/api/smart/offers/impact')
+          return send(res, 200, await smart.offerImpact(db, user, q.code), undefined, {}, env);
+        if (url.pathname === '/api/smart/churn' && req.method === 'GET')
+          return send(res, 200, await smart.churnRisk(db, user), undefined, {}, env);
+        if (url.pathname === '/api/smart/churn/propose' && req.method === 'POST')
+          return send(res, 201, await smart.churnRisk(db, user, { createProposals: true }), undefined, {}, env);
+        if (url.pathname === '/api/smart/assignment' && req.method === 'POST')
+          return send(res, 200, await smart.assignmentSuggestion(db, user, await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/smart/route')
+          return send(res, 200, await smart.courierRoute(db, user, { courier_id: q.courier_id ? Number(q.courier_id) : null }), undefined, {}, env);
+        if (url.pathname === '/api/smart/occasions')
+          return send(res, 200, await smart.occasionForecast(db, user), undefined, {}, env);
+        if (url.pathname === '/api/smart/photo-reviews' && req.method === 'GET')
+          return send(res, 200, { rows: await smart.listPhotoReviews(db, user, { status: q.status || null }) }, undefined, {}, env);
+        if (url.pathname === '/api/smart/photo-reviews' && req.method === 'POST')
+          return send(res, 201, await smart.createPhotoReview(db, user, await json(req)), undefined, {}, env);
+        const photoM = url.pathname.match(/^\/api\/smart\/photo-reviews\/(\d+)\/review$/);
+        if (photoM && req.method === 'POST')
+          return send(res, 200, await smart.reviewPhoto(db, user, Number(photoM[1]), await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/smart/costs' && req.method === 'GET')
+          return send(res, 200, await smart.listCosts(db, user), undefined, {}, env);
+        if (url.pathname === '/api/smart/costs' && req.method === 'POST')
+          return send(res, 200, await smart.setProductCost(db, user, await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/smart/profitability')
+          return send(res, 200, await smart.profitability(db, user, { from: q.from || null, to: q.to || null }), undefined, {}, env);
+        if (url.pathname === '/api/smart/proposals' && req.method === 'GET')
+          return send(res, 200, { rows: await smart.listProposals(db, user, { status: q.status || null }) }, undefined, {}, env);
+        if (url.pathname === '/api/smart/proposals' && req.method === 'POST')
+          return send(res, 201, await smart.createProposal(db, user, await json(req)), undefined, {}, env);
+        const propM = url.pathname.match(/^\/api\/smart\/proposals\/(\d+)\/(approve|reject)$/);
+        if (propM && req.method === 'POST')
+          return send(res, 200, await smart.decideProposal(db, user, Number(propM[1]), propM[2] === 'approve'), undefined, {}, env);
+        /* ---- app sections: home badges / cashier / warehouse / factory ---- */
+        if (url.pathname === '/api/home' && req.method === 'GET')
+          return send(res, 200, await apps.homeSummary(db, user), undefined, {}, env);
+        if (url.pathname === '/api/pos/sales' && req.method === 'GET')
+          return send(res, 200, await apps.listPosSales(db, user,
+            { date: q.date || null, branch_id: q.branch_id ? Number(q.branch_id) : null }), undefined, {}, env);
+        if (url.pathname === '/api/pos/sales' && req.method === 'POST')
+          return send(res, 201, await apps.createPosSale(db, user, await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/warehouse' && req.method === 'GET')
+          return send(res, 200, await apps.warehouse(db, user, { date: q.date || null }), undefined, {}, env);
+        if (url.pathname === '/api/factory-orders' && req.method === 'GET')
+          return send(res, 200, await apps.listFactoryOrders(db, user,
+            { status: q.status || null, branch_id: q.branch_id ? Number(q.branch_id) : null }), undefined, {}, env);
+        if (url.pathname === '/api/factory-orders' && req.method === 'POST')
+          return send(res, 201, await apps.createFactoryOrder(db, user, await json(req)), undefined, {}, env);
+        const facM = url.pathname.match(/^\/api\/factory-orders\/(\d+)\/transition$/);
+        if (facM && req.method === 'POST')
+          return send(res, 200, await apps.transitionFactoryOrder(db, user, Number(facM[1]), await json(req)), undefined, {}, env);
         if (url.pathname === '/api/backup' && req.method === 'POST') {
           if (user.role !== 'owner') return send(res, 403, { error: 'النسخ الاحتياطي للإدارة العليا' }, undefined, {}, env);
           if (db.engine !== 'sqlite') return send(res, 501, { error: POSTGRES_BACKUP_MSG }, undefined, {}, env);

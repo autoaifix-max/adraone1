@@ -60,11 +60,11 @@ const ROLES = { owner:'إدارة عليا', branch_manager:'مدير فرع', b
  * every non-owner is limited to assigned branches (accountant with none = all, read-only). */
 const PERMISSIONS = {
   owner: ['*'],
-  branch_manager: ['day.read','day.write','day.approve','transfers','orders.read','orders.write','alerts','reports.read','export','feedback.read','stockout','couriers.read'],
-  branch_supervisor: ['day.read','day.write','transfers','orders.read','orders.write','alerts','reports.read','export','feedback.read','stockout','couriers.read'],
-  order_receiver: ['orders.read','orders.write','alerts.read','feedback.read','stockout','couriers.read','products.read'],
-  accountant_readonly: ['day.read','orders.read','reports.read','export','feedback.read','coupons.read','stockout'],
-  courier: ['orders.own'],
+  branch_manager: ['day.read','day.write','day.approve','transfers','orders.read','orders.write','alerts','reports.read','export','feedback.read','stockout','couriers.read','smart.read','smart.write','pos.read','pos.write','warehouse.read','factory.read','factory.write'],
+  branch_supervisor: ['day.read','day.write','transfers','orders.read','orders.write','alerts','reports.read','export','feedback.read','stockout','couriers.read','smart.read','smart.write','pos.read','pos.write','warehouse.read','factory.read','factory.write'],
+  order_receiver: ['orders.read','orders.write','alerts.read','feedback.read','stockout','couriers.read','products.read','smart.read','pos.read','pos.write','warehouse.read','factory.read'],
+  accountant_readonly: ['day.read','orders.read','reports.read','export','feedback.read','coupons.read','stockout','smart.read','pos.read','warehouse.read','factory.read'],
+  courier: ['orders.own','smart.route'],
 };
 const can = (user, perm) => { const list = PERMISSIONS[user?.role] || [];
   return list.includes('*') || list.includes(perm); };

@@ -23,7 +23,13 @@ const DEFAULT_SETTINGS = { close_time:'23:00', escalation_minutes:'60', waste_li
   delivery_fee_default:'10', delivery_min_order:'20', delivery_free_over:'80', delivery_zones_json:'',
   open_time:'12:00', close_time_slots:'23:00', slot_minutes:'60', slot_capacity_per_branch:'10',
   stockout_threshold_hours:'3', loyalty_points_per_10sar:'1', loyalty_max_discount_pct:'20',
-  export_schedule_enabled:'0', export_schedule_day:'saturday', export_schedule_time:'09:00' };
+  export_schedule_enabled:'0', export_schedule_day:'saturday', export_schedule_time:'09:00',
+  courier_cost_per_order:'', branch_daily_fixed_cost:'', churn_days:'30', anomaly_threshold_pct:'50',
+  // App-sections settings (2026-12-20). Defaults labelled unapproved in UI;
+  // empty = not entered by owner, never invented.
+  business_name:'درة العنب', business_phone:'', business_city:'عنيزة',
+  branch_settings_json:'', alerts_enabled:'1', receipt_footer:'', receipt_paper_size:'80mm',
+  theme_default:'dark', factory_name:'معمل درة العنب' };
 async function getSettings(db, orgId) {
   const rows = await db.prepare('SELECT key,value FROM settings WHERE org_id=?').all(orgId);
   const settings = { ...DEFAULT_SETTINGS, ...Object.fromEntries(rows.map(r=>[r.key,r.value])) };
@@ -41,11 +47,19 @@ async function setSettings(db, user, patch={}) {
     if (k==='whatsapp_number' && v && !/^\d{9,15}$/.test(v.replace(/[+\s-]/g,''))) throw err('رقم واتساب غير صالح');
     if (['open_time','close_time_slots','export_schedule_time'].includes(k) && v && !/^\d{2}:\d{2}$/.test(v)) throw err('الوقت بصيغة HH:MM');
     if (['delivery_fee_default','delivery_min_order','delivery_free_over','slot_minutes','slot_capacity_per_branch',
-      'stockout_threshold_hours','loyalty_points_per_10sar','loyalty_max_discount_pct'].includes(k)
+      'stockout_threshold_hours','loyalty_points_per_10sar','loyalty_max_discount_pct','churn_days','anomaly_threshold_pct'].includes(k)
       && (!Number.isFinite(Number(v))||Number(v)<0)) throw err(`قيمة رقمية غير صالحة: ${k}`);
     if (k==='delivery_zones_json' && v) { try { const z=JSON.parse(v);
       if(!Array.isArray(z)||z.some(x=>!x.name||!(Number(x.fee)>=0))) throw 0; }
       catch(e){ throw err('مناطق التوصيل JSON غير صالح: [{name,fee,min_order,free_over}]'); } }
+    if (['courier_cost_per_order','branch_daily_fixed_cost'].includes(k) && v!=='' && (!Number.isFinite(Number(v))||Number(v)<0))
+      throw err(`قيمة رقمية غير صالحة: ${k}`);
+    if (k==='branch_settings_json' && v) { try { const z=JSON.parse(v);
+      if(typeof z!=='object'||Array.isArray(z)) throw 0; }
+      catch(e){ throw err('إعدادات الفروع JSON غير صالح: {"branch_id":{"open":"12:00","close":"23:00","phone":""}}'); } }
+    if (k==='receipt_paper_size' && v && !['80mm','a4'].includes(v)) throw err('حجم ورق الإيصال: 80mm أو a4');
+    if (k==='theme_default' && v && !['dark','light'].includes(v)) throw err('المظهر الافتراضي: dark أو light');
+    if (k==='alerts_enabled' && v && !['0','1'].includes(v)) throw err('تفعيل التنبيهات: 0 أو 1');
     await db.prepare('INSERT INTO settings(org_id,key,value) VALUES(?,?,?) ON CONFLICT(org_id,key) DO UPDATE SET value=excluded.value')
       .run(user.org_id,k,k==='whatsapp_number'?v.replace(/[+\s-]/g,''):v);
   }
@@ -455,7 +469,7 @@ async function scanLookup(db,user,code){
   throw err('رمز غير معروف؛ أدخله يدوياً أو اربط باركود المنتج من إدارة المنتجات','NOT_FOUND');
 }
 
-module.exports={ ORDER_STATUS_AR,getSettings,setSettings,checkAlerts,listAlerts,ackAlert,
+module.exports={ ORDER_STATUS_AR,raiseAlert,getSettings,setSettings,checkAlerts,listAlerts,ackAlert,
   forecastV2,saveForecastDecision,weeklyComparison,todayNow,createCourier,listCouriers,
   storeCatalog,createOrder,getOrder,listOrders,transitionOrder,trackOrder,
   orgId,growth,waLink,orderSummaryText,whatsappOrderLink,whatsappStatus,whatsappSend,

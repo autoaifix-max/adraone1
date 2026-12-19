@@ -1,6 +1,7 @@
 'use strict';
 /** Monitored read-only tools. Agents never get open DB access; every tool is branch-scoped. */
 const { allowedBranchIds, assertBranchAccess } = require('./auth');
+const { today, riyadhDate } = require('./movement');
 
 async function branchBySlugOrName(db, user, text) {
   const branches = await db.prepare('SELECT * FROM branches WHERE org_id=?').all(user.org_id);
@@ -17,12 +18,13 @@ async function scopedIds(db, user, branchId) {
 }
 async function salesSummary(db, user, { branchId = null, date = null } = {}) {
   const ids = await scopedIds(db, user, branchId);
-  const day = date || new Date().toISOString().slice(0, 10);
+  const day = date || today();
   const rows = [];
   for (const id of ids) {
     const b = await db.prepare('SELECT * FROM branches WHERE id=?').get(id);
-    const agg = await db.prepare(`SELECT COUNT(*) orders, COALESCE(SUM(total_sar),0) revenue FROM sales_orders
-      WHERE branch_id=? AND substr(order_at,1,10)=? AND status!='cancelled'`).get(id, day);
+    const dayRows = (await db.prepare(`SELECT total_sar,order_at FROM sales_orders
+      WHERE branch_id=? AND status!='cancelled'`).all(id)).filter(r=>riyadhDate(r.order_at)===day);
+    const agg = { orders: dayRows.length, revenue: dayRows.reduce((s,r)=>s+r.total_sar,0) };
     rows.push({ branch_id: id, branch: b.name_ar, date: day, orders: Number(agg.orders), revenue_sar: +Number(agg.revenue).toFixed(2),
       avg_ticket_sar: agg.orders ? +(agg.revenue / agg.orders).toFixed(2) : 0 });
   }

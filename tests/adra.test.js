@@ -16,7 +16,7 @@ before(async () => {
   owner = (await login(db, 'admin@durat.local', 'adra-admin-change-me')).user;
   mgrF = (await login(db, 'fakhriyah@durat.local', 'adra-fakhriyah-change-me')).user;
 });
-const today = new Date().toISOString().slice(0, 10);
+const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Riyadh' });
 // TEST FIXTURE ONLY — synthetic rows for automated tests, never shown as real data.
 const csv = `external_id,branch_slug,order_at,total_sar,items,status,ready_at,courier_assigned_at
 T1,al-fakhriyah,${today}T10:00:00Z,100,"ورق عنب:2;كبة:1",completed,${today}T10:20:00Z,${today}T10:30:00Z

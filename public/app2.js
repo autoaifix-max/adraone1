@@ -108,6 +108,9 @@ async function loadSettings(){ try{
   $2('setOpen').value=s.open_time; $2('setSlotClose').value=s.close_time_slots;
   $2('setSlotMin').value=s.slot_minutes; $2('setSlotCap').value=s.slot_capacity_per_branch;
   $2('setStockH').value=s.stockout_threshold_hours;
+  if($2('setCourierCost')){ $2('setCourierCost').value=s.courier_cost_per_order||'';
+    $2('setFixedCost').value=s.branch_daily_fixed_cost||'';
+    $2('setChurnDays').value=s.churn_days||30; $2('setAnomalyPct').value=s.anomaly_threshold_pct||50; }
   const w=await fetch('/api/whatsapp/status').then(r=>r.json());
   $2('waStatus').textContent='حالة واتساب: '+w.note;
 }catch(e){ $2('waStatus').textContent=e.message; } }
@@ -118,7 +121,11 @@ $2('setSave').onclick=async()=>{ try{
     delivery_free_over:$2('setFreeOver').value,delivery_zones_json:$2('setZones').value,
     open_time:$2('setOpen').value,close_time_slots:$2('setSlotClose').value,
     slot_minutes:$2('setSlotMin').value,slot_capacity_per_branch:$2('setSlotCap').value,
-    stockout_threshold_hours:$2('setStockH').value})});
+    stockout_threshold_hours:$2('setStockH').value,
+    courier_cost_per_order:$2('setCourierCost')?$2('setCourierCost').value:'',
+    branch_daily_fixed_cost:$2('setFixedCost')?$2('setFixedCost').value:'',
+    churn_days:$2('setChurnDays')?$2('setChurnDays').value:'30',
+    anomaly_threshold_pct:$2('setAnomalyPct')?$2('setAnomalyPct').value:'50'})});
   alert('حُفظت الإعدادات'); loadSettings();
 }catch(e){ alert(e.message); } };
 /* day report share */
