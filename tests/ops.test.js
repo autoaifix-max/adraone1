@@ -51,7 +51,8 @@ test('store catalog: only approved prices, min qty, order + tracking',async()=>{
   const {db,branches,byName}=await fixture();
   const cat=await ops.storeCatalog(db);
   assert.equal(cat.products.find(p=>p.name==='كبة').price,2);
-  assert.equal(cat.products.find(p=>p.name==='ورق عنب كلاسيك').price_known,false,'unknown box/piece price not invented');
+  assert.equal(cat.products.find(p=>p.name==='ورق عنب كلاسيك').price,1,'owner-confirmed piece price');
+  assert.equal(cat.products.find(p=>p.name==='بوكس ملفوف 30 حبة').price,30,'box pieces equal price');
   await assert.rejects(()=>ops.createOrder(db,{branch_id:branches[0].id,customer_name:'عميل اختبار',
     customer_phone:'0500000000',items:[{product_id:byName('كبة').id,qty:3}]}),/الحد الأدنى 5/);
   const o=await ops.createOrder(db,{branch_id:branches[0].id,customer_name:'عميل اختبار موسوم',

@@ -32,20 +32,31 @@ function resolveSeedPasswords(env = process.env, { creating = true } = {}) {
   return out;
 }
 
-/** Real Durat Alenab catalog per owner's latest approved price list (2026-12-19).
- * Editable/deactivatable in admin. reference_price is admin-only metadata and is
- * never shown in quantity-movement screens/reports. Box sizes for grape leaves/
- * cabbage at 10/20/30/40/80 SAR are NOT seeded: exact size mapping unconfirmed,
- * owner to add from admin. This catalog is not a statement of today's stock. */
+/** Real Durat Alenab catalog per owner's approved price list, confirmed
+ * 2026-12-19: grape-leaf/cabbage piece = 1 SAR; their boxes hold as many
+ * pieces as the price (10/20/30/40/80 pieces at 10/20/30/40/80 SAR).
+ * Editable/deactivatable in admin. reference_price is admin/store metadata and
+ * is never shown in quantity-movement screens/reports. This catalog is not a
+ * statement of today's stock. */
 const CATALOG = [
-  ['ورق عنب كلاسيك','حبة','ورق عنب',10,null,null],
-  ['ورق عنب سبايسي','حبة','ورق عنب',11,null,null],
-  ['ملفوف كلاسيك','حبة','ملفوف',20,null,null],
-  ['ملفوف سبايسي','حبة','ملفوف',21,null,null],
+  ['ورق عنب كلاسيك','حبة','ورق عنب',10,1,null],
+  ['ورق عنب سبايسي','حبة','ورق عنب',11,1,null],
+  ['ملفوف كلاسيك','حبة','ملفوف',20,1,null],
+  ['ملفوف سبايسي','حبة','ملفوف',21,1,null],
   ['محاشي مشكلة','حبة','محاشي',30,2,'حد أدنى 5 حبات'],
   ['كبة','حبة','كبة',40,2,'حد أدنى 5 حبات'],
   ['فتة درة العنب صغير','علبة','فتة',50,10,null],
   ['فتة درة العنب كبير','علبة','فتة',51,15,null],
+  ['بوكس ورق عنب 10 حبات','بوكس','بوكسات',62,10,null],
+  ['بوكس ورق عنب 20 حبة','بوكس','بوكسات',63,20,null],
+  ['بوكس ورق عنب 30 حبة','بوكس','بوكسات',64,30,null],
+  ['بوكس ورق عنب 40 حبة','بوكس','بوكسات',65,40,null],
+  ['بوكس ورق عنب 80 حبة','بوكس','بوكسات',66,80,null],
+  ['بوكس ملفوف 10 حبات','بوكس','بوكسات',67,10,null],
+  ['بوكس ملفوف 20 حبة','بوكس','بوكسات',68,20,null],
+  ['بوكس ملفوف 30 حبة','بوكس','بوكسات',69,30,null],
+  ['بوكس ملفوف 40 حبة','بوكس','بوكسات',70,40,null],
+  ['بوكس ملفوف 80 حبة','بوكس','بوكسات',71,80,null],
   ['بوكس العائلة 50 حبة','بوكس','بوكسات',60,80,null],
   ['بوكس الجمعات 100 حبة','بوكس','بوكسات',61,150,null],
 ];
@@ -56,6 +67,12 @@ async function seedCatalog(db, orgId) {
   let added = 0;
   for (const [name, unit, category, sort, price, notes] of CATALOG)
     added += Number((await ins.run(orgId, name, unit, category, sort, price, notes, now(), now())).changes);
+  // Owner-confirmed piece price (2026-12-19) for catalogs seeded before it:
+  // fill only where still unknown, never overwrite an admin-set price.
+  await db.prepare(`UPDATE products SET reference_price=1, updated_at=?
+    WHERE org_id=? AND reference_price IS NULL
+      AND name IN ('ورق عنب كلاسيك','ورق عنب سبايسي','ملفوف كلاسيك','ملفوف سبايسي')`)
+    .run(now(), orgId);
   return added;
 }
 async function ensureOrg(db) {
