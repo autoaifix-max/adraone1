@@ -1,0 +1,193 @@
+'use strict';
+let token=localStorage.getItem('adra_token')||''; let me=null; let dayView=null; let products=[];
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+async function api(path,opts={}){
+  const r=await fetch(path,{...opts,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',...(opts.headers||{})}});
+  if(opts.raw){ if(!r.ok) throw new Error((await r.json().catch(()=>({}))).error||r.status); return r; }
+  const data=await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(data.error||r.status);
+  return data;
+}
+const todayStr=()=>new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Riyadh'});
+let saveTimer=null;
+const autosave=(fn)=>{ $('saveState').textContent='جارٍ الحفظ…'; clearTimeout(saveTimer);
+  saveTimer=setTimeout(async()=>{ try{ await fn(); $('saveState').textContent='حُفظت المسودة تلقائياً '+new Date().toLocaleTimeString('ar-SA'); }
+    catch(e){ $('saveState').textContent='خطأ حفظ: '+e.message; } },700); };
+
+$('loginBtn').onclick=async()=>{
+  try{ const r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({email:$('email').value,password:$('password').value})}).then(x=>x.json());
+    if(!r.token) throw new Error(r.error||'فشل الدخول');
+    token=r.token; localStorage.setItem('adra_token',token); me=r.user; startApp();
+  }catch(e){ alert(e.message); }
+};
+async function startApp(){
+  if(!me) me=(await api('/api/me')).user;
+  $('loginBox').hidden=true; $('app').hidden=false;
+  $('who').textContent=`${me.name} — ${me.branches.map(b=>b.name_ar).join('، ')}`;
+  const opts=me.branches.map(b=>`<option value="${b.id}">${esc(b.name_ar)}</option>`).join('');
+  $('branchSel').innerHTML=opts; $('trFrom').innerHTML=opts; $('trTo').innerHTML=opts;
+  if(me.branches[1]) $('trTo').value=me.branches[1].id;
+  for(const id of ['dateSel','dashFrom','dashTo','repFrom','repTo']) $(id).value=todayStr();
+  await loadProducts(); await loadDay(); await loadTransfers();
+  bubble('مرحباً. سجّل استلام اليوم من تبويب «اليوم»، وأغلق في نهاية الدوام بالمتبقي والهدر، وسأحسب المباع.');
+}
+document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('#tabs button').forEach(x=>x.classList.toggle('active',x===b));
+  document.querySelectorAll('.tab').forEach(t=>t.hidden=t.id!=='tab-'+b.dataset.tab);
+  if(b.dataset.tab==='dash') loadDash();
+  if(b.dataset.tab==='transfers') loadTransfers();
+  if(b.dataset.tab==='products') loadProducts(true);
+});
+const branchId=()=>Number($('branchSel').value), date=()=>$('dateSel').value||todayStr();
+$('loadDay').onclick=()=>loadDay().catch(e=>alert(e.message));
+$('branchSel').onchange=()=>loadDay().catch(()=>{}); $('dateSel').onchange=()=>loadDay().catch(()=>{});
+
+async function loadDay(){
+  dayView=await api(`/api/branches/${branchId()}/day?date=${date()}`);
+  renderDay();
+}
+function renderDay(){
+  const v=dayView, closed=v.day.status==='closed';
+  $('dayStatus').textContent=`${v.day.branch} — ${v.date} — الحالة: ${v.day.status_ar}`;
+  $('receiving').innerHTML=v.lines.map(l=>`<div class="line">
+    <div><b>${esc(l.product_name)}</b><small>${esc(l.category)} · ${esc(l.unit)} · مرحّل ${l.carryover} · تحويل وارد ${l.transfer_in} · المتاح ${l.available}</small></div>
+    <input type="number" min="0" step="any" inputmode="decimal" data-rec="${l.product_id}" value="${l.received}" ${closed?'disabled':''} aria-label="مستلم ${esc(l.product_name)}">
+  </div>`).join('')||'<p>لا منتجات بعد. أضفها من تبويب المنتجات.</p>';
+  document.querySelectorAll('[data-rec]').forEach(inp=>inp.oninput=()=>autosave(saveReceiving));
+  const wasteCols=[['waste_damaged','تالف'],['waste_broken','مكسور'],['waste_burnt','محروق'],['waste_unfit','غير صالح'],['waste_internal','تذوق/داخلي'],['waste_adjustment','تسوية']];
+  $('closingTable').innerHTML='<tr><th>المنتج</th><th>مرحّل</th><th>مستلم</th><th>وارد</th><th>المتاح</th><th>مباع محسوب</th>'
+    +wasteCols.map(c=>`<th>${c[1]}</th>`).join('')+'<th>صادر</th><th>متبقي فعلي</th></tr>'
+    +v.lines.map(l=>`<tr><td>${esc(l.product_name)}<br><small>${esc(l.unit)}</small></td><td>${l.carryover}</td><td>${l.received}</td>
+      <td>${l.transfer_in}</td><td>${l.available}</td><td><b>${l.sold??'—'}</b></td>`
+      +wasteCols.map(c=>`<td><input type="number" min="0" step="any" inputmode="decimal" data-waste="${c[0]}" data-pid="${l.product_id}" value="${l[c[0]]}" ${closed?'disabled':''}></td>`).join('')
+      +`<td>${l.transfer_out}</td><td><input type="number" min="0" step="any" inputmode="decimal" data-rem="${l.product_id}" value="${l.closing_remaining??''}" ${closed?'disabled':''}></td></tr>`).join('');
+  document.querySelectorAll('[data-waste],[data-rem]').forEach(inp=>inp.oninput=()=>autosave(()=>saveClosing(false)));
+  $('closeNote').value=v.day.note||'';
+  $('approveBtn').disabled=closed; $('readyBtn').disabled=closed; $('draftBtn').disabled=closed;
+  $('closeErrors').textContent=closed?'الإغلاق معتمد. التعديل بعده للإدارة العليا فقط مع سبب ويسجل في التدقيق.':'';
+}
+async function saveReceiving(){
+  const lines=[...document.querySelectorAll('[data-rec]')].map(i=>({product_id:Number(i.dataset.rec),received:Number(i.value||0),source:'المطبخ المركزي'}));
+  dayView=await api(`/api/branches/${branchId()}/day/receiving`,{method:'POST',body:JSON.stringify({date:date(),lines})});
+  renderDay();
+}
+$('readyBtn').onclick=async()=>{ try{ await saveReceiving();
+  dayView=await api(`/api/branches/${branchId()}/day/ready`,{method:'POST',body:JSON.stringify({date:date()})}); renderDay();
+}catch(e){alert(e.message);} };
+function closingLines(){
+  return dayView.lines.map(l=>{ const o={product_id:l.product_id,
+    closing_remaining:document.querySelector(`[data-rem="${l.product_id}"]`).value===''?null:Number(document.querySelector(`[data-rem="${l.product_id}"]`).value)};
+    document.querySelectorAll(`[data-waste][data-pid="${l.product_id}"]`).forEach(i=>o[i.dataset.waste]=Number(i.value||0));
+    if(o.waste_adjustment>0) o.adjustment_reason=prompt(`سبب تسوية ${l.product_name}`)||'';
+    return o; });
+}
+async function saveClosing(rerender=true){
+  dayView=await api(`/api/branches/${branchId()}/day/closing`,{method:'POST',
+    body:JSON.stringify({date:date(),lines:closingLines(),note:$('closeNote').value||null})});
+  $('closeErrors').textContent=(dayView.errors||[]).join('\n');
+  if(rerender) renderDay();
+  return dayView;
+}
+$('draftBtn').onclick=()=>saveClosing().then(()=>$('saveState').textContent='حُفظت المسودة').catch(e=>alert(e.message));
+$('approveBtn').onclick=async()=>{
+  try{ await saveClosing(false);
+    const f=$('photo').files[0];
+    if(f){ const b64=await new Promise((res,rej)=>{const r=new FileReader();
+      r.onload=()=>res(String(r.result).split(',')[1]); r.onerror=rej; r.readAsDataURL(f);});
+      await api(`/api/branches/${branchId()}/day/attachment`,{method:'POST',
+        body:JSON.stringify({date:date(),filename:f.name,mime:f.type,data_base64:b64})}); }
+    dayView=await api(`/api/branches/${branchId()}/day/approve`,{method:'POST',body:JSON.stringify({date:date()})});
+    renderDay(); alert('اعتمد الإغلاق. المباع المحسوب: '+dayView.totals.sold);
+  }catch(e){ $('closeErrors').textContent=e.message; }
+};
+/* transfers */
+async function loadTransfers(){
+  const {rows}=await api('/api/transfers');
+  $('transferList').innerHTML=rows.length?rows.map(t=>`<div class="line"><div>
+    <b>${esc(t.code)}</b> ${esc(t.product_name)} — ${t.qty_sent} ${esc(t.unit)}<small>
+    ${esc(t.from_branch)} ← ${esc(t.to_branch)} · ${t.status==='confirmed'?`مؤكد: استلم ${t.qty_received}، الفرق ${t.difference}`:'بانتظار تأكيد الاستلام'}</small></div>
+    ${t.status==='pending'?`<span><input type="number" min="0" step="any" id="confirmQty${t.id}" value="${t.qty_sent}" style="width:80px">
+    <button onclick="confirmTr(${t.id})">تأكيد الاستلام</button></span>`:''}</div>`).join('')
+    :'<p>لا تحويلات بعد.</p>';
+}
+window.confirmTr=async id=>{ try{ await api(`/api/transfers/${id}/confirm`,{method:'POST',
+  body:JSON.stringify({qty_received:Number($('confirmQty'+id).value),date:todayStr()})});
+  await loadTransfers(); await loadDay(); }catch(e){alert(e.message);} };
+$('trCreate').onclick=async()=>{ try{
+  await api('/api/transfers',{method:'POST',body:JSON.stringify({
+    from_branch_id:Number($('trFrom').value),to_branch_id:Number($('trTo').value),
+    product_id:Number($('trProduct').value),qty:Number($('trQty').value),date:todayStr(),
+    idempotency_key:Date.now()+'-'+Math.random().toString(36).slice(2)})});
+  await loadTransfers(); await loadDay(); }catch(e){alert(e.message);} };
+/* products */
+async function loadProducts(render=false){
+  products=(await api('/api/products?all=1')).rows;
+  $('trProduct').innerHTML=products.filter(p=>p.active).map(p=>`<option value="${p.id}">${esc(p.name)} (${esc(p.unit)})</option>`).join('');
+  if(render) $('productList').innerHTML=products.map(p=>`<div class="line"><div>
+    <b>${esc(p.name)}</b> <span class="badge">${esc(p.category)}</span><small>${esc(p.unit)} · ترتيب ${p.sort_order}${p.notes?' · '+esc(p.notes):''} · ${p.active?'مفعّل':'موقوف'}</small></div>
+    <span><button onclick="toggleProduct(${p.id},${p.active?0:1})">${p.active?'إيقاف':'تفعيل'}</button>
+    <button onclick="renameProduct(${p.id})">تعديل الاسم</button></span></div>`).join('');
+}
+window.toggleProduct=async(id,active)=>{ await api('/api/products/'+id,{method:'PUT',body:JSON.stringify({active})}); loadProducts(true); loadDay(); };
+window.renameProduct=async id=>{ const p=products.find(x=>x.id===id); const name=prompt('اسم المنتج',p.name);
+  if(name){ await api('/api/products/'+id,{method:'PUT',body:JSON.stringify({name})}); loadProducts(true); loadDay(); } };
+$('npAdd').onclick=async()=>{ try{ await api('/api/products',{method:'POST',body:JSON.stringify({
+  name:$('npName').value,unit:$('npUnit').value,category:$('npCat').value||'عام',sort_order:Number($('npSort').value||100)})});
+  $('npName').value=''; loadProducts(true); loadDay(); }catch(e){alert(e.message);} };
+/* dashboard */
+async function loadDash(){
+  const d=await api(`/api/dashboard?from=${$('dashFrom').value}&to=${$('dashTo').value}`);
+  const tbl=(title,rows,cols)=>`<h4>${title}</h4>`+(rows.length?'<div class="scroll"><table><tr>'+cols.map(c=>`<th>${c[1]}</th>`).join('')+'</tr>'
+    +rows.map(r=>'<tr>'+cols.map(c=>`<td>${esc(r[c[0]]??'—')}</td>`).join('')+'</tr>').join('')+'</table></div>':'<p>لا بيانات.</p>');
+  $('dashOut').innerHTML=
+    tbl('مقارنة الفرعين',d.branches,[['branch','الفرع'],['received','مستلم'],['sold','مباع محسوب'],['remaining','متبقٍ'],['waste','هدر'],['transfer_in','وارد'],['transfer_out','صادر']])
+    +tbl('الأكثر حركة',d.top_products,[['product','المنتج'],['sold','مباع'],['remaining','متبقٍ'],['waste','هدر']])
+    +tbl('الأقل حركة',d.slow_products,[['product','المنتج'],['sold','مباع'],['remaining','متبقٍ']])
+    +tbl('هدر متكرر',d.repeated_waste,[['product','المنتج'],['waste','الهدر'],['waste_days','أيام الهدر']])
+    +tbl('لم يعتمد إغلاقه',d.unclosed,[['branch','الفرع'],['date','التاريخ'],['status','الحالة']])
+    +tbl('فروقات تحتاج مراجعة',d.discrepancies,[['code','التحويل'],['product','المنتج'],['from','من'],['to','إلى'],['status','الحالة'],['difference','الفرق']]);
+}
+$('dashLoad').onclick=()=>loadDash().catch(e=>alert(e.message));
+/* reports */
+async function loadHistory(){
+  const {rows}=await api(`/api/history?from=${$('repFrom').value}&to=${$('repTo').value}`);
+  $('historyTable').innerHTML='<tr><th>التاريخ</th><th>الفرع</th><th>المنتج</th><th>مرحّل</th><th>مستلم</th><th>وارد</th><th>المتاح</th><th>مباع</th><th>هدر</th><th>صادر</th><th>متبقٍ</th><th>الحالة</th><th>أدخلها</th><th>اعتمد</th></tr>'
+    +rows.map(r=>`<tr><td>${r.date}</td><td>${esc(r.branch)}</td><td>${esc(r.product)}</td><td>${r.carryover}</td><td>${r.received}</td>
+      <td>${r.transfer_in}</td><td>${r.available}</td><td>${r.sold??'—'}</td><td>${r.waste_total}</td><td>${r.transfer_out}</td>
+      <td>${r.remaining??'—'}</td><td>${esc(r.status_ar)}</td><td>${esc(r.entered_by||'')}</td><td>${esc(r.approved_by||'')}</td></tr>`).join('');
+}
+$('repLoad').onclick=()=>loadHistory().catch(e=>alert(e.message));
+async function download(format){
+  const r=await api(`/api/export?format=${format}&from=${$('repFrom').value}&to=${$('repTo').value}`,{raw:true});
+  const a=document.createElement('a'); a.href=URL.createObjectURL(await r.blob());
+  a.download='adra-movement.'+(format==='xlsx'?'xlsx':'csv'); a.click();
+}
+$('expCsv').onclick=()=>download('csv').catch(e=>alert(e.message));
+$('expXlsx').onclick=()=>download('xlsx').catch(e=>alert(e.message));
+$('backupBtn').onclick=async()=>{ try{ const r=await api('/api/backup',{method:'POST',body:'{}'});
+  $('backupOut').textContent=`نسخة احتياطية: ${r.file} — سلامة ${r.ok?'سليمة':'غير سليمة'}، ${r.tables} جدولاً`;
+}catch(e){alert(e.message);} };
+/* chat + voice */
+function bubble(text,meFlag){const d=document.createElement('div');d.className='bubble'+(meFlag?' me':'');d.textContent=text;$('chat').appendChild(d);}
+async function ask(message){ bubble(message,true);
+  try{ const r=await api('/api/chat',{method:'POST',body:JSON.stringify({message})});
+    bubble(`[${r.agent}] ${r.answer_ar}`); speak(r.answer_ar);
+  }catch(e){ bubble('خطأ: '+e.message); } }
+$('sendBtn').onclick=()=>{const v=$('msg').value.trim();if(v){$('msg').value='';ask(v);}};
+$('msg').addEventListener('keydown',e=>{if(e.key==='Enter')$('sendBtn').click();});
+document.querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>ask(b.dataset.q));
+let rec=null;
+function speak(text){if(!('speechSynthesis' in window))return;speechSynthesis.cancel();
+  const u=new SpeechSynthesisUtterance(text);u.lang='ar-SA';speechSynthesis.speak(u);}
+$('voiceBtn').onclick=()=>{ const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!SR) return alert('متصفحك لا يدعم التعرف الصوتي. جرّب Chrome.');
+  speechSynthesis.cancel(); rec=new SR(); rec.lang='ar-SA';
+  $('stopBtn').hidden=false;
+  rec.onresult=e=>{$('stopBtn').hidden=true;ask(e.results[0][0].transcript);};
+  rec.onerror=e=>{$('stopBtn').hidden=true;bubble('خطأ صوتي: '+e.error);};
+  rec.onend=()=>{$('stopBtn').hidden=true;}; rec.start(); };
+$('stopBtn').onclick=()=>{if(rec)rec.stop();speechSynthesis.cancel();$('stopBtn').hidden=true;};
+if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
+if(token) startApp().catch(()=>{localStorage.removeItem('adra_token');token='';});

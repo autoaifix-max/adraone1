@@ -1,0 +1,238 @@
+'use strict';
+/** ADRA HTTP handler. Exported as a callable handler for Vercel
+ * (api/index.js) and run directly for local dev (`npm start`).
+ * Importing this module does NOT listen and does NOT open the DB:
+ * DB connect + schema + seed happen lazily, once, on first request. */
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { openDb, now, isProduction } = require('./db');
+const { seed } = require('./seed');
+const { login, userFromToken, sessionCookie, tokenFromCookieHeader, SESSION_COOKIE } = require('./auth');
+const { runAgent } = require('./agents');
+const { audit } = require('./audit');
+const mv = require('./movement');
+const { toCsv, toXlsx } = require('./exporter');
+const { backupDb, verifyBackup, POSTGRES_BACKUP_MSG } = require('./backup');
+const { createLoginLimiter } = require('./ratelimit');
+
+const PUB = path.join(__dirname, '..', 'public');
+const MIME = { '.html':'text/html; charset=utf-8', '.js':'text/javascript', '.css':'text/css',
+  '.json':'application/json', '.webmanifest':'application/manifest+json', '.svg':'image/svg+xml' };
+
+function securityHeaders(env = process.env) {
+  const h = {
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'no-referrer',
+    'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+    'Permissions-Policy': 'camera=(), geolocation=(), payment=()',
+  };
+  if (isProduction(env)) h['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains';
+  return h;
+}
+function send(res, code, body, type = 'application/json; charset=utf-8', headers = {}, env = process.env) {
+  res.writeHead(code, { 'Content-Type': type, ...securityHeaders(env), ...headers });
+  res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
+}
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let d = '';
+    req.on('data', c => {
+      d += c;
+      if (d.length > 8e6) { const e = new Error('حجم الطلب كبير جداً'); e.code = 'TOO_LARGE'; reject(e); req.destroy(); }
+    });
+    req.on('end', () => resolve(d));
+    req.on('error', reject);
+  });
+}
+const json = async req => JSON.parse(await readBody(req) || '{}');
+function clientIp(req, env) {
+  // Behind Vercel's proxy the socket address is the proxy; trust the first
+  // X-Forwarded-For hop only in production, never from local clients.
+  if (isProduction(env) && req.headers['x-forwarded-for'])
+    return String(req.headers['x-forwarded-for']).split(',')[0].trim();
+  return req.socket?.remoteAddress || 'unknown';
+}
+function requestToken(req) {
+  const bearer = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+  return bearer || tokenFromCookieHeader(req.headers.cookie);
+}
+
+/** Build a handler around an already-open db (tests / local embedding). */
+function createHandler({ db, env = process.env, limiter = createLoginLimiter() } = {}) {
+  const authed = req => userFromToken(db, requestToken(req));
+  return async function handler(req, res) {
+    try {
+      const url = new URL(req.url, 'http://localhost');
+      const q = Object.fromEntries(url.searchParams);
+      if (url.pathname === '/api/login' && req.method === 'POST') {
+        const { email, password } = await json(req);
+        const key = `${clientIp(req, env)}|${String(email || '').trim().toLowerCase()}`;
+        const gate = limiter.check(key);
+        if (!gate.allowed)
+          return send(res, 429, { error: 'محاولات دخول كثيرة؛ انتظر ثم حاول مجدداً' },
+            'application/json; charset=utf-8', { 'Retry-After': String(gate.retryAfterSeconds) }, env);
+        const r = await login(db, email, password);
+        if (!r) {
+          limiter.recordFailure(key);
+          return send(res, 401, { error: 'بيانات دخول غير صحيحة' }, undefined, {}, env);
+        }
+        limiter.recordSuccess(key);
+        await audit(db, { orgId: r.user.org_id, userId: r.user.id, action: 'auth.login' });
+        // Bearer token in body (existing clients) + HttpOnly cookie (browser).
+        return send(res, 200, r, undefined, { 'Set-Cookie': sessionCookie(r.token, env) }, env);
+      }
+      if (url.pathname.startsWith('/api/')) {
+        const user = await authed(req); if (!user) return send(res, 401, { error: 'يلزم تسجيل الدخول' }, undefined, {}, env);
+        const date = q.date || mv.today();
+        if (url.pathname === '/api/me') return send(res, 200, { user }, undefined, {}, env);
+        if (url.pathname === '/api/logout' && req.method === 'POST') {
+          const tokenHash = crypto.createHash('sha256').update(requestToken(req) || '').digest('hex');
+          await db.prepare('DELETE FROM sessions WHERE token_hash=?').run(tokenHash);
+          return send(res, 200, { ok: true }, undefined,
+            { 'Set-Cookie': `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${isProduction(env) ? '; Secure' : ''}` }, env);
+        }
+        if (url.pathname === '/api/chat' && req.method === 'POST') {
+          const { message } = await json(req); if (!message) return send(res, 400, { error: 'رسالة فارغة' }, undefined, {}, env);
+          return send(res, 200, await runAgent(db, user, message), undefined, {}, env);
+        }
+        // Sahl/POS sales import is DISABLED by owner decision: ADRA is independent,
+        // quantity movement only. Legacy importer code stays dormant, unreachable.
+        if (url.pathname === '/api/import/sales')
+          return send(res, 410, { error: 'استيراد مبيعات الكاشير معطّل بقرار الإدارة: أدرى نظام حركة كميات مستقل في هذه المرحلة' }, undefined, {}, env);
+        /* products */
+        if (url.pathname === '/api/products' && req.method === 'GET')
+          return send(res, 200, { rows: await mv.listProducts(db, user, { includeInactive: q.all === '1' }) }, undefined, {}, env);
+        if (url.pathname === '/api/products' && req.method === 'POST')
+          return send(res, 201, await mv.createProduct(db, user, await json(req)), undefined, {}, env);
+        const prod = url.pathname.match(/^\/api\/products\/(\d+)$/);
+        if (prod && req.method === 'PUT') return send(res, 200, await mv.updateProduct(db, user, Number(prod[1]), await json(req)), undefined, {}, env);
+        /* branch day */
+        const dayM = url.pathname.match(/^\/api\/branches\/(\d+)\/day(?:\/(receiving|ready|closing|approve|correct|attachment))?$/);
+        if (dayM) {
+          const branchId = Number(dayM[1]); const action = dayM[2];
+          if (!action && req.method === 'GET') return send(res, 200, await mv.dayView(db, user, branchId, date), undefined, {}, env);
+          const body = await json(req); const d = body.date || date;
+          if (action === 'receiving') return send(res, 200, await mv.saveReceiving(db, user, branchId, d, body.lines || []), undefined, {}, env);
+          if (action === 'ready') return send(res, 200, await mv.markReady(db, user, branchId, d), undefined, {}, env);
+          if (action === 'closing') return send(res, 200, await mv.saveClosingDraft(db, user, branchId, d, body.lines || [], body.note ?? null), undefined, {}, env);
+          if (action === 'approve') return send(res, 200, await mv.approveClose(db, user, branchId, d), undefined, {}, env);
+          if (action === 'correct') return send(res, 200, await mv.correctClosed(db, user, branchId, d, body), undefined, {}, env);
+          if (action === 'attachment') return send(res, 201, await mv.saveAttachment(db, user, branchId, d, body), undefined, {}, env);
+        }
+        /* attachment bytes from DB (BLOB/BYTEA), branch-scoped */
+        const attM = url.pathname.match(/^\/api\/attachments\/(\d+)$/);
+        if (attM && req.method === 'GET') {
+          const att = await mv.getAttachment(db, user, Number(attM[1]));
+          if (!att) return send(res, 404, { error: 'مرفق غير موجود' }, undefined, {}, env);
+          return send(res, 200, att.data, att.mime,
+            { 'Content-Disposition': `inline; filename="${att.filename.replace(/[^\w.\-]/g, '_')}"`,
+              'Cache-Control': 'private, no-store' }, env);
+        }
+        /* transfers */
+        if (url.pathname === '/api/transfers' && req.method === 'GET')
+          return send(res, 200, { rows: await mv.listTransfers(db, user, { date: q.date || null }) }, undefined, {}, env);
+        if (url.pathname === '/api/transfers' && req.method === 'POST')
+          return send(res, 201, await mv.createTransfer(db, user, await json(req)), undefined, {}, env);
+        const tr = url.pathname.match(/^\/api\/transfers\/(\d+)\/confirm$/);
+        if (tr && req.method === 'POST') return send(res, 200, await mv.confirmTransfer(db, user, Number(tr[1]), await json(req)), undefined, {}, env);
+        /* dashboard / history / export */
+        if (url.pathname === '/api/dashboard')
+          return send(res, 200, await mv.dashboard(db, user, { from: q.from || date, to: q.to || date,
+            branchId: q.branch_id ? Number(q.branch_id) : null, productId: q.product_id ? Number(q.product_id) : null }), undefined, {}, env);
+        if (url.pathname === '/api/history')
+          return send(res, 200, { rows: await mv.historyRows(db, user, { from: q.from || null, to: q.to || null,
+            branchId: q.branch_id ? Number(q.branch_id) : null, productId: q.product_id ? Number(q.product_id) : null }) }, undefined, {}, env);
+        if (url.pathname === '/api/export') {
+          const rows = await mv.historyRows(db, user, { from: q.from || null, to: q.to || null,
+            branchId: q.branch_id ? Number(q.branch_id) : null, productId: q.product_id ? Number(q.product_id) : null });
+          await audit(db, { orgId: user.org_id, userId: user.id, action: 'report.export', details: { format: q.format, rows: rows.length } });
+          if (q.format === 'xlsx') return send(res, 200, toXlsx(rows),
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            { 'Content-Disposition': 'attachment; filename="adra-movement.xlsx"' }, env);
+          return send(res, 200, toCsv(rows), 'text/csv; charset=utf-8',
+            { 'Content-Disposition': 'attachment; filename="adra-movement.csv"' }, env);
+        }
+        if (url.pathname === '/api/forecast') {
+          const branchId = Number(q.branch_id || user.branches[0]?.id);
+          return send(res, 200, await mv.forecastTomorrow(db, user, branchId), undefined, {}, env);
+        }
+        if (url.pathname === '/api/backup' && req.method === 'POST') {
+          if (user.role !== 'owner') return send(res, 403, { error: 'النسخ الاحتياطي للإدارة العليا' }, undefined, {}, env);
+          if (db.engine !== 'sqlite') return send(res, 501, { error: POSTGRES_BACKUP_MSG }, undefined, {}, env);
+          const dest = path.join(process.env.ADRA_DATA_DIR || path.join(__dirname, '..', 'data'), 'backups',
+            `adra-${new Date().toISOString().replace(/[:.]/g, '-')}.db`);
+          await backupDb(db, dest); const v = verifyBackup(dest);
+          await audit(db, { orgId: user.org_id, userId: user.id, action: 'backup.create', details: { file: path.basename(dest), ...v } });
+          return send(res, 200, { file: path.basename(dest), ...v }, undefined, {}, env);
+        }
+        if (url.pathname === '/api/approvals' && req.method === 'GET')
+          return send(res, 200, { rows: await db.prepare('SELECT * FROM approvals WHERE org_id=? ORDER BY id DESC LIMIT 50').all(user.org_id) }, undefined, {}, env);
+        const appr = url.pathname.match(/^\/api\/approvals\/(\d+)\/(approve|reject)$/);
+        if (appr && req.method === 'POST') {
+          if (user.role !== 'owner') return send(res, 403, { error: 'الموافقة للإدارة العليا فقط' }, undefined, {}, env);
+          const status = appr[2] === 'approve' ? 'approved' : 'rejected';
+          const r = await db.prepare("UPDATE approvals SET status=?,decided_by=?,decided_at=? WHERE id=? AND org_id=? AND status='pending'")
+            .run(status, user.id, now(), Number(appr[1]), user.org_id);
+          await audit(db, { orgId: user.org_id, userId: user.id, action: `approval.${status}`, entity: `approval:${appr[1]}` });
+          return send(res, Number(r.changes) ? 200 : 404, { ok: !!Number(r.changes), status }, undefined, {}, env);
+        }
+        if (url.pathname === '/api/audit') {
+          if (user.role !== 'owner') return send(res, 403, { error: 'سجل التدقيق للإدارة العليا' }, undefined, {}, env);
+          return send(res, 200, { rows: await db.prepare('SELECT * FROM audit_log WHERE org_id=? ORDER BY id DESC LIMIT 100').all(user.org_id) }, undefined, {}, env);
+        }
+        if (url.pathname === '/api/corrections')
+          return send(res, 200, { rows: await db.prepare(`SELECT c.*,u.name user_name,p.name product FROM day_corrections c
+            JOIN users u ON u.id=c.user_id JOIN day_lines l ON l.id=c.line_id JOIN products p ON p.id=l.product_id
+            JOIN branch_days d ON d.id=c.day_id WHERE d.org_id=? ORDER BY c.id DESC LIMIT 100`).all(user.org_id) }, undefined, {}, env);
+        return send(res, 404, { error: 'غير موجود' }, undefined, {}, env);
+      }
+      // Static files (local dev; on Vercel public/ is served by the platform).
+      const file = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname.slice(1));
+      const fp = path.join(PUB, file);
+      if (!(fp === PUB || fp.startsWith(PUB + path.sep)) || !fs.existsSync(fp) || fs.statSync(fp).isDirectory())
+        return send(res, 404, 'غير موجود', 'text/plain; charset=utf-8', {}, env);
+      return send(res, 200, fs.readFileSync(fp), MIME[path.extname(fp)] || 'application/octet-stream', {}, env);
+    } catch (e) {
+      const code = e.code === 'FORBIDDEN' ? 403 : e.code === 'NOT_FOUND' ? 404
+        : e.code === 'VALIDATION' || e.code === 'CLOSED' ? 422
+        : e.code === 'TOO_LARGE' ? 413 : e.code === 'BACKUP_POSTGRES' ? 501 : 500;
+      if (code === 500) console.error('ADRA handler error:', e);
+      if (!res.headersSent) return send(res, code, { error: e.message }, undefined, {}, env);
+      res.end();
+    }
+  };
+}
+
+/* Default handler: lazy one-time DB connect + schema + seed per instance. */
+let defaultHandlerPromise = null;
+function getDefaultHandler() {
+  if (!defaultHandlerPromise) {
+    defaultHandlerPromise = (async () => {
+      const db = openDb(); // fatal in production without DATABASE_URL (by design)
+      await db.ready();
+      try { await seed(db); }
+      catch (e) { await seed(db); } // concurrent cold-start seed race: retry once
+      return createHandler({ db });
+    })();
+    defaultHandlerPromise.catch(() => { defaultHandlerPromise = null; });
+  }
+  return defaultHandlerPromise;
+}
+async function handler(req, res) {
+  try {
+    const h = await getDefaultHandler();
+    return h(req, res);
+  } catch (e) {
+    console.error('ADRA init error:', e);
+    return send(res, 500, { error: e.message });
+  }
+}
+
+if (require.main === module) {
+  const port = Number(process.env.PORT || 4173);
+  http.createServer(handler).listen(port, () => console.log(`ADRA local: http://localhost:${port}`));
+}
+module.exports = { handler, createHandler, securityHeaders };

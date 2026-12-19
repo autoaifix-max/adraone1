@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>أدرى ADRA — حركة الكميات والإغلاق اليومي</title><link rel="manifest" href="manifest.webmanifest"><link rel="stylesheet" href="style.css"></head>
+<body>
+<header><h1>أدرى <span>ADRA</span></h1><p id="who">حركة كميات المنتجات والإغلاق اليومي — درة العنب: الفاخرية والقادسية</p></header>
+<main>
+<section id="loginBox" class="card">
+  <h2>تسجيل الدخول</h2>
+  <label>البريد<input id="email" type="email" value="admin@durat.local" autocomplete="username"></label>
+  <label>كلمة المرور<input id="password" type="password" autocomplete="current-password"></label>
+  <button id="loginBtn" class="big">دخول</button>
+  <p class="hint">حسابات محلية للتجربة. غيّر كلمات المرور الافتراضية عبر متغيرات البيئة قبل أي استخدام فعلي.</p>
+</section>
+<section id="app" hidden>
+  <nav id="tabs">
+    <button data-tab="day" class="active">اليوم</button><button data-tab="transfers">التحويلات</button>
+    <button data-tab="dash">لوحة الإدارة</button><button data-tab="products">المنتجات</button>
+    <button data-tab="chat">المساعد</button><button data-tab="reports">التقارير</button>
+  </nav>
+
+  <div class="card tab" id="tab-day">
+    <div class="row wrap">
+      <label>الفرع<select id="branchSel"></select></label>
+      <label>التاريخ<input id="dateSel" type="date"></label>
+      <button id="loadDay">عرض</button>
+    </div>
+    <p id="dayStatus" class="status"></p>
+    <h3>بداية اليوم — الاستلام</h3>
+    <p class="hint">أدخل الكمية المستلمة من المطبخ المركزي؛ يُحفظ تلقائياً كمسودة. المتاح = مرحّل + مستلم + تحويل وارد مؤكد.</p>
+    <div id="receiving"></div>
+    <button id="readyBtn" class="big">جاهز للبيع</button>
+    <h3>نهاية اليوم — الإغلاق</h3>
+    <p class="hint">أدخل المتبقي الفعلي والهدر؛ يحسب أدرى المباع تلقائياً.</p>
+    <div class="scroll"><table id="closingTable"></table></div>
+    <label>ملاحظة الإغلاق<input id="closeNote" placeholder="اختياري"></label>
+    <label>إرفاق صورة<input id="photo" type="file" accept="image/png,image/jpeg,image/webp"></label>
+    <p id="closeErrors" class="error"></p><p id="saveState" class="hint"></p>
+    <div class="row wrap"><button id="draftBtn">حفظ مسودة</button>
+    <button id="approveBtn" class="big">اعتماد الإغلاق</button></div>
+  </div>
+
+  <div class="card tab" id="tab-transfers" hidden>
+    <h3>تحويل بين الفروع</h3>
+    <div class="row wrap">
+      <label>من<select id="trFrom"></select></label><label>إلى<select id="trTo"></select></label>
+      <label>المنتج<select id="trProduct"></select></label>
+      <label>الكمية<input id="trQty" type="number" min="0" step="any" inputmode="decimal"></label>
+      <button id="trCreate" class="big">إنشاء تحويل</button>
+    </div>
+    <div id="transferList"></div>
+  </div>
+
+  <div class="card tab" id="tab-dash" hidden>
+    <h3>لوحة الإدارة — كميات فقط</h3>
+    <div class="row wrap"><label>من<input id="dashFrom" type="date"></label>
+    <label>إلى<input id="dashTo" type="date"></label><button id="dashLoad">عرض</button></div>
+    <div id="dashOut"></div>
+  </div>
+
+  <div class="card tab" id="tab-products" hidden>
+    <h3>إدارة المنتجات (الإدارة العليا)</h3>
+    <div id="productList"></div>
+    <h4>منتج جديد</h4>
+    <div class="row wrap">
+      <label>الاسم<input id="npName"></label><label>الوحدة<input id="npUnit" value="حبة"></label>
+      <label>التصنيف<input id="npCat"></label><label>الترتيب<input id="npSort" type="number" value="100"></label>
+      <button id="npAdd" class="big">إضافة</button>
+    </div>
+    <p class="hint">بوكسات ورق العنب والملفوف بأحجام إضافية تُضاف من هنا بعد تأكيد توزيع الأحجام.</p>
+  </div>
+
+  <div class="card tab" id="tab-chat" hidden>
+    <h3>اسأل أدرى عن حركة الكميات</h3>
+    <div id="chat"></div><div id="adaptive"></div>
+    <div class="row"><input id="msg" placeholder="مثال: كم بقي من ورق العنب كلاسيك؟">
+    <button id="sendBtn">إرسال</button><button id="voiceBtn">🎙 صوت</button><button id="stopBtn" hidden>إيقاف</button></div>
+    <p class="hint">الصوت مساعد اختياري عبر المتصفح، جودة اللهجة السعودية غير معتمدة بعد. العمليات تتم بالإدخال المباشر.</p>
+    <div class="chips">
+      <button data-q="كم استلمت الفاخرية اليوم؟">استلام الفاخرية</button>
+      <button data-q="كم قطعة تم بيعها اليوم؟">المباع اليوم</button>
+      <button data-q="كم بقي من ورق العنب كلاسيك؟">متبقي ورق العنب</button>
+      <button data-q="ما أكثر المنتجات حركة؟">الأكثر حركة</button>
+      <button data-q="كم بلغ الهدر اليوم؟">الهدر</button>
+      <button data-q="قارن حركة المنتجات بين الفرعين">مقارنة الفرعين</button>
+      <button data-q="هل اعتمد الفرعان الإغلاق؟">حالة الإغلاق</button>
+      <button data-q="ما المنتجات التي تحتاج زيادة في الكمية غداً؟">اقتراح الغد</button>
+      <button data-q="اعرض تقرير إغلاق اليوم">تقرير الإغلاق</button>
+    </div>
+  </div>
+
+  <div class="card tab" id="tab-reports" hidden>
+    <h3>التقارير والسجل التاريخي</h3>
+    <div class="row wrap"><label>من<input id="repFrom" type="date"></label>
+    <label>إلى<input id="repTo" type="date"></label>
+    <button id="repLoad">عرض</button><button id="expCsv">تصدير CSV</button><button id="expXlsx">تصدير Excel</button>
+    <button id="backupBtn">نسخة احتياطية</button></div>
+    <p id="backupOut" class="hint"></p>
+    <div class="scroll"><table id="historyTable"></table></div>
+  </div>
+</section>
+</main>
+<script src="app.js"></script></body></html>
