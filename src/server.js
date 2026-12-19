@@ -17,6 +17,7 @@ const ops = require('./ops');
 const growth = require('./growth');
 const smart = require('./smart');
 const apps = require('./apps');
+const ai = require('./ai');
 const { toCsv, toXlsx, toCsvRows, toXlsxRows } = require('./exporter');
 const { backupDb, verifyBackup, POSTGRES_BACKUP_MSG } = require('./backup');
 const { createLoginLimiter } = require('./ratelimit');
@@ -192,7 +193,7 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
             && !['/api/me','/api/logout','/api/orders','/api/couriers','/api/alerts','/api/settings',
                  '/api/scan','/api/feedback','/api/stockout','/api/products','/api/smart/overview',
                  '/api/home','/api/pos/sales','/api/warehouse','/api/factory-orders',
-                 '/api/smart/assignment','/api/smart/proposals','/api/smart/churn','/api/smart/route'].includes(url.pathname)
+                 '/api/smart/assignment','/api/smart/proposals','/api/smart/churn','/api/smart/route','/api/chat','/api/ai/status','/api/ai/summary','/api/ai/search'].includes(url.pathname)
             && !/^\/api\/orders\/\d+\/transition$/.test(url.pathname)
             && !/^\/api\/alerts\/\d+\/ack$/.test(url.pathname))
           return send(res, 403, { error: 'مستلم الطلبات يصل إلى الطلبات وما يتصل بها فقط' }, undefined, {}, env);
@@ -208,8 +209,18 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
         }
         if (url.pathname === '/api/chat' && req.method === 'POST') {
           const { message } = await json(req); if (!message) return send(res, 400, { error: 'رسالة فارغة' }, undefined, {}, env);
-          return send(res, 200, await runAgent(db, user, message), undefined, {}, env);
+          // AI layer: LLM + monitored tools when key/model configured in env,
+          // honest deterministic fallback (labelled) otherwise.
+          return send(res, 200, await ai.chatAI(db, user, message, { env }), undefined, {}, env);
         }
+        if (url.pathname === '/api/ai/status' && req.method === 'GET')
+          return send(res, 200, await ai.aiStatus(db, user, env), undefined, {}, env);
+        if (url.pathname === '/api/ai/test' && req.method === 'POST')
+          return send(res, 200, await ai.testConnection(db, user, { env }), undefined, {}, env);
+        if (url.pathname === '/api/ai/summary' && req.method === 'GET')
+          return send(res, 200, await ai.dailySummary(db, user), undefined, {}, env);
+        if (url.pathname === '/api/ai/search' && req.method === 'GET')
+          return send(res, 200, await ai.searchRecords(db, user, q.q || ''), undefined, {}, env);
         // Sahl/POS sales import is DISABLED by owner decision: ADRA is independent,
         // quantity movement only. Legacy importer code stays dormant, unreachable.
         if (url.pathname === '/api/import/sales')

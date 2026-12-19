@@ -29,7 +29,11 @@ const DEFAULT_SETTINGS = { close_time:'23:00', escalation_minutes:'60', waste_li
   // empty = not entered by owner, never invented.
   business_name:'درة العنب', business_phone:'', business_city:'عنيزة',
   branch_settings_json:'', alerts_enabled:'1', receipt_footer:'', receipt_paper_size:'80mm',
-  theme_default:'dark', factory_name:'معمل درة العنب' };
+  theme_default:'dark', factory_name:'معمل درة العنب',
+  // AI layer (2026-12-20): key NEVER here — server env ADRA_AI_API_KEY only.
+  ai_enabled:'1', ai_provider:'openai-compatible', ai_model:'', ai_base_url:'',
+  ai_monthly_budget_sar:'20', ai_price_in_per_1m_sar:'', ai_price_out_per_1m_sar:'',
+  ai_share_customer_data:'0' };
 async function getSettings(db, orgId) {
   const rows = await db.prepare('SELECT key,value FROM settings WHERE org_id=?').all(orgId);
   const settings = { ...DEFAULT_SETTINGS, ...Object.fromEntries(rows.map(r=>[r.key,r.value])) };
@@ -60,6 +64,11 @@ async function setSettings(db, user, patch={}) {
     if (k==='receipt_paper_size' && v && !['80mm','a4'].includes(v)) throw err('حجم ورق الإيصال: 80mm أو a4');
     if (k==='theme_default' && v && !['dark','light'].includes(v)) throw err('المظهر الافتراضي: dark أو light');
     if (k==='alerts_enabled' && v && !['0','1'].includes(v)) throw err('تفعيل التنبيهات: 0 أو 1');
+    if (['ai_enabled','ai_share_customer_data'].includes(k) && v && !['0','1'].includes(v)) throw err('قيمة تفعيل الذكاء: 0 أو 1');
+    if (k==='ai_monthly_budget_sar' && (!Number.isFinite(Number(v))||Number(v)<0)) throw err('حد إنفاق الذكاء رقم غير سالب');
+    if (['ai_price_in_per_1m_sar','ai_price_out_per_1m_sar'].includes(k) && v!=='' && (!Number.isFinite(Number(v))||Number(v)<0)) throw err('سعر التوكن رقم غير سالب أو فارغ');
+    if (k==='ai_base_url' && v && !/^https:\/\//.test(v) && !/^http:\/\/(localhost|127\.0\.0\.1)/.test(v)) throw err('رابط مزود الذكاء يجب أن يكون https (أو localhost للنموذج المحلي)');
+    if (k==='ai_provider' && v && !/^[a-z0-9-]{2,40}$/i.test(v)) throw err('اسم مزود الذكاء غير صالح');
     await db.prepare('INSERT INTO settings(org_id,key,value) VALUES(?,?,?) ON CONFLICT(org_id,key) DO UPDATE SET value=excluded.value')
       .run(user.org_id,k,k==='whatsapp_number'?v.replace(/[+\s-]/g,''):v);
   }

@@ -78,6 +78,16 @@ async function decideProposal(db,user,id,approve){
         .run(o.id,user.id,user.name,o.status,o.status,`نُقل تنفيذ الطلب إلى فرع ${x.to_branch_id} بمقترح معتمد`,now());
       result={executed:'order_reassigned',order_code:o.code,to_branch_id:x.to_branch_id};
       status='executed';
+    } else if(p.kind==='factory_order'){
+      const apps=require('./apps'); // lazy: apps does not import smart
+      const fo=await apps.createFactoryOrder(db,user,{branch_id:x.branch_id,
+        note:'من مقترح ذكاء معتمد #'+id,
+        items:[{product_id:x.product_id,qty:x.qty}]});
+      result={executed:'factory_order_created',factory_order_code:fo.code,
+        note:'أُنشئ طلب المعمل بعد اعتماد الإدارة؛ الاستلام يؤكد بالكمية الفعلية كالمعتاد'};
+      status='executed';
+    } else if(p.kind==='day_report'){
+      result={executed:'report_ready',note:'تقرير اليوم يجهز من قسم التقارير/تقرير الإغلاق؛ لم يُرسل شيء تلقائياً'};
     } else {
       result={executed:'approved_only',note:'اعتماد مسجل؛ التنفيذ اليدوي بيد الإدارة'};
     }
