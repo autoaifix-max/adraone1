@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { openDb, now, isProduction } = require('./db');
-const { seed } = require('./seed');
+const { seed, needsSetup, completeSetup } = require('./seed');
 const { login, userFromToken, sessionCookie, tokenFromCookieHeader, SESSION_COOKIE } = require('./auth');
 const { runAgent } = require('./agents');
 const { audit } = require('./audit');
@@ -67,6 +67,26 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
     try {
       const url = new URL(req.url, 'http://localhost');
       const q = Object.fromEntries(url.searchParams);
+      if (url.pathname === '/api/setup/status' && req.method === 'GET')
+        return send(res, 200, { needsSetup: await needsSetup(db) }, undefined, {}, env);
+      if (url.pathname === '/api/setup' && req.method === 'POST') {
+        const key = `${clientIp(req, env)}|setup`;
+        const gate = limiter.check(key);
+        if (!gate.allowed)
+          return send(res, 429, { error: 'محاولات إعداد كثيرة؛ انتظر ثم حاول مجدداً' },
+            'application/json; charset=utf-8', { 'Retry-After': String(gate.retryAfterSeconds) }, env);
+        try {
+          const body = await json(req);
+          const r = await completeSetup(db, {
+            ADRA_ADMIN_PASSWORD: body.adminPassword,
+            ADRA_FAKHRIYAH_PASSWORD: body.fakhriyahPassword,
+            ADRA_QADISIYAH_PASSWORD: body.qadisiyahPassword,
+          });
+          limiter.recordSuccess(key);
+          await audit(db, { orgId: r.orgId, userId: r.users.owner, action: 'setup.complete' });
+          return send(res, 201, { ok: true }, undefined, {}, env);
+        } catch (e) { limiter.recordFailure(key); throw e; }
+      }
       if (url.pathname === '/api/login' && req.method === 'POST') {
         const { email, password } = await json(req);
         const key = `${clientIp(req, env)}|${String(email || '').trim().toLowerCase()}`;

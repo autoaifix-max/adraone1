@@ -15,6 +15,20 @@ const autosave=(fn)=>{ $('saveState').textContent='جارٍ الحفظ…'; clea
   saveTimer=setTimeout(async()=>{ try{ await fn(); $('saveState').textContent='حُفظت المسودة تلقائياً '+new Date().toLocaleTimeString('ar-SA'); }
     catch(e){ $('saveState').textContent='خطأ حفظ: '+e.message; } },700); };
 
+async function checkSetup(){
+  try{ const r=await fetch('/api/setup/status').then(x=>x.json());
+    if(r.needsSetup){ $('setupBox').hidden=false; $('loginBox').hidden=true; }
+  }catch(e){}
+}
+$('setupBtn').onclick=async()=>{
+  try{ const r=await fetch('/api/setup',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({adminPassword:$('setupAdmin').value,fakhriyahPassword:$('setupFakhriyah').value,qadisiyahPassword:$('setupQadisiyah').value})}).then(x=>x.json());
+    if(!r.ok) throw new Error(r.error||'فشل الإعداد');
+    $('setupBox').hidden=true; $('loginBox').hidden=false;
+    alert('اكتمل الإعداد. سجّل الدخول الآن بكلمة مرور الإدارة.');
+  }catch(e){ $('setupError').textContent=e.message; }
+};
+checkSetup();
 $('loginBtn').onclick=async()=>{
   try{ const r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({email:$('email').value,password:$('password').value})}).then(x=>x.json());

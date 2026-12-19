@@ -4,12 +4,21 @@
 <body>
 <header><h1>أدرى <span>ADRA</span></h1><p id="who">حركة كميات المنتجات والإغلاق اليومي — درة العنب: الفاخرية والقادسية</p></header>
 <main>
+<section id="setupBox" class="card" hidden>
+  <h2>الإعداد الأول — إنشاء كلمات المرور</h2>
+  <p class="hint">اختر كلمات مرور الحسابات الثلاثة (12 حرفاً فأكثر لكل منها). تُقفل هذه الشاشة نهائياً بعد الإعداد، فأكملها فوراً ولا تشارك الرابط قبلها.</p>
+  <label>الإدارة العليا admin@durat.local<input id="setupAdmin" type="password" autocomplete="new-password"></label>
+  <label>مدير الفاخرية fakhriyah@durat.local<input id="setupFakhriyah" type="password" autocomplete="new-password"></label>
+  <label>مدير القادسية qadisiyah@durat.local<input id="setupQadisiyah" type="password" autocomplete="new-password"></label>
+  <button id="setupBtn" class="big">إنشاء الحسابات</button>
+  <p id="setupError" class="error"></p>
+</section>
 <section id="loginBox" class="card">
   <h2>تسجيل الدخول</h2>
   <label>البريد<input id="email" type="email" value="admin@durat.local" autocomplete="username"></label>
   <label>كلمة المرور<input id="password" type="password" autocomplete="current-password"></label>
   <button id="loginBtn" class="big">دخول</button>
-  <p class="hint">حسابات محلية للتجربة. غيّر كلمات المرور الافتراضية عبر متغيرات البيئة قبل أي استخدام فعلي.</p>
+  <p class="hint">سجّل الدخول بحساب الإدارة أو مدير فرعك.</p>
 </section>
 <section id="app" hidden>
   <nav id="tabs">
