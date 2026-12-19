@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0284c7">
+<title>متجر درة العنب — عنيزة</title><link rel="manifest" href="manifest.webmanifest"><link rel="stylesheet" href="style.css"></head>
+<body>
+<header><h1>درة العنب</h1><p>ورق عنب · ملفوف · محاشي · كبة · فتة — عنيزة: الفاخرية والقادسية</p></header>
+<main>
+<section class="card"><h2>المنتجات</h2><p id="storeNote" class="hint"></p>
+<div id="catalog" class="grid"></div></section>
+<section class="card"><h2>سلة الطلب</h2><div id="cart"></div>
+<label>فرع التنفيذ<select id="stBranch"></select></label>
+<label>الاسم<input id="stName" autocomplete="name"></label>
+<label>رقم الجوال<input id="stPhone" inputmode="tel" autocomplete="tel"></label>
+<label>العنوان (للتوصيل)<input id="stAddr" autocomplete="street-address"></label>
+<label>ملاحظة<input id="stNote"></label>
+<button id="stOrder" class="big">إرسال الطلب</button>
+<p id="stOut" class="hint"></p></section>
+<section class="card"><h2>تتبع طلبك</h2>
+<div class="row wrap"><label>رقم الطلب<input id="trCode" placeholder="AD-XXXXXX"></label>
+<label>رمز التتبع<input id="trToken"></label><button id="trBtn">تتبع</button></div>
+<div id="trOut"></div></section>
+</main>
+<script src="store.js"></script></body></html>

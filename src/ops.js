@@ -1,0 +1,382 @@
+'use strict';
+/** ADRA ops expansion: alerts, forecast decisions, weekly comparison,
+ * orders + couriers + customer store + WhatsApp layer.
+ * Independent of Sahl/POS by owner decision. Store prices come only from
+ * products.reference_price (owner-approved list); unknown price = null and
+ * is shown as "يُؤكد عند الطلب", never invented. No payment gateway. */
+const crypto = require('node:crypto');
+const { now } = require('./db');
+const { hashPassword, allowedBranchIds, assertBranchAccess } = require('./auth');
+const { audit } = require('./audit');
+const mv = require('./movement');
+
+const err = (m, code='VALIDATION') => { const e=new Error(m); e.code=code; return e; };
+const num = (v,name) => { const n=Number(v??0); if(!Number.isFinite(n)||n<0) throw err(`قيمة غير صالحة: ${name}`); return n; };
+const ORDER_STATUS_AR = { new:'جديد', confirmed:'مؤكد', preparing:'قيد التجهيز', ready:'جاهز', out_for_delivery:'مع المندوب', delivered:'تم التسليم', cancelled:'ملغي' };
+const ORDER_FLOW = { new:['confirmed','cancelled'], confirmed:['preparing','cancelled'], preparing:['ready','cancelled'],
+  ready:['out_for_delivery','delivered','cancelled'], out_for_delivery:['delivered'], delivered:[], cancelled:[] };
+
+/* ---------- settings ---------- */
+const DEFAULT_SETTINGS = { close_time:'23:00', escalation_minutes:'60', waste_limit_pct:'5', whatsapp_number:'' };
+async function getSettings(db, orgId) {
+  const rows = await db.prepare('SELECT key,value FROM settings WHERE org_id=?').all(orgId);
+  return { ...DEFAULT_SETTINGS, ...Object.fromEntries(rows.map(r=>[r.key,r.value])) };
+}
+async function setSettings(db, user, patch={}) {
+  if (user.role!=='owner') throw err('الإعدادات للإدارة العليا فقط','FORBIDDEN');
+  for (const k of Object.keys(DEFAULT_SETTINGS)) if (patch[k]!==undefined) {
+    const v = String(patch[k]).trim();
+    if (k==='close_time' && !/^\d{2}:\d{2}$/.test(v)) throw err('وقت الإغلاق بصيغة HH:MM');
+    if (k==='whatsapp_number' && v && !/^\d{9,15}$/.test(v.replace(/[+\s-]/g,''))) throw err('رقم واتساب غير صالح');
+    await db.prepare('INSERT INTO settings(org_id,key,value) VALUES(?,?,?) ON CONFLICT(org_id,key) DO UPDATE SET value=excluded.value')
+      .run(user.org_id,k,k==='whatsapp_number'?v.replace(/[+\s-]/g,''):v);
+  }
+  await audit(db,{orgId:user.org_id,userId:user.id,action:'settings.update',details:patch});
+  return getSettings(db,user.org_id);
+}
+
+/* ---------- alerts ---------- */
+async function raiseAlert(db,{orgId,branchId=null,kind,level=1,title,details=null,dedupe}) {
+  const r = await db.prepare(`INSERT INTO alerts(org_id,branch_id,kind,level,title,details,dedupe_key,created_at)
+    VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(dedupe_key) DO NOTHING`)
+    .run(orgId,branchId,kind,level,title,details?JSON.stringify(details):null,dedupe,now());
+  return Number(r.changes)>0;
+}
+/** Late-closing + escalation + waste-limit alerts. Idempotent (dedupe keys),
+ * safe to call on every dashboard/alerts load. External sending only via a
+ * configured channel (WhatsApp layer below); alerts always land in-system. */
+async function checkAlerts(db, user, at=new Date()) {
+  if (user.role==='courier') return [];
+  const settings = await getSettings(db,user.org_id);
+  const today = mv.today();
+  const riyadh = new Date(at.toLocaleString('en-US',{timeZone:'Asia/Riyadh'}));
+  const minutesNow = riyadh.getHours()*60+riyadh.getMinutes();
+  const [ch,cm] = settings.close_time.split(':').map(Number);
+  const closeMinutes = ch*60+cm, esc = Number(settings.escalation_minutes||60);
+  const created=[];
+  for (const branchId of await allowedBranchIds(db,user)) {
+    const branch = await db.prepare('SELECT * FROM branches WHERE id=?').get(branchId);
+    for (const date of [today]) {
+      const day = await db.prepare('SELECT * FROM branch_days WHERE branch_id=? AND date=?').get(branchId,date);
+      const closed = day && day.status==='closed';
+      if (!closed && minutesNow>=closeMinutes) {
+        const level = minutesNow>=closeMinutes+esc ? 2 : 1;
+        if (await raiseAlert(db,{orgId:user.org_id,branchId,kind:'late_close',level,
+          title:`${level===2?'تصعيد: ':''}إغلاق متأخر — ${branch.name_ar} ${date}`,
+          details:{date,status:day?day.status:'not_started',close_time:settings.close_time},
+          dedupe:`late_close:${branchId}:${date}:L${level}`})) created.push('late_close');
+      }
+      if (day) { // waste limits from the day's current lines
+        const view = await mv.dayView(db,user,branchId,date);
+        for (const l of view.lines) {
+          const limit = l.waste_limit_pct ?? Number(settings.waste_limit_pct||5);
+          const pct = l.available>0 ? (l.waste_total/l.available)*100 : 0;
+          if (l.waste_total>0 && pct>limit) {
+            if (await raiseAlert(db,{orgId:user.org_id,branchId,kind:'waste_limit',level:1,
+              title:`هدر فوق الحد — ${branch.name_ar}: ${l.product_name} ${pct.toFixed(1)}% (الحد ${limit}%)`,
+              details:{date,product:l.product_name,waste:l.waste_total,available:l.available,pct:+pct.toFixed(1),limit,
+                reason:l.adjustment_reason||null,has_photo:view.attachments.length>0},
+              dedupe:`waste:${branchId}:${date}:${l.product_id}`})) created.push('waste_limit');
+          }
+        }
+      }
+    }
+  }
+  return created;
+}
+async function listAlerts(db,user,{status=null}={}) {
+  if (user.role==='courier') throw err('التنبيهات للإدارة ومديري الفروع','FORBIDDEN');
+  await checkAlerts(db,user);
+  const ids = await allowedBranchIds(db,user);
+  return db.prepare(`SELECT a.*,b.name_ar branch FROM alerts a LEFT JOIN branches b ON b.id=a.branch_id
+    WHERE a.org_id=? AND (a.branch_id IS NULL OR a.branch_id IN (${ids.map(()=>'?').join(',')}))
+    ${status?'AND a.status=?':''} ORDER BY a.id DESC LIMIT 100`).all(user.org_id,...ids,...(status?[status]:[]));
+}
+async function ackAlert(db,user,id) {
+  const r = await db.prepare("UPDATE alerts SET status='acked',acked_by=?,acked_at=? WHERE id=? AND org_id=? AND status='open'")
+    .run(user.id,now(),id,user.org_id);
+  if (!Number(r.changes)) throw err('تنبيه غير موجود أو مؤكد سابقاً','NOT_FOUND');
+  return { ok:true };
+}
+
+/* ---------- forecast v2 + weekly comparison + today-now ---------- */
+function addDays(dateStr,n){ const d=new Date(dateStr+'T12:00:00Z'); d.setUTCDate(d.getUTCDate()+n); return d.toISOString().slice(0,10); }
+/** Tomorrow forecast: same-weekday average over last 14 days, blended with
+ * 7-day average; explicit kind label, owner decision saved separately. */
+async function forecastV2(db,user,branchId) {
+  await assertBranchAccess(db,user,branchId);
+  const target = addDays(mv.today(),1);
+  const targetDow = new Date(target+'T12:00:00Z').getUTCDay();
+  const closed = await db.prepare(`SELECT date FROM branch_days WHERE branch_id=? AND status='closed' AND date>=? ORDER BY date DESC`)
+    .all(branchId, addDays(mv.today(),-14));
+  const views = {}; for (const d of closed) views[d.date]=await mv.dayView(db,user,branchId,d.date);
+  const rows=[];
+  for (const p of await mv.listProducts(db,user)) {
+    const sameDow=[], last7=[]; let remaining=0;
+    for (const d of closed) { const l=views[d.date].lines.find(x=>x.product_id===p.id); if(!l) continue;
+      if (new Date(d.date+'T12:00:00Z').getUTCDay()===targetDow) sameDow.push(l.sold??0);
+      if (d.date>=addDays(mv.today(),-7)) last7.push(l.sold??0);
+      if (d.date===closed[0]?.date) remaining=l.closing_remaining??0; }
+    const avg=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:null;
+    const aSame=avg(sameDow), a7=avg(last7);
+    const forecast = aSame!==null&&a7!==null ? aSame*0.6+a7*0.4 : (aSame??a7);
+    const decision = await db.prepare('SELECT * FROM forecast_decisions WHERE branch_id=? AND product_id=? AND target_date=?')
+      .get(branchId,p.id,target);
+    rows.push({ product_id:p.id,product:p.name,unit:p.unit,target_date:target,
+      same_weekday_avg:aSame===null?null:+aSame.toFixed(1),same_weekday_days:sameDow.length,
+      avg_7d:a7===null?null:+a7.toFixed(1),days_7:last7.length,actual_remaining:remaining,
+      forecast_sold:forecast===null?null:+forecast.toFixed(1),
+      suggested_received:forecast===null?null:Math.max(0,Math.ceil(forecast-remaining)),
+      approved_qty:decision?decision.approved_qty:null,
+      kind:'توقع من متوسط مباع فعلي (نفس يوم الأسبوع 14 يوماً + متوسط 7 أيام)، ليس رقماً فعلياً' });
+  }
+  const branch = await db.prepare('SELECT name_ar FROM branches WHERE id=?').get(branchId);
+  return { branch:branch.name_ar,branch_id:Number(branchId),target_date:target,based_on_closed_days:closed.map(d=>d.date),rows,
+    source:'سجل إغلاقات أدرى الفعلي' };
+}
+async function saveForecastDecision(db,user,{branch_id,product_id,target_date,suggested_qty,approved_qty}={}) {
+  if (user.role!=='owner') throw err('اعتماد كمية الغد للإدارة العليا فقط','FORBIDDEN');
+  await assertBranchAccess(db,user,branch_id);
+  const q=num(approved_qty,'الكمية المعتمدة');
+  await db.prepare(`INSERT INTO forecast_decisions(org_id,branch_id,product_id,target_date,suggested_qty,approved_qty,decided_by,created_at)
+    VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(branch_id,product_id,target_date) DO UPDATE SET approved_qty=excluded.approved_qty,decided_by=excluded.decided_by`)
+    .run(user.org_id,branch_id,product_id,target_date||addDays(mv.today(),1),suggested_qty??null,q,user.id,now());
+  await audit(db,{orgId:user.org_id,userId:user.id,action:'forecast.decide',details:{branch_id,product_id,approved_qty:q}});
+  return { ok:true,approved_qty:q };
+}
+async function weeklyComparison(db,user) {
+  const to=mv.today(), from=addDays(to,-6);
+  const dash = await mv.dashboard(db,user,{from,to});
+  const rows = await mv.historyRows(db,user,{from,to});
+  const byProductBranch={};
+  for (const r of rows) { const k=r.product; byProductBranch[k]??={product:k,unit:r.unit,branches:{}};
+    const b=byProductBranch[k].branches[r.branch]??={sold:0,waste:0,remaining:0,received:0};
+    b.sold+=r.sold??0;b.waste+=r.waste_total;b.remaining+=r.remaining??0;b.received+=r.received; }
+  const branchNames=dash.branches.map(b=>b.branch);
+  const diffs=Object.values(byProductBranch).map(p=>{
+    const vals=branchNames.map(n=>p.branches[n]?.sold??0);
+    return {...p,sold_diff:branchNames.length>1?Math.abs(vals[0]-vals[1]):0};})
+    .sort((a,b)=>b.sold_diff-a.sold_diff);
+  return { from,to,branches:dash.branches,products:diffs,biggest_differences:diffs.slice(0,3),
+    unclosed:dash.unclosed,source:'حركة كميات أدرى الفعلية آخر 7 أيام' };
+}
+async function todayNow(db,user) {
+  if (user.role==='courier') throw err('لوحة اليوم الآن للإدارة ومديري الفروع','FORBIDDEN');
+  await checkAlerts(db,user);
+  const date=mv.today(), out=[];
+  for (const branchId of await allowedBranchIds(db,user)) {
+    const view=await mv.dayView(db,user,branchId,date);
+    const orders=await db.prepare(`SELECT status,COUNT(*) c FROM orders WHERE branch_id=? AND substr(created_at,1,10)=? GROUP BY status`).all(branchId,date);
+    out.push({ branch_id:branchId,branch:view.day.branch,date,status:view.day.status,status_ar:view.day.status_ar,
+      totals:view.totals,orders:Object.fromEntries(orders.map(o=>[o.status,Number(o.c)])),
+      lines:view.lines.map(l=>({product:l.product_name,unit:l.unit,available:l.available,sold:l.sold,
+        waste:l.waste_total,remaining:l.closing_remaining,orders_qty:l.orders_qty||0})) });
+  }
+  const openAlerts=(await listAlerts(db,user,{status:'open'})).length;
+  return { date,branches:out,open_alerts:openAlerts,source:'بيانات أدرى الحية' };
+}
+
+/* ---------- couriers ---------- */
+async function createCourier(db,user,{name,email,password,phone=null,branch_ids=[]}={}) {
+  if (user.role!=='owner') throw err('إنشاء حسابات المندوبين للإدارة العليا فقط','FORBIDDEN');
+  if (!String(name||'').trim()||!/^[^@\s]+@[^@\s]+$/.test(String(email||''))) throw err('الاسم والبريد مطلوبان بصيغة صحيحة');
+  if (String(password||'').length<12) throw err('كلمة مرور المندوب 12 حرفاً فأكثر');
+  const id=Number((await db.prepare('INSERT INTO users(org_id,email,name,role,password_hash,created_at,phone) VALUES(?,?,?,?,?,?,?)')
+    .run(user.org_id,String(email).trim().toLowerCase(),String(name).trim(),'courier',hashPassword(password),now(),phone)).lastInsertRowid);
+  for (const b of branch_ids) { await assertBranchAccess(db,user,b);
+    await db.prepare('INSERT INTO user_branches(user_id,branch_id) VALUES(?,?) ON CONFLICT DO NOTHING').run(id,Number(b)); }
+  await audit(db,{orgId:user.org_id,userId:user.id,action:'courier.create',entity:`user:${id}`,details:{name,email}});
+  return { id,name,email:String(email).trim().toLowerCase(),role:'courier',phone };
+}
+async function listCouriers(db,user) {
+  if (user.role==='courier') throw err('قائمة المندوبين للإدارة ومديري الفروع','FORBIDDEN');
+  return db.prepare(`SELECT u.id,u.name,u.email,u.phone,
+    (SELECT COUNT(*) FROM orders o WHERE o.courier_id=u.id AND o.status='out_for_delivery') active_deliveries,
+    (SELECT COUNT(*) FROM orders o WHERE o.courier_id=u.id AND o.status='delivered') delivered_total
+    FROM users u WHERE u.org_id=? AND u.role='courier' ORDER BY u.id`).all(user.org_id);
+}
+
+/* ---------- orders + store ---------- */
+async function orgId(db){ const r=await db.prepare("SELECT id FROM organizations WHERE slug='durat-alenab'").get(); return r?.id; }
+async function storeCatalog(db) {
+  const oid=await orgId(db); if(!oid) return {branches:[],products:[],whatsapp_number:''};
+  const settings=await getSettings(db,oid);
+  const branches=await db.prepare('SELECT id,name_ar,city FROM branches WHERE org_id=? ORDER BY id').all(oid);
+  const products=(await db.prepare('SELECT id,name,unit,category,reference_price,notes,min_qty FROM products WHERE org_id=? AND active=1 ORDER BY sort_order,id').all(oid))
+    .map(p=>({...p,price:p.reference_price,price_known:p.reference_price!==null,
+      min_qty:p.min_qty??(/حد أدنى 5/.test(p.notes||'')?5:1)}));
+  return { branches,products,whatsapp_number:settings.whatsapp_number||'',
+    payment:'الدفع عند الاستلام/التسليم — لا دفع إلكتروني مفعّل بعد',
+    note:'الأسعار المعروضة من قائمة درة العنب المعتمدة؛ الأصناف بلا سعر يُؤكد سعرها عند تأكيد الطلب.' };
+}
+async function createOrder(db,{branch_id,customer_name,customer_phone,customer_address=null,note=null,items=[],channel='store',created_by=null,org_id=null}={}) {
+  const oid=org_id||await orgId(db); if(!oid) throw err('المتجر غير مهيأ بعد','NOT_FOUND');
+  const branch=await db.prepare('SELECT * FROM branches WHERE id=? AND org_id=?').get(branch_id,oid);
+  if(!branch) throw err('فرع غير معروف');
+  if(!String(customer_name||'').trim()) throw err('اسم العميل مطلوب');
+  const phone=String(customer_phone||'').replace(/[^\d+]/g,'');
+  if(phone.replace(/\D/g,'').length<9) throw err('رقم جوال العميل مطلوب بصيغة صحيحة');
+  if(!Array.isArray(items)||!items.length) throw err('الطلب بلا أصناف');
+  const lines=[]; let total=0, complete=true;
+  for (const it of items) {
+    const p=await db.prepare('SELECT * FROM products WHERE id=? AND org_id=? AND active=1').get(Number(it.product_id),oid);
+    if(!p) throw err('صنف غير معروف في الطلب');
+    const qty=num(it.qty,'الكمية'); if(qty<=0) throw err(`كمية ${p.name} يجب أن تكون أكبر من صفر`);
+    const min=p.min_qty??(/حد أدنى 5/.test(p.notes||'')?5:1);
+    if(qty<min) throw err(`${p.name}: الحد الأدنى ${min} ${p.unit}`);
+    if(p.reference_price===null) complete=false; else total+=p.reference_price*qty;
+    lines.push({p,qty});
+  }
+  const code='AD-'+crypto.randomBytes(3).toString('hex').toUpperCase();
+  const tracking=crypto.randomBytes(12).toString('hex');
+  const deliveryCode=String(crypto.randomInt(1000,10000));
+  const id=Number((await db.prepare(`INSERT INTO orders(org_id,branch_id,code,channel,customer_name,customer_phone,customer_address,note,status,total_sar,total_complete,tracking_token,delivery_code,created_by,created_at,updated_at)
+    VALUES(?,?,?,?,?,?,?,?, 'new',?,?,?,?,?,?,?)`)
+    .run(oid,branch_id,code,channel,String(customer_name).trim(),phone,customer_address,note,
+      complete?total:null,complete?1:0,tracking,deliveryCode,created_by,now(),now())).lastInsertRowid);
+  for (const {p,qty} of lines)
+    await db.prepare('INSERT INTO order_items(order_id,product_id,product_name,unit,qty,unit_price) VALUES(?,?,?,?,?,?)')
+      .run(id,p.id,p.name,p.unit,qty,p.reference_price);
+  await db.prepare('INSERT INTO order_events(order_id,actor_id,actor_label,to_status,note,created_at) VALUES(?,?,?,?,?,?)')
+    .run(id,created_by,channel==='store'?'العميل (المتجر)':'الإدارة','new',null,now());
+  await audit(db,{orgId:oid,userId:created_by,action:'order.create',entity:`order:${id}`,details:{code,channel,branch_id,items:lines.length}});
+  const settings=await getSettings(db,oid);
+  const order=await getOrder(db,id);
+  return { ...order,tracking_token:tracking,delivery_code:deliveryCode,
+    whatsapp_link:whatsappOrderLink(settings.whatsapp_number,order) };
+}
+async function getOrder(db,id) {
+  const o=await db.prepare(`SELECT o.*,b.name_ar branch,u.name courier_name FROM orders o
+    JOIN branches b ON b.id=o.branch_id LEFT JOIN users u ON u.id=o.courier_id WHERE o.id=?`).get(id);
+  if(!o) return null;
+  o.items=await db.prepare('SELECT * FROM order_items WHERE order_id=? ORDER BY id').all(id);
+  o.events=await db.prepare('SELECT * FROM order_events WHERE order_id=? ORDER BY id').all(id);
+  o.status_ar=ORDER_STATUS_AR[o.status];
+  delete o.tracking_token; delete o.delivery_code;
+  return o;
+}
+async function listOrders(db,user,{status=null}={}) {
+  let rows;
+  if (user.role==='courier') {
+    rows=await db.prepare(`SELECT o.id FROM orders o WHERE o.org_id=? AND o.courier_id=? ${status?'AND o.status=?':''} ORDER BY o.id DESC LIMIT 100`)
+      .all(user.org_id,user.id,...(status?[status]:[]));
+  } else {
+    const ids=await allowedBranchIds(db,user);
+    rows=await db.prepare(`SELECT o.id FROM orders o WHERE o.org_id=? AND o.branch_id IN (${ids.map(()=>'?').join(',')})
+      ${status?'AND o.status=?':''} ORDER BY o.id DESC LIMIT 100`).all(user.org_id,...ids,...(status?[status]:[]));
+  }
+  const out=[]; for (const r of rows) out.push(await getOrder(db,r.id)); return out;
+}
+async function transitionOrder(db,user,id,{status,courier_id=null,delivery_code=null,note=null}={}) {
+  const o=await db.prepare('SELECT * FROM orders WHERE id=? AND org_id=?').get(id,user.org_id);
+  if(!o) throw err('طلب غير موجود','NOT_FOUND');
+  if (user.role==='courier') {
+    if (o.courier_id!==user.id) throw err('هذا الطلب ليس مسنداً إليك','FORBIDDEN');
+    if (!['out_for_delivery','delivered'].includes(status)) throw err('المندوب يؤكد الاستلام والتسليم فقط','FORBIDDEN');
+  } else await assertBranchAccess(db,user,o.branch_id);
+  if (!(ORDER_FLOW[o.status]||[]).includes(status))
+    throw err(`لا يمكن نقل الطلب من «${ORDER_STATUS_AR[o.status]}» إلى «${ORDER_STATUS_AR[status]||status}»`);
+  let courierId=o.courier_id;
+  if (status==='out_for_delivery') {
+    courierId=Number(courier_id||o.courier_id||(user.role==='courier'?user.id:0));
+    if(!courierId) throw err('أسند الطلب إلى مندوب قبل خروجه للتوصيل');
+    const c=await db.prepare("SELECT id FROM users WHERE id=? AND org_id=? AND role='courier'").get(courierId,user.org_id);
+    if(!c) throw err('مندوب غير معروف');
+  }
+  if (status==='delivered' && o.courier_id && user.role==='courier' && String(delivery_code||'')!==o.delivery_code)
+    throw err('رمز تأكيد التسليم غير صحيح؛ اطلبه من العميل');
+  await db.prepare('UPDATE orders SET status=?,courier_id=?,updated_at=?,delivered_at=? WHERE id=?')
+    .run(status,courierId,now(),status==='delivered'?now():o.delivered_at,id);
+  await db.prepare('INSERT INTO order_events(order_id,actor_id,actor_label,from_status,to_status,note,created_at) VALUES(?,?,?,?,?,?,?)')
+    .run(id,user.id,user.name,o.status,status,note,now());
+  await audit(db,{orgId:user.org_id,userId:user.id,action:'order.transition',entity:`order:${id}`,details:{code:o.code,from:o.status,to:status,courier_id:courierId}});
+  return getOrder(db,id);
+}
+async function trackOrder(db,code,token) {
+  const o=await db.prepare('SELECT id FROM orders WHERE code=? AND tracking_token=?').get(String(code||'').trim().toUpperCase(),String(token||''));
+  if(!o) throw err('طلب غير موجود أو رابط تتبع غير صالح','NOT_FOUND');
+  const full=await getOrder(db,o.id);
+  const raw=await db.prepare('SELECT delivery_code FROM orders WHERE id=?').get(o.id);
+  return { code:full.code,status:full.status,status_ar:full.status_ar,branch:full.branch,items:full.items,
+    total_sar:full.total_sar,total_complete:full.total_complete,payment_status:full.payment_status,
+    delivery_code:raw.delivery_code,events:full.events.map(e=>({to_status:e.to_status,status_ar:ORDER_STATUS_AR[e.to_status],created_at:e.created_at})) };
+}
+
+/* ---------- WhatsApp layer (links live; official API gated on credentials) ---------- */
+function waLink(number,text){ return number?`https://wa.me/${String(number).replace(/\D/g,'')}?text=${encodeURIComponent(text)}`:null; }
+function orderSummaryText(o){
+  const lines=o.items.map(i=>`- ${i.product_name}: ${i.qty} ${i.unit}${i.unit_price!==null?` × ${i.unit_price} ر.س`:''}`).join('\n');
+  return `طلب درة العنب ${o.code} (${o.branch})\n${lines}\n${o.total_complete?`الإجمالي: ${o.total_sar} ر.س`:'الإجمالي يُؤكد عند تأكيد الطلب'}\nالعميل: ${o.customer_name} ${o.customer_phone}${o.customer_address?'\nالعنوان: '+o.customer_address:''}`;
+}
+const whatsappOrderLink=(number,o)=>waLink(number,orderSummaryText(o));
+function whatsappStatus(env=process.env){
+  const configured=Boolean(env.WHATSAPP_TOKEN&&env.WHATSAPP_PHONE_NUMBER_ID);
+  return { official_api_configured:configured,
+    mode:configured?'official_api':'wa_me_links_only',
+    note:configured?'WhatsApp Business API مهيأ ببيانات اعتماد':'غير مفعّل حياً: روابط wa.me فقط حتى يربط أبو مانع حساب WhatsApp Business ويضبط WHATSAPP_TOKEN وWHATSAPP_PHONE_NUMBER_ID وWHATSAPP_VERIFY_TOKEN' };
+}
+/** Send via official Graph API only when credentials exist; otherwise a
+ * clear not_configured result — never a fake "sent". */
+async function whatsappSend(db,{orgId,phone,text},env=process.env,fetchImpl=fetch){
+  const st=whatsappStatus(env);
+  if(!st.official_api_configured){
+    await db.prepare('INSERT INTO whatsapp_messages(org_id,direction,phone,body,status,created_at) VALUES(?,?,?,?,?,?)')
+      .run(orgId,'out',phone,text,'not_configured',now());
+    return { sent:false,reason:'whatsapp_not_configured',note:st.note };
+  }
+  const r=await fetchImpl(`https://graph.facebook.com/v21.0/${env.WHATSAPP_PHONE_NUMBER_ID}/messages`,{
+    method:'POST',headers:{Authorization:`Bearer ${env.WHATSAPP_TOKEN}`,'Content-Type':'application/json'},
+    body:JSON.stringify({messaging_product:'whatsapp',to:String(phone).replace(/\D/g,''),type:'text',text:{body:text}})});
+  const data=await r.json().catch(()=>({}));
+  const ok=r.ok&&data.messages?.[0]?.id;
+  await db.prepare('INSERT INTO whatsapp_messages(org_id,direction,phone,body,status,provider_id,created_at) VALUES(?,?,?,?,?,?,?)')
+    .run(orgId,'out',phone,text,ok?'sent':'failed',data.messages?.[0]?.id||null,now());
+  return { sent:Boolean(ok),provider_id:data.messages?.[0]?.id||null,error:ok?null:(data.error?.message||r.status) };
+}
+async function whatsappWebhookVerify(query,env=process.env){
+  if(!env.WHATSAPP_VERIFY_TOKEN) return { ok:false,reason:'not_configured' };
+  return query['hub.mode']==='subscribe'&&query['hub.verify_token']===env.WHATSAPP_VERIFY_TOKEN
+    ? { ok:true,challenge:query['hub.challenge'] } : { ok:false,reason:'bad_token' };
+}
+async function whatsappWebhookReceive(db,payload){
+  const oid=await orgId(db); let stored=0;
+  for (const entry of payload?.entry||[]) for (const change of entry.changes||[])
+    for (const m of change.value?.messages||[]) {
+      await db.prepare('INSERT INTO whatsapp_messages(org_id,direction,phone,body,status,provider_id,created_at) VALUES(?,?,?,?,?,?,?)')
+        .run(oid,'in',m.from||null,m.text?.body||m.type||'', 'received',m.id||null,now()); stored++; }
+  return { stored };
+}
+
+/* ---------- daily closing report (shareable) ---------- */
+async function dayReport(db,user,branchId,date=mv.today()){
+  const view=await mv.dayView(db,user,branchId,date);
+  const settings=await getSettings(db,user.org_id);
+  const lines=view.lines.filter(l=>l.available||l.received||l.waste_total)
+    .map(l=>`- ${l.product_name}: متاح ${l.available}، مباع ${l.sold??'—'}، هدر ${l.waste_total}، متبقٍ ${l.closing_remaining??'—'} ${l.unit}`).join('\n');
+  const text=`تقرير إغلاق درة العنب — ${view.day.branch} ${date} (${view.day.status_ar})\n${lines}\nالإجمالي: مستلم ${view.totals.received}، مباع ${view.totals.sold}، هدر ${view.totals.waste}، متبقٍ ${view.totals.remaining}`;
+  const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const rows=view.lines.map(l=>`<tr><td>${esc(l.product_name)}</td><td>${l.available}</td><td>${l.sold??'—'}</td><td>${l.waste_total}</td><td>${l.closing_remaining??'—'}</td><td>${esc(l.unit)}</td></tr>`).join('');
+  const html=`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>تقرير إغلاق ${esc(view.day.branch)} ${date}</title><style>body{font-family:system-ui,Tahoma,sans-serif;margin:20px;color:#111}table{width:100%;border-collapse:collapse}td,th{border:1px solid #ccc;padding:8px;text-align:right}@media print{button{display:none}}</style></head><body><h2>تقرير إغلاق درة العنب — ${esc(view.day.branch)}</h2><p>${date} · ${esc(view.day.status_ar)}</p><table><tr><th>المنتج</th><th>المتاح</th><th>المباع</th><th>الهدر</th><th>المتبقي</th><th>الوحدة</th></tr>${rows}</table><p>الإجمالي: مستلم ${view.totals.received}، مباع ${view.totals.sold}، هدر ${view.totals.waste}، متبقٍ ${view.totals.remaining}</p><button onclick="window.print()">حفظ PDF / طباعة</button></body></html>`;
+  const svgRows=view.lines.slice(0,12).map((l,i)=>`<text x="560" y="${110+i*34}" text-anchor="end" font-size="20">${esc(l.product_name)}: مباع ${l.sold??'—'} · هدر ${l.waste_total} · متبقٍ ${l.closing_remaining??'—'}</text>`).join('');
+  const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="600" height="${150+Math.min(12,view.lines.length)*34}" font-family="Tahoma,sans-serif"><rect width="100%" height="100%" fill="#0f172a"/><text x="560" y="45" text-anchor="end" fill="#fff" font-size="26" font-weight="bold">إغلاق ${esc(view.day.branch)} — ${date}</text><g fill="#e2e8f0">${svgRows}</g></svg>`;
+  return { branch:view.day.branch,date,status_ar:view.day.status_ar,totals:view.totals,text,html,svg,
+    whatsapp_link:waLink(settings.whatsapp_number,text) };
+}
+
+/* ---------- barcode lookup ---------- */
+async function scanLookup(db,user,code){
+  const c=String(code||'').trim(); if(!c) throw err('رمز المسح فارغ');
+  const product=await db.prepare('SELECT * FROM products WHERE org_id=? AND barcode=?').get(user.org_id,c);
+  if(product) return { kind:'product',product };
+  const transfer=await db.prepare('SELECT * FROM transfers WHERE org_id=? AND code=?').get(user.org_id,c.toUpperCase());
+  if(transfer) return { kind:'transfer',transfer };
+  const order=await db.prepare('SELECT id FROM orders WHERE org_id=? AND code=?').get(user.org_id,c.toUpperCase());
+  if(order) return { kind:'order',order:await getOrder(db,order.id) };
+  throw err('رمز غير معروف؛ أدخله يدوياً أو اربط باركود المنتج من إدارة المنتجات','NOT_FOUND');
+}
+
+module.exports={ ORDER_STATUS_AR,getSettings,setSettings,checkAlerts,listAlerts,ackAlert,
+  forecastV2,saveForecastDecision,weeklyComparison,todayNow,createCourier,listCouriers,
+  storeCatalog,createOrder,getOrder,listOrders,transitionOrder,trackOrder,
+  waLink,orderSummaryText,whatsappOrderLink,whatsappStatus,whatsappSend,
+  whatsappWebhookVerify,whatsappWebhookReceive,dayReport,scanLookup,addDays };

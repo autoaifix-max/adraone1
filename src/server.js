@@ -13,6 +13,7 @@ const { login, userFromToken, sessionCookie, tokenFromCookieHeader, SESSION_COOK
 const { runAgent } = require('./agents');
 const { audit } = require('./audit');
 const mv = require('./movement');
+const ops = require('./ops');
 const { toCsv, toXlsx } = require('./exporter');
 const { backupDb, verifyBackup, POSTGRES_BACKUP_MSG } = require('./backup');
 const { createLoginLimiter } = require('./ratelimit');
@@ -27,7 +28,7 @@ function securityHeaders(env = process.env) {
     'X-Frame-Options': 'DENY',
     'Referrer-Policy': 'no-referrer',
     'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
-    'Permissions-Policy': 'camera=(), geolocation=(), payment=()',
+    'Permissions-Policy': 'camera=(self), geolocation=(), payment=()',
   };
   if (isProduction(env)) h['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains';
   return h;
@@ -104,8 +105,44 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
         // Bearer token in body (existing clients) + HttpOnly cookie (browser).
         return send(res, 200, r, undefined, { 'Set-Cookie': sessionCookie(r.token, env) }, env);
       }
+
+      /* ---- public customer store + WhatsApp webhook (no login) ---- */
+      if (url.pathname === '/api/store/catalog' && req.method === 'GET') {
+        await seed(db).catch(()=>{});
+        return send(res, 200, await ops.storeCatalog(db), undefined, {}, env);
+      }
+      if (url.pathname === '/api/store/orders' && req.method === 'POST') {
+        const key = `${clientIp(req, env)}|store-order`;
+        const gate = limiter.check(key);
+        if (!gate.allowed) return send(res, 429, { error: 'طلبات كثيرة؛ انتظر ثم حاول مجدداً' }, undefined, {}, env);
+        try { const body = await json(req);
+          const r = await ops.createOrder(db, { ...body, channel: 'store' });
+          limiter.recordSuccess(key);
+          return send(res, 201, r, undefined, {}, env);
+        } catch (e) { limiter.recordFailure(key); throw e; }
+      }
+      const trackM = url.pathname.match(/^\/api\/store\/orders\/([A-Za-z0-9-]+)$/);
+      if (trackM && req.method === 'GET')
+        return send(res, 200, await ops.trackOrder(db, trackM[1], q.token), undefined, {}, env);
+      if (url.pathname === '/api/whatsapp/status' && req.method === 'GET')
+        return send(res, 200, ops.whatsappStatus(env), undefined, {}, env);
+      if (url.pathname === '/api/whatsapp/webhook' && req.method === 'GET') {
+        const v = await ops.whatsappWebhookVerify(q, env);
+        if (!v.ok) return send(res, v.reason==='not_configured'?501:403,
+          { error: v.reason==='not_configured' ? 'واتساب الرسمي غير مفعّل بعد: يلزم ربط WhatsApp Business وضبط WHATSAPP_VERIFY_TOKEN' : 'رمز تحقق غير صحيح' }, undefined, {}, env);
+        return send(res, 200, String(v.challenge), 'text/plain; charset=utf-8', {}, env);
+      }
+      if (url.pathname === '/api/whatsapp/webhook' && req.method === 'POST') {
+        if (!env.WHATSAPP_VERIFY_TOKEN) return send(res, 501,
+          { error: 'واتساب الرسمي غير مفعّل بعد؛ روابط wa.me تعمل دون ربط' }, undefined, {}, env);
+        return send(res, 200, await ops.whatsappWebhookReceive(db, await json(req)), undefined, {}, env);
+      }
       if (url.pathname.startsWith('/api/')) {
         const user = await authed(req); if (!user) return send(res, 401, { error: 'يلزم تسجيل الدخول' }, undefined, {}, env);
+        // Courier isolation: own assigned orders only.
+        if (user.role === 'courier' && !['/api/me','/api/logout','/api/orders','/api/scan'].includes(url.pathname)
+            && !/^\/api\/orders\/\d+\/transition$/.test(url.pathname))
+          return send(res, 403, { error: 'حساب المندوب يصل إلى طلباته المسندة فقط' }, undefined, {}, env);
         const date = q.date || mv.today();
         if (url.pathname === '/api/me') return send(res, 200, { user }, undefined, {}, env);
         if (url.pathname === '/api/logout' && req.method === 'POST') {
@@ -179,6 +216,56 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
           const branchId = Number(q.branch_id || user.branches[0]?.id);
           return send(res, 200, await mv.forecastTomorrow(db, user, branchId), undefined, {}, env);
         }
+
+        /* ---- ops expansion: alerts / forecast / today / orders / couriers ---- */
+        if (url.pathname === '/api/settings' && req.method === 'GET')
+          return send(res, 200, await ops.getSettings(db, user.org_id), undefined, {}, env);
+        if (url.pathname === '/api/settings' && req.method === 'PUT')
+          return send(res, 200, await ops.setSettings(db, user, await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/alerts' && req.method === 'GET')
+          return send(res, 200, { rows: await ops.listAlerts(db, user, { status: q.status || null }) }, undefined, {}, env);
+        const ackM = url.pathname.match(/^\/api\/alerts\/(\d+)\/ack$/);
+        if (ackM && req.method === 'POST') return send(res, 200, await ops.ackAlert(db, user, Number(ackM[1])), undefined, {}, env);
+        if (url.pathname === '/api/today-now')
+          return send(res, 200, await ops.todayNow(db, user), undefined, {}, env);
+        if (url.pathname === '/api/weekly')
+          return send(res, 200, await ops.weeklyComparison(db, user), undefined, {}, env);
+        if (url.pathname === '/api/forecast-v2') {
+          const branchId = Number(q.branch_id || user.branches[0]?.id);
+          return send(res, 200, await ops.forecastV2(db, user, branchId), undefined, {}, env);
+        }
+        if (url.pathname === '/api/forecast-decision' && req.method === 'POST')
+          return send(res, 200, await ops.saveForecastDecision(db, user, await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/couriers' && req.method === 'GET')
+          return send(res, 200, { rows: await ops.listCouriers(db, user) }, undefined, {}, env);
+        if (url.pathname === '/api/couriers' && req.method === 'POST')
+          return send(res, 201, await ops.createCourier(db, user, await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/orders' && req.method === 'GET')
+          return send(res, 200, { rows: await ops.listOrders(db, user, { status: q.status || null }) }, undefined, {}, env);
+        if (url.pathname === '/api/orders' && req.method === 'POST') {
+          if (user.role === 'courier') return send(res, 403, { error: 'إنشاء الطلبات للإدارة ومديري الفروع والمتجر' }, undefined, {}, env);
+          const body = await json(req);
+          await mv.dayView(db, user, Number(body.branch_id), mv.today()).catch(e=>{ if(e.code==='FORBIDDEN') throw e; });
+          return send(res, 201, await ops.createOrder(db, { ...body, channel: body.channel==='whatsapp'?'whatsapp':'admin', created_by: user.id, org_id: user.org_id }), undefined, {}, env);
+        }
+        const ordM = url.pathname.match(/^\/api\/orders\/(\d+)\/transition$/);
+        if (ordM && req.method === 'POST')
+          return send(res, 200, await ops.transitionOrder(db, user, Number(ordM[1]), await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/scan' && req.method === 'POST')
+          return send(res, 200, await ops.scanLookup(db, user, (await json(req)).code), undefined, {}, env);
+        if (url.pathname === '/api/report/day') {
+          const branchId = Number(q.branch_id || user.branches[0]?.id);
+          const report = await ops.dayReport(db, user, branchId, q.date || date);
+          if (q.format === 'html') return send(res, 200, report.html, 'text/html; charset=utf-8', {}, env);
+          if (q.format === 'svg') return send(res, 200, report.svg, 'image/svg+xml',
+            { 'Content-Disposition': 'attachment; filename="adra-day-report.svg"' }, env);
+          return send(res, 200, report, undefined, {}, env);
+        }
+        if (url.pathname === '/api/whatsapp/send' && req.method === 'POST') {
+          if (user.role === 'courier') return send(res, 403, { error: 'إرسال واتساب للإدارة ومديري الفروع' }, undefined, {}, env);
+          const body = await json(req);
+          return send(res, 200, await ops.whatsappSend(db, { orgId: user.org_id, phone: body.phone, text: body.text }, env), undefined, {}, env);
+        }
         if (url.pathname === '/api/backup' && req.method === 'POST') {
           if (user.role !== 'owner') return send(res, 403, { error: 'النسخ الاحتياطي للإدارة العليا' }, undefined, {}, env);
           if (db.engine !== 'sqlite') return send(res, 501, { error: POSTGRES_BACKUP_MSG }, undefined, {}, env);
@@ -210,7 +297,7 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
         return send(res, 404, { error: 'غير موجود' }, undefined, {}, env);
       }
       // Static files (local dev; on Vercel public/ is served by the platform).
-      const file = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname.slice(1));
+      const file = url.pathname === '/' ? 'index.html' : url.pathname === '/store' ? 'store.html' : decodeURIComponent(url.pathname.slice(1));
       const fp = path.join(PUB, file);
       if (!(fp === PUB || fp.startsWith(PUB + path.sep)) || !fs.existsSync(fp) || fs.statSync(fp).isDirectory())
         return send(res, 404, 'غير موجود', 'text/plain; charset=utf-8', {}, env);

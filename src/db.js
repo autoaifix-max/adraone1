@@ -43,7 +43,7 @@ function resolveEngine(env = process.env) {
 
 /* ---------------- SQL translation (SQLite dialect -> Postgres) ---------------- */
 // Tables without an `id` column: RETURNING id must not be appended for these.
-const NO_ID_TABLES = new Set(['sessions', 'user_branches']);
+const NO_ID_TABLES = new Set(['sessions', 'user_branches', 'settings']);
 
 /** Replace `?` placeholders with $1..$n, skipping '...' and "..." literals. */
 function convertPlaceholders(sql) {
@@ -84,7 +84,7 @@ const bind = args => args.map(a => (a === undefined ? null : a));
 const SQLITE_SCHEMA = `
   CREATE TABLE IF NOT EXISTS organizations(id INTEGER PRIMARY KEY, name TEXT NOT NULL, slug TEXT UNIQUE NOT NULL, created_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS branches(id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL REFERENCES organizations(id), name_ar TEXT NOT NULL, name_en TEXT NOT NULL, city TEXT NOT NULL, slug TEXT NOT NULL, UNIQUE(org_id, slug));
-  CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL REFERENCES organizations(id), email TEXT UNIQUE NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('owner','branch_manager')), password_hash TEXT NOT NULL, created_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL REFERENCES organizations(id), email TEXT UNIQUE NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('owner','branch_manager','courier')), password_hash TEXT NOT NULL, created_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS user_branches(user_id INTEGER NOT NULL REFERENCES users(id), branch_id INTEGER NOT NULL REFERENCES branches(id), PRIMARY KEY(user_id, branch_id));
   CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), expires_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS imports(id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL, source TEXT NOT NULL, filename TEXT, rows_total INTEGER NOT NULL, rows_inserted INTEGER NOT NULL, rows_duplicate INTEGER NOT NULL, rows_rejected INTEGER NOT NULL, imported_by INTEGER, imported_at TEXT NOT NULL);
@@ -124,6 +124,14 @@ const SQLITE_SCHEMA = `
   CREATE TABLE IF NOT EXISTS day_corrections(id INTEGER PRIMARY KEY, day_id INTEGER NOT NULL REFERENCES branch_days(id),
     line_id INTEGER NOT NULL REFERENCES day_lines(id), field TEXT NOT NULL, old_value REAL, new_value REAL,
     reason TEXT NOT NULL, user_id INTEGER NOT NULL, created_at TEXT NOT NULL);
+
+  CREATE TABLE IF NOT EXISTS settings(org_id INTEGER NOT NULL,key TEXT NOT NULL,value TEXT,PRIMARY KEY(org_id,key));
+  CREATE TABLE IF NOT EXISTS alerts(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,branch_id INTEGER,kind TEXT NOT NULL,level INTEGER NOT NULL DEFAULT 1,title TEXT NOT NULL,details TEXT,dedupe_key TEXT UNIQUE NOT NULL,status TEXT NOT NULL DEFAULT 'open',created_at TEXT NOT NULL,acked_by INTEGER,acked_at TEXT);
+  CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,branch_id INTEGER NOT NULL REFERENCES branches(id),code TEXT UNIQUE NOT NULL,channel TEXT NOT NULL DEFAULT 'store',customer_name TEXT NOT NULL,customer_phone TEXT NOT NULL,customer_address TEXT,note TEXT,status TEXT NOT NULL DEFAULT 'new',courier_id INTEGER REFERENCES users(id),total_sar REAL,total_complete INTEGER NOT NULL DEFAULT 0,payment_status TEXT NOT NULL DEFAULT 'unpaid',tracking_token TEXT NOT NULL,delivery_code TEXT NOT NULL,created_by INTEGER,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,delivered_at TEXT);
+  CREATE TABLE IF NOT EXISTS order_items(id INTEGER PRIMARY KEY,order_id INTEGER NOT NULL REFERENCES orders(id),product_id INTEGER NOT NULL REFERENCES products(id),product_name TEXT NOT NULL,unit TEXT NOT NULL,qty REAL NOT NULL,unit_price REAL);
+  CREATE TABLE IF NOT EXISTS order_events(id INTEGER PRIMARY KEY,order_id INTEGER NOT NULL REFERENCES orders(id),actor_id INTEGER,actor_label TEXT,from_status TEXT,to_status TEXT NOT NULL,note TEXT,created_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS forecast_decisions(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,branch_id INTEGER NOT NULL,product_id INTEGER NOT NULL,target_date TEXT NOT NULL,suggested_qty REAL,approved_qty REAL NOT NULL,decided_by INTEGER,created_at TEXT NOT NULL,UNIQUE(branch_id,product_id,target_date));
+  CREATE TABLE IF NOT EXISTS whatsapp_messages(id INTEGER PRIMARY KEY,org_id INTEGER,direction TEXT NOT NULL,phone TEXT,body TEXT,status TEXT NOT NULL,provider_id TEXT,created_at TEXT NOT NULL);
 `;
 
 function migrateSqlite(raw) {
@@ -133,6 +141,17 @@ function migrateSqlite(raw) {
   if (!cols('products').includes('reference_price')) raw.exec('ALTER TABLE products ADD COLUMN reference_price REAL');
   if (!cols('products').includes('notes')) raw.exec('ALTER TABLE products ADD COLUMN notes TEXT');
   if (!cols('attachments').includes('data')) raw.exec('ALTER TABLE attachments ADD COLUMN data BLOB');
+  if (!cols('products').includes('waste_limit_pct')) raw.exec('ALTER TABLE products ADD COLUMN waste_limit_pct REAL');
+  if (!cols('products').includes('barcode')) raw.exec('ALTER TABLE products ADD COLUMN barcode TEXT');
+  if (!cols('products').includes('min_qty')) raw.exec('ALTER TABLE products ADD COLUMN min_qty REAL');
+  if (!cols('users').includes('phone')) raw.exec('ALTER TABLE users ADD COLUMN phone TEXT');
+  const usersSql = (raw.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").get()||{}).sql||'';
+  if (!usersSql.includes("'courier'")) {
+    raw.exec(`PRAGMA foreign_keys=OFF;
+      CREATE TABLE users_new(id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL REFERENCES organizations(id), email TEXT UNIQUE NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('owner','branch_manager','courier')), password_hash TEXT NOT NULL, created_at TEXT NOT NULL, phone TEXT);
+      INSERT INTO users_new(id,org_id,email,name,role,password_hash,created_at,phone) SELECT id,org_id,email,name,role,password_hash,created_at,phone FROM users;
+      DROP TABLE users; ALTER TABLE users_new RENAME TO users; PRAGMA foreign_keys=ON;`);
+  }
 }
 
 function createSqliteDb(dbPath) {
@@ -168,7 +187,7 @@ function createSqliteDb(dbPath) {
 const POSTGRES_SCHEMA = `
   CREATE TABLE IF NOT EXISTS organizations(id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL, slug TEXT UNIQUE NOT NULL, created_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS branches(id BIGSERIAL PRIMARY KEY, org_id BIGINT NOT NULL REFERENCES organizations(id), name_ar TEXT NOT NULL, name_en TEXT NOT NULL, city TEXT NOT NULL, slug TEXT NOT NULL, UNIQUE(org_id, slug));
-  CREATE TABLE IF NOT EXISTS users(id BIGSERIAL PRIMARY KEY, org_id BIGINT NOT NULL REFERENCES organizations(id), email TEXT UNIQUE NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('owner','branch_manager')), password_hash TEXT NOT NULL, created_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS users(id BIGSERIAL PRIMARY KEY, org_id BIGINT NOT NULL REFERENCES organizations(id), email TEXT UNIQUE NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('owner','branch_manager','courier')), password_hash TEXT NOT NULL, created_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS user_branches(user_id BIGINT NOT NULL REFERENCES users(id), branch_id BIGINT NOT NULL REFERENCES branches(id), PRIMARY KEY(user_id, branch_id));
   CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES users(id), expires_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS imports(id BIGSERIAL PRIMARY KEY, org_id BIGINT NOT NULL, source TEXT NOT NULL, filename TEXT, rows_total BIGINT NOT NULL, rows_inserted BIGINT NOT NULL, rows_duplicate BIGINT NOT NULL, rows_rejected BIGINT NOT NULL, imported_by BIGINT, imported_at TEXT NOT NULL);
@@ -208,6 +227,21 @@ const POSTGRES_SCHEMA = `
   ALTER TABLE products ADD COLUMN IF NOT EXISTS reference_price DOUBLE PRECISION;
   ALTER TABLE products ADD COLUMN IF NOT EXISTS notes TEXT;
   ALTER TABLE attachments ADD COLUMN IF NOT EXISTS data BYTEA;
+
+  CREATE TABLE IF NOT EXISTS settings(org_id BIGINT NOT NULL,key TEXT NOT NULL,value TEXT,PRIMARY KEY(org_id,key));
+  CREATE TABLE IF NOT EXISTS alerts(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,branch_id BIGINT,kind TEXT NOT NULL,level BIGINT NOT NULL DEFAULT 1,title TEXT NOT NULL,details TEXT,dedupe_key TEXT UNIQUE NOT NULL,status TEXT NOT NULL DEFAULT 'open',created_at TEXT NOT NULL,acked_by BIGINT,acked_at TEXT);
+  CREATE TABLE IF NOT EXISTS orders(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,branch_id BIGINT NOT NULL REFERENCES branches(id),code TEXT UNIQUE NOT NULL,channel TEXT NOT NULL DEFAULT 'store',customer_name TEXT NOT NULL,customer_phone TEXT NOT NULL,customer_address TEXT,note TEXT,status TEXT NOT NULL DEFAULT 'new',courier_id BIGINT REFERENCES users(id),total_sar DOUBLE PRECISION,total_complete BIGINT NOT NULL DEFAULT 0,payment_status TEXT NOT NULL DEFAULT 'unpaid',tracking_token TEXT NOT NULL,delivery_code TEXT NOT NULL,created_by BIGINT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,delivered_at TEXT);
+  CREATE TABLE IF NOT EXISTS order_items(id BIGSERIAL PRIMARY KEY,order_id BIGINT NOT NULL REFERENCES orders(id),product_id BIGINT NOT NULL REFERENCES products(id),product_name TEXT NOT NULL,unit TEXT NOT NULL,qty DOUBLE PRECISION NOT NULL,unit_price DOUBLE PRECISION);
+  CREATE TABLE IF NOT EXISTS order_events(id BIGSERIAL PRIMARY KEY,order_id BIGINT NOT NULL REFERENCES orders(id),actor_id BIGINT,actor_label TEXT,from_status TEXT,to_status TEXT NOT NULL,note TEXT,created_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS forecast_decisions(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,branch_id BIGINT NOT NULL,product_id BIGINT NOT NULL,target_date TEXT NOT NULL,suggested_qty DOUBLE PRECISION,approved_qty DOUBLE PRECISION NOT NULL,decided_by BIGINT,created_at TEXT NOT NULL,UNIQUE(branch_id,product_id,target_date));
+  CREATE TABLE IF NOT EXISTS whatsapp_messages(id BIGSERIAL PRIMARY KEY,org_id BIGINT,direction TEXT NOT NULL,phone TEXT,body TEXT,status TEXT NOT NULL,provider_id TEXT,created_at TEXT NOT NULL);
+
+  ALTER TABLE products ADD COLUMN IF NOT EXISTS waste_limit_pct DOUBLE PRECISION;
+  ALTER TABLE products ADD COLUMN IF NOT EXISTS barcode TEXT;
+  ALTER TABLE products ADD COLUMN IF NOT EXISTS min_qty DOUBLE PRECISION;
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS phone TEXT;
+  ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
+  ALTER TABLE users ADD CONSTRAINT users_role_check CHECK(role IN ('owner','branch_manager','courier'));
 `;
 
 /** Wrap a pg Pool (or a mock with query/end) in the unified interface. */

@@ -15,3 +15,15 @@ td input{width:76px;padding:9px;text-align:center}
 .line b{font-size:16px}.line small{color:#94a3b8;display:block}
 .bar{height:14px;background:#38bdf8;border-radius:7px;min-width:2px}
 .badge{background:#334155;border-radius:999px;padding:2px 10px;font-size:12px}
+
+/* Responsive: Android / iPhone / desktop */
+img,video{max-width:100%}button{min-height:48px;touch-action:manipulation}
+#tabs{scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}
+.kpi{background:#0f172a;border:1px solid #334155;border-radius:12px;padding:12px}
+.kpi b{font-size:22px;display:block}.alert{border-inline-start:5px solid #f59e0b}
+.alert.l2{border-inline-start-color:#ef4444}
+@media(max-width:640px){main{padding:8px}h1{font-size:26px}.line{grid-template-columns:1fr 96px}
+ .row label{min-width:calc(50% - 8px)}td input{width:64px}button{padding:12px 10px}}
+@media(min-width:1024px){main{max-width:1180px}.card{padding:20px}}
+@supports(padding:max(0px)){body{padding-bottom:env(safe-area-inset-bottom)}}

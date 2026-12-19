@@ -20,11 +20,11 @@ async function listProducts(db, user, { includeInactive=false }={}) {
 async function createProduct(db, user, p={}) {
   if (user.role !== 'owner') throw err('إدارة المنتجات للإدارة العليا فقط','FORBIDDEN');
   const name = String(p.name||'').trim(); if (!name) throw err('اسم المنتج مطلوب');
-  const id = Number((await db.prepare(`INSERT INTO products(org_id,name,unit,category,sort_order,active,reference_price,notes,created_by,created_at,updated_at)
-    VALUES(?,?,?,?,?,1,?,?,?,?,?)`).run(user.org_id, name, String(p.unit||'حبة').trim()||'حبة',
+  const id = Number((await db.prepare(`INSERT INTO products(org_id,name,unit,category,sort_order,active,reference_price,notes,waste_limit_pct,barcode,min_qty,created_by,created_at,updated_at)
+    VALUES(?,?,?,?,?,1,?,?,?,?,?,?,?,?)`).run(user.org_id, name, String(p.unit||'حبة').trim()||'حبة',
     String(p.category||'عام').trim()||'عام', Number(p.sort_order||0),
     p.reference_price===undefined||p.reference_price===null?null:Number(p.reference_price),
-    p.notes||null, user.id, now(), now())).lastInsertRowid);
+    p.notes||null, p.waste_limit_pct??null, p.barcode||null, p.min_qty??null, user.id, now(), now())).lastInsertRowid);
   await audit(db,{orgId:user.org_id,userId:user.id,action:'product.create',entity:`product:${id}`,details:{name}});
   return await db.prepare('SELECT * FROM products WHERE id=?').get(id);
 }
@@ -36,10 +36,12 @@ async function updateProduct(db, user, id, p={}) {
     category:String(p.category??cur.category).trim(), sort_order:Number(p.sort_order??cur.sort_order),
     active:p.active===undefined?cur.active:(p.active?1:0),
     reference_price:p.reference_price===undefined?cur.reference_price:(p.reference_price===null?null:Number(p.reference_price)),
-    notes:p.notes===undefined?cur.notes:p.notes };
+    notes:p.notes===undefined?cur.notes:p.notes,
+    waste_limit_pct:p.waste_limit_pct===undefined?cur.waste_limit_pct:p.waste_limit_pct,
+    barcode:p.barcode===undefined?cur.barcode:p.barcode, min_qty:p.min_qty===undefined?cur.min_qty:p.min_qty };
   if (!next.name || !next.unit) throw err('الاسم والوحدة مطلوبان');
-  await db.prepare('UPDATE products SET name=?,unit=?,category=?,sort_order=?,active=?,reference_price=?,notes=?,updated_at=? WHERE id=?')
-    .run(next.name,next.unit,next.category,next.sort_order,next.active,next.reference_price,next.notes,now(),id);
+  await db.prepare('UPDATE products SET name=?,unit=?,category=?,sort_order=?,active=?,reference_price=?,notes=?,waste_limit_pct=?,barcode=?,min_qty=?,updated_at=? WHERE id=?')
+    .run(next.name,next.unit,next.category,next.sort_order,next.active,next.reference_price,next.notes,next.waste_limit_pct,next.barcode,next.min_qty,now(),id);
   await audit(db,{orgId:user.org_id,userId:user.id,action:'product.update',entity:`product:${id}`,details:{before:cur,after:next}});
   return await db.prepare('SELECT * FROM products WHERE id=?').get(id);
 }
@@ -79,9 +81,15 @@ async function dayView(db, user, branchId, date=today()) {
   for (const l of rawLines) {
       const t = await transferSums(db,branchId,date,l.product_id);
       const waste = WASTE_FIELDS.reduce((s,f)=>s+(l[f]||0),0);
+      // Delivered customer orders that day: part of computed sold, shown and
+      // validated so the closing equation stays intact (no POS, no double count).
+      let orders_qty = 0;
+      try { orders_qty = (await db.prepare(`SELECT COALESCE(SUM(oi.qty),0) s FROM order_items oi
+        JOIN orders o ON o.id=oi.order_id WHERE o.branch_id=? AND oi.product_id=?
+        AND o.status='delivered' AND substr(o.delivered_at,1,10)=?`).get(branchId,l.product_id,date)).s; } catch(e) {}
       const available = l.carryover + l.received + t.transfer_in;
       const sold = l.closing_remaining===null && available>0 ? null : available - (l.closing_remaining??0) - t.transfer_out - waste;
-      lines.push({ ...l, ...t, waste_total:waste, available, sold });
+      lines.push({ ...l, ...t, waste_total:waste, available, sold, orders_qty });
   }
   const totals = lines.reduce((a,l)=>({ carryover:a.carryover+l.carryover, received:a.received+l.received,
     transfer_in:a.transfer_in+l.transfer_in, transfer_out:a.transfer_out+l.transfer_out, available:a.available+l.available,
@@ -127,6 +135,7 @@ function closingErrors(view) {
     if (l.closing_remaining===null) continue;
     if (l.sold<0) errors.push(`${l.product_name}: المباع المحسوب سالب (${l.sold}) — راجع المتاح ${l.available} والمتبقي ${l.closing_remaining} والهدر ${l.waste_total} والتحويل الصادر ${l.transfer_out}`);
     if (l.closing_remaining>l.available) errors.push(`${l.product_name}: المتبقي أكبر من المتاح`);
+    if ((l.orders_qty||0)>0 && l.sold<l.orders_qty) errors.push(`${l.product_name}: المباع المحسوب (${l.sold}) أقل من طلبات العملاء المسلّمة (${l.orders_qty}) — راجع المتبقي والهدر`);
   }
   return errors;
 }

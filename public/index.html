@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0284c7">
 <title>أدرى ADRA — حركة الكميات والإغلاق اليومي</title><link rel="manifest" href="manifest.webmanifest"><link rel="stylesheet" href="style.css"></head>
 <body>
 <header><h1>أدرى <span>ADRA</span></h1><p id="who">حركة كميات المنتجات والإغلاق اليومي — درة العنب: الفاخرية والقادسية</p></header>
@@ -25,6 +25,8 @@
     <button data-tab="day" class="active">اليوم</button><button data-tab="transfers">التحويلات</button>
     <button data-tab="dash">لوحة الإدارة</button><button data-tab="products">المنتجات</button>
     <button data-tab="chat">المساعد</button><button data-tab="reports">التقارير</button>
+    <button data-tab="todaynow">اليوم الآن</button><button data-tab="orders">الطلبات والمندوبون</button>
+    <button data-tab="alerts">التنبيهات</button><button data-tab="settings">الإعدادات</button>
   </nav>
 
   <div class="card tab" id="tab-day">
@@ -36,6 +38,12 @@
     <p id="dayStatus" class="status"></p>
     <h3>بداية اليوم — الاستلام</h3>
     <p class="hint">أدخل الكمية المستلمة من المطبخ المركزي؛ يُحفظ تلقائياً كمسودة. المتاح = مرحّل + مستلم + تحويل وارد مؤكد.</p>
+    <div class="row wrap"><button id="voiceFillBtn">🎙 إدخال صوتي للاستلام/المتبقي</button>
+    <button id="scanBtn">📷 مسح باركود/QR</button></div>
+    <p id="voiceFillOut" class="hint"></p>
+    <video id="scanVideo" playsinline hidden style="width:100%;max-height:320px;border-radius:12px"></video>
+    <div class="row wrap"><input id="scanManual" placeholder="أو أدخل الرمز يدوياً (باركود منتج / رقم تحويل / طلب)"><button id="scanManualBtn">بحث الرمز</button></div>
+    <p id="scanOut" class="hint"></p>
     <div id="receiving"></div>
     <button id="readyBtn" class="big">جاهز للبيع</button>
     <h3>نهاية اليوم — الإغلاق</h3>
@@ -44,6 +52,11 @@
     <label>ملاحظة الإغلاق<input id="closeNote" placeholder="اختياري"></label>
     <label>إرفاق صورة<input id="photo" type="file" accept="image/png,image/jpeg,image/webp"></label>
     <p id="closeErrors" class="error"></p><p id="saveState" class="hint"></p>
+    <div class="row wrap"><button id="reportBtn">تقرير إغلاق قابل للمشاركة</button>
+    <a id="reportWa" target="_blank" rel="noopener" hidden><button type="button">مشاركة واتساب</button></a>
+    <a id="reportHtml" target="_blank" rel="noopener" hidden><button type="button">PDF / طباعة</button></a>
+    <a id="reportSvg" hidden><button type="button">صورة التقرير</button></a></div>
+    <p id="reportOut" class="hint"></p>
     <div class="row wrap"><button id="draftBtn">حفظ مسودة</button>
     <button id="approveBtn" class="big">اعتماد الإغلاق</button></div>
   </div>
@@ -106,6 +119,53 @@
     <p id="backupOut" class="hint"></p>
     <div class="scroll"><table id="historyTable"></table></div>
   </div>
+
+  <div class="card tab" id="tab-todaynow" hidden>
+    <h3>اليوم الآن — الإدارة</h3><button id="todayNowBtn" class="big">تحديث</button>
+    <div id="todayNowOut"></div>
+    <h3>توقع كمية الغد واعتمادها</h3>
+    <div class="row wrap"><label>الفرع<select id="fcBranch"></select></label><button id="fcLoad">عرض التوقع</button></div>
+    <div id="fcOut"></div>
+    <h3>المقارنة الأسبوعية بين الفرعين</h3><button id="weeklyBtn">عرض آخر 7 أيام</button>
+    <div id="weeklyOut"></div>
+  </div>
+  <div class="card tab" id="tab-orders" hidden>
+    <h3>الطلبات</h3>
+    <p class="hint">طلبات المتجر والإدارة وواتساب. رابط متجر العميل: <a href="/store" target="_blank" rel="noopener">/store</a></p>
+    <div class="row wrap"><label>الحالة<select id="ordStatus"><option value="">الكل</option>
+      <option value="new">جديد</option><option value="confirmed">مؤكد</option><option value="preparing">قيد التجهيز</option>
+      <option value="ready">جاهز</option><option value="out_for_delivery">مع المندوب</option>
+      <option value="delivered">تم التسليم</option><option value="cancelled">ملغي</option></select></label>
+    <button id="ordLoad">عرض الطلبات</button></div>
+    <div id="orderList"></div>
+    <h4>طلب يدوي (إدارة/واتساب)</h4>
+    <div class="row wrap"><label>الفرع<select id="noBranch"></select></label>
+    <label>اسم العميل<input id="noName"></label><label>الجوال<input id="noPhone" inputmode="tel"></label>
+    <label>العنوان<input id="noAddr"></label><label>المنتج<select id="noProduct"></select></label>
+    <label>الكمية<input id="noQty" type="number" min="1" value="5" inputmode="decimal"></label>
+    <button id="noCreate" class="big">إنشاء طلب</button></div>
+    <p id="noOut" class="hint"></p>
+    <h4>المندوبون</h4><div id="courierList"></div>
+    <div class="row wrap"><label>اسم المندوب<input id="ncName"></label>
+    <label>البريد<input id="ncEmail" type="email"></label><label>الجوال<input id="ncPhone" inputmode="tel"></label>
+    <label>كلمة مرور 12+<input id="ncPass" type="password" autocomplete="new-password"></label>
+    <button id="ncCreate" class="big">إنشاء حساب مندوب</button></div>
+    <p class="hint">المندوب يرى طلباته المسندة فقط، ويؤكد الاستلام والتسليم برمز العميل.</p>
+  </div>
+  <div class="card tab" id="tab-alerts" hidden>
+    <h3>التنبيهات</h3><button id="alertsLoad" class="big">تحديث التنبيهات</button>
+    <div id="alertList"></div>
+  </div>
+  <div class="card tab" id="tab-settings" hidden>
+    <h3>الإعدادات (الإدارة العليا)</h3>
+    <label>وقت تنبيه الإغلاق المتأخر<input id="setClose" type="time"></label>
+    <label>التصعيد بعد (دقيقة)<input id="setEsc" type="number" min="5"></label>
+    <label>حد الهدر الافتراضي % من المتاح<input id="setWaste" type="number" min="0" step="any"></label>
+    <label>رقم واتساب المتجر (دولي بلا +)<input id="setWa" inputmode="tel" placeholder="9665xxxxxxxx"></label>
+    <button id="setSave" class="big">حفظ الإعدادات</button>
+    <p id="waStatus" class="hint"></p>
+    <p class="hint">روابط wa.me تعمل برقم المتجر. الإرسال الرسمي عبر WhatsApp Business API غير مفعّل حتى ربط الحساب وضبط بيانات الاعتماد في الخادم.</p>
+  </div>
 </section>
 </main>
-<script src="app.js"></script></body></html>
+<script src="voice-parse.js"></script><script src="app.js"></script><script src="app2.js"></script></body></html>
