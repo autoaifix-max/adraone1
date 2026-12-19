@@ -20,7 +20,12 @@ const ORDER_FLOW = { new:['confirmed','cancelled'], confirmed:['preparing','canc
 const DEFAULT_SETTINGS = { close_time:'23:00', escalation_minutes:'60', waste_limit_pct:'5', whatsapp_number:'' };
 async function getSettings(db, orgId) {
   const rows = await db.prepare('SELECT key,value FROM settings WHERE org_id=?').all(orgId);
-  return { ...DEFAULT_SETTINGS, ...Object.fromEntries(rows.map(r=>[r.key,r.value])) };
+  const settings = { ...DEFAULT_SETTINGS, ...Object.fromEntries(rows.map(r=>[r.key,r.value])) };
+  // Owner-confirmed store number may be provisioned via env (wa.me links only);
+  // a value saved from the settings tab always wins.
+  if (!settings.whatsapp_number && process.env.ADRA_WHATSAPP_NUMBER)
+    settings.whatsapp_number = String(process.env.ADRA_WHATSAPP_NUMBER).replace(/\D/g,'');
+  return settings;
 }
 async function setSettings(db, user, patch={}) {
   if (user.role!=='owner') throw err('الإعدادات للإدارة العليا فقط','FORBIDDEN');
