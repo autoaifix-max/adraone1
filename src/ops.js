@@ -317,7 +317,7 @@ async function storeCatalog(db) {
     .map(p=>({...p,price:p.reference_price,price_known:p.reference_price!==null,
       min_qty:p.min_qty??(/حد أدنى 5/.test(p.notes||'')?5:1)}));
   const availability={};
-  for (const b of branches) availability[b.id]=await branchAvailability(db,oid,b.id);
+  await Promise.all(branches.map(async b=>{ availability[b.id]=await branchAvailability(db,oid,b.id); }));
   for (const p of products) p.availability=Object.fromEntries(branches.map(b=>{
     const a=availability[b.id]; const line=a.by_product[p.id];
     return [b.id,a.known?{known:true,remaining_est:line?.remaining_est??0}

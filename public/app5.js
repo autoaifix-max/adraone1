@@ -67,7 +67,8 @@ async function loadHome(){
 }
 
 /* ---------- cashier ---------- */
-let posCart=new Map();
+let posCart=new Map(persist.get('adra_pos_cart',[]).filter(([id,q])=>Number(id)&&Number(q)>0));
+const savePosCart=()=>persist.set('adra_pos_cart',[...posCart.entries()]);
 function fillPosBranches(){
   if(!me) return;
   const opts=me.branches.map(b=>`<option value="${b.id}">${esc(b.name_ar)}</option>`).join('');
@@ -77,26 +78,38 @@ function fillPosBranches(){
 function renderPosProducts(){
   const q=($5('posSearch')?.value||'').trim();
   const list=products.filter(p=>p.active&&(!q||p.name.includes(q)||(p.category||'').includes(q)));
-  $5('posProducts').innerHTML=list.map(p=>`<button type="button" class="pos-item" onclick="posAdd(${p.id})">
-    <b>${esc(p.name)}</b><small>${esc(p.category)} · ${esc(p.unit)}${p.min_qty?' · حد أدنى '+p.min_qty:''}</small>
+  $5('posProducts').innerHTML=list.map(p=>`<div class="pos-item">
+    <button type="button" class="pos-add" onclick="posAdd(${p.id})"><b>${esc(p.name)}</b>
+    <small>${esc(p.category)} · ${esc(p.unit)}${p.min_qty?' · حد أدنى '+p.min_qty:''}</small>
     <span class="price">${p.reference_price===null?'السعر غير مؤكد':money(p.reference_price)+' ر.س'}</span>
-    <small>${posCart.get(p.id)?'في السلة: '+posCart.get(p.id):'اضغط للإضافة'}</small></button>`).join('')
+    <small>${posCart.get(p.id)?'في السلة: '+posCart.get(p.id):'اضغط للإضافة'}</small></button>
+    <span class="quick-qty">${[5,10,20].map(n=>`<button type="button" onclick="posAdd(${p.id},${n})">+${n}</button>`).join('')}
+    <input type="number" min="0" step="any" inputmode="decimal" placeholder="كمية" aria-label="كمية ${esc(p.name)}"
+      onchange="posSetQty(${p.id},this.value)"></span></div>`).join('')
     ||'<p>لا أصناف مطابقة.</p>';
   renderPosCart();
 }
-window.posAdd=id=>{
+window.posAdd=(id,qty=1)=>{
   const p=products.find(x=>x.id===id);
   if(p.reference_price===null) return alert(`${p.name}: لا سعر مؤكد؛ أكّده من إدارة المنتجات أولاً`);
   const min=p.min_qty??(/حد أدنى 5/.test(p.notes||'')?5:1);
-  posCart.set(id,Math.max(min,(posCart.get(id)||0)+(posCart.has(id)?1:0)));
-  renderPosProducts();
+  posCart.set(id,Math.max(min,(posCart.get(id)||0)+qty));
+  savePosCart(); renderPosProducts();
+};
+window.posSetQty=(id,value)=>{
+  const p=products.find(x=>x.id===id);
+  if(p.reference_price===null) return alert(`${p.name}: لا سعر مؤكد؛ أكّده من إدارة المنتجات أولاً`);
+  const min=p.min_qty??(/حد أدنى 5/.test(p.notes||'')?5:1);
+  const qty=Number(value||0);
+  if(qty<=0) posCart.delete(id); else posCart.set(id,Math.max(min,qty));
+  savePosCart(); renderPosProducts();
 };
 window.posQty=(id,delta)=>{
   const p=products.find(x=>x.id===id);
   const min=p.min_qty??(/حد أدنى 5/.test(p.notes||'')?5:1);
   const next=(posCart.get(id)||0)+delta;
   if(next<min) posCart.delete(id); else posCart.set(id,next);
-  renderPosProducts();
+  savePosCart(); renderPosProducts();
 };
 function posTotal(){
   let total=0;
@@ -112,6 +125,9 @@ function renderPosCart(){
   }).join('');
   $5('posCart').innerHTML=rows||'<p class="hint">السلة فارغة. اضغط صنفاً لإضافته.</p>';
   $5('posTotal').textContent='الإجمالي: '+money(posTotal())+' ر.س';
+  const sticky=$5('posSticky');
+  if(sticky){ sticky.hidden=!posCart.size;
+    $5('posStickyTotal').textContent='الإجمالي: '+money(posTotal())+' ر.س · '+posCart.size+' صنف'; }
   updatePosChange();
 }
 function updatePosChange(){
@@ -120,6 +136,7 @@ function updatePosChange(){
     ? (tendered>=total?`الباقي للعميل: ${money(tendered-total)} ر.س`:`المستلم أقل من الإجمالي بـ${money(total-tendered)} ر.س`) : '';
 }
 if($5('posSearch')) $5('posSearch').addEventListener('input',renderPosProducts);
+if($5('posStickySell')) $5('posStickySell').onclick=()=>$5('posSell').click();
 if($5('posTendered')) $5('posTendered').addEventListener('input',updatePosChange);
 if($5('posPay')) $5('posPay').addEventListener('change',updatePosChange);
 if($5('posSell')) $5('posSell').onclick=async()=>{ try{
@@ -130,14 +147,14 @@ if($5('posSell')) $5('posSell').onclick=async()=>{ try{
     payment_method:$5('posPay').value,
     tendered_sar:$5('posTendered').value?Number($5('posTendered').value):null,
     customer_name:$5('posCustomer').value||null})});
-  posCart.clear(); $5('posTendered').value=''; $5('posCustomer').value='';
+  posCart.clear(); persist.clear('adra_pos_cart'); $5('posTendered').value=''; $5('posCustomer').value='';
   renderPosProducts();
   $5('posReceipt').innerHTML=`<div class="kpi"><b>تم البيع ${esc(sale.code)} — ${money(sale.total_sar)} ر.س</b>
     ${esc(sale.branch)} · ${esc(sale.payment_method_ar)}${sale.change_sar!==null&&sale.change_sar!==undefined?' · الباقي '+money(sale.change_sar)+' ر.س':''}<br>
     <span class="row wrap"><a href="data:text/html;charset=utf-8,${encodeURIComponent(sale.receipt.html)}" target="_blank" rel="noopener"><button type="button">طباعة الإيصال / PDF</button></a>
     ${sale.receipt.whatsapp_link?`<a href="${sale.receipt.whatsapp_link}" target="_blank" rel="noopener"><button type="button">مشاركة واتساب</button></a>`:''}
     <button type="button" id="posCopyReceipt">نسخ نص الإيصال</button></span></div>`;
-  $5('posCopyReceipt').onclick=()=>navigator.clipboard?.writeText(sale.receipt.text).then(()=>alert('نُسخ الإيصال'));
+  $5('posCopyReceipt').onclick=()=>navigator.clipboard?.writeText(sale.receipt.text).then(()=>toast('نُسخ الإيصال'));
   loadPosSales(); loadHome(); loadDay().catch(()=>{});
 }catch(e){ alert(e.message); } };
 async function loadPosSales(){ try{
@@ -173,7 +190,7 @@ if($5('courierBoardLoad')) $5('courierBoardLoad').onclick=()=>{ loadCourierBoard
 if($5('nc2Create')) $5('nc2Create').onclick=async()=>{ try{
   await api('/api/couriers',{method:'POST',body:JSON.stringify({name:$5('nc2Name').value,email:$5('nc2Email').value,
     phone:$5('nc2Phone').value||null,password:$5('nc2Pass').value,branch_ids:me.branches.map(b=>b.id)})});
-  $5('nc2Pass').value=''; loadCourierMgmt(); alert('أُنشئ حساب المندوب');
+  $5('nc2Pass').value=''; loadCourierMgmt(); toast('أُنشئ حساب المندوب');
 }catch(e){ alert(e.message); } };
 
 /* ---------- warehouse ---------- */
@@ -195,9 +212,13 @@ if($5('whLoad')) $5('whLoad').onclick=loadWarehouse;
 function fillFactory(){
   fillPosBranches();
   if($5('facDate')&&!$5('facDate').value) $5('facDate').value=todayStr();
+  const savedFac=persist.get('adra_factory_qty',{});
   $5('facItems').innerHTML=products.filter(p=>p.active).map(p=>`<div class="line">
     <div><b>${esc(p.name)}</b><small>${esc(p.category)} · ${esc(p.unit)}</small></div>
-    <input type="number" min="0" step="any" inputmode="decimal" data-fac="${p.id}" value="0" aria-label="كمية ${esc(p.name)}"></div>`).join('');
+    <input type="number" min="0" step="any" inputmode="decimal" data-fac="${p.id}" value="${savedFac[p.id]||0}" aria-label="كمية ${esc(p.name)}"></div>`).join('');
+  document.querySelectorAll('[data-fac]').forEach(i=>i.addEventListener('input',()=>{
+    const all={}; document.querySelectorAll('[data-fac]').forEach(x=>{ if(Number(x.value)>0) all[x.dataset.fac]=Number(x.value); });
+    persist.set('adra_factory_qty',all); }));
 }
 if($5('facCreate')) $5('facCreate').onclick=async()=>{ try{
   const items=[...document.querySelectorAll('[data-fac]')]
@@ -206,7 +227,7 @@ if($5('facCreate')) $5('facCreate').onclick=async()=>{ try{
   const o=await api('/api/factory-orders',{method:'POST',body:JSON.stringify({
     branch_id:Number($5('facBranch').value),needed_date:$5('facDate').value||null,
     note:$5('facNote').value||null,items})});
-  alert('أُنشئ طلب المعمل '+o.code); fillFactory(); loadFactory(); loadHome();
+  toast('أُنشئ طلب المعمل '+o.code); persist.clear('adra_factory_qty'); fillFactory(); loadFactory(); loadHome();
 }catch(e){ alert(e.message); } };
 const FAC_NEXT={requested:[['preparing','بدء التجهيز'],['dispatched','خرج من المعمل'],['cancelled','إلغاء']],
   preparing:[['dispatched','خرج من المعمل'],['cancelled','إلغاء']],
@@ -235,7 +256,7 @@ window.facTransition=async(id,status)=>{ try{
     });
   }
   const o=await api(`/api/factory-orders/${id}/transition`,{method:'POST',body:JSON.stringify(body)});
-  alert(`طلب المعمل ${o.code}: ${o.status_ar}`+(status==='received'?' — أُضيف المستلم إلى حركة اليوم':'' ));
+  toast(`طلب المعمل ${o.code}: ${o.status_ar}`+(status==='received'?' — أُضيف المستلم إلى حركة اليوم':''));
   loadFactory(); loadHome(); loadDay().catch(()=>{});
 }catch(e){ alert(e.message); } };
 

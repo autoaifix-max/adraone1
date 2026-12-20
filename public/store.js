@@ -1,7 +1,9 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-let catalog={products:[],branches:[],whatsapp_number:''}; const cart=new Map(); let customerLocation=null,trackMap=null;
+let catalog={products:[],branches:[],whatsapp_number:''};
+const cart=new Map(persist.get('adra_store_cart',[]).filter(([id,q])=>Number(id)&&Number(q)>0));
+const saveStoreCart=()=>persist.set('adra_store_cart',[...cart.entries()]); let customerLocation=null,trackMap=null;
 async function api(path,opts={}){ return fetch(path,opts).then(async x=>{ const d=await x.json();
   if(!x.ok) throw new Error(d.error||x.status); return d; }); }
 const post=(path,body)=>api(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -66,7 +68,7 @@ window.addToCart=id=>{
   if(qty<p.min_qty) return alert(`${p.name}: الحد الأدنى ${p.min_qty} ${p.unit}`);
   cart.set(id,qty); renderCart();
 };
-function renderCart(){
+function renderCart(){ saveStoreCart();
   const rows=[...cart.entries()].map(([id,qty])=>{ const p=catalog.products.find(x=>x.id===id);
     return `<div class="line"><div><b>${esc(p.name)}</b><small>${qty} ${esc(p.unit)}${p.price_known?' × '+p.price+' ر.س = '+(qty*p.price)+' ر.س':''}</small></div>
     <span class="ops-actions"><button onclick="stepQty(${id},-1);renderCatalog()">−</button><button onclick="stepQty(${id},1);renderCatalog()">+</button><button onclick="cart.delete(${id});renderCart();renderCatalog()">حذف</button></span></div>`; }).join('');
@@ -102,7 +104,7 @@ $('stOrder').onclick=async()=>{
       scheduled_slot:$('stSlot').value||null,coupon_code:$('stCoupon').value.trim()||null,
       loyalty_redeem_points:Number($('stPoints').value||0),
       items:[...cart.entries()].map(([product_id,qty])=>({product_id,qty}))});
-    cart.clear(); renderCart();
+    cart.clear(); persist.clear('adra_store_cart'); renderCart();
     $('stOut').innerHTML=`تم استلام طلبك <b>${esc(r.code)}</b> في ${esc(r.branch)}${r.scheduled_slot?' لفتحة '+esc(r.scheduled_slot.replace('T',' ')):''}.
       الإجمالي <b>${r.total_sar} ر.س</b>${r.discount_sar?' (خصم '+r.discount_sar+')':''}${r.delivery_fee?' شامل توصيل '+r.delivery_fee:''}.
       رمز تأكيد التسليم: <b>${esc(r.delivery_code)}</b> (أعطه المندوب، أو يصوّر التسليم). نقاطك الآن: ${r.points_balance}.<br>
@@ -141,6 +143,7 @@ async function track(){
         · قبل ${r.courier_location.age_minutes} دقيقة${r.courier_location.stale?' (قديم)':''}</p>
         <p class="hint">${esc(r.courier_location.note)}</p>`:'<p class="hint">موقع المندوب يظهر عند خروج الطلب للتوصيل إن فعّلته الإدارة وشاركه المندوب.</p>'}`;
     const mapEl=$('trackMap');
+    if(r.courier_location){ await ensureLeaflet().catch(()=>null); }
     if(r.courier_location&&window.L){ mapEl.hidden=false;
       if(!trackMap){ trackMap=L.map('trackMap').setView([r.courier_location.lat,r.courier_location.lng],15);
         L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'}).addTo(trackMap); }
@@ -154,5 +157,13 @@ async function track(){
   }catch(e){ $('trOut').textContent=e.message; }
 }
 $('trBtn').onclick=track;
+const CUSTOMER_FIELDS=['stName','stPhone','stAddr','stNeighborhood','stNote','stFulfil','stZone'];
+(function restoreCustomer(){ const saved=persist.get('adra_store_customer',{});
+  for(const id of CUSTOMER_FIELDS){ const el=$(id); if(el&&saved[id]) el.value=saved[id]; }
+  const save=()=>persist.set('adra_store_customer',
+    Object.fromEntries(CUSTOMER_FIELDS.map(id=>[id,$(id)?.value||''])));
+  for(const id of CUSTOMER_FIELDS){ const el=$(id);
+    if(el){ el.addEventListener('input',save); el.addEventListener('change',save); } }
+})();
 load().catch(e=>{ $('catalog').textContent='تعذر تحميل الكتالوج: '+e.message; });
 if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});

@@ -54,7 +54,7 @@ $4('prepGenBtn').onclick=async()=>{ try{
   await api('/api/smart/prep/generate',{method:'POST',body:'{}'}); loadPrep();
 }catch(e){ alert(e.message); } };
 $4('prepApproveBtn').onclick=async()=>{ try{
-  await api('/api/smart/prep/approve',{method:'POST',body:'{}'}); loadPrep(); alert('اعتُمد أمر التجهيز');
+  await api('/api/smart/prep/approve',{method:'POST',body:'{}'}); loadPrep(); toast('اعتُمد أمر التجهيز');
 }catch(e){ alert(e.message); } };
 $4('prepCsvBtn').onclick=async()=>{ try{
   const r=await api('/api/smart/prep?format=csv',{raw:true});

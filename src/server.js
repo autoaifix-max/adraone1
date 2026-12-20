@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { openDb, now, isProduction } = require('./db');
-const { seed, needsSetup, completeSetup } = require('./seed');
+const { seed, needsSetup, completeSetup, ensureCatalog } = require('./seed');
 const { login, userFromToken, sessionCookie, tokenFromCookieHeader, SESSION_COOKIE } = require('./auth');
 const { runAgent } = require('./agents');
 const { audit } = require('./audit');
@@ -114,7 +114,7 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
 
       /* ---- public customer store + WhatsApp webhook (no login) ---- */
       if (url.pathname === '/api/store/catalog' && req.method === 'GET') {
-        await seed(db).catch(()=>{});
+        await ensureCatalog(db).catch(()=>{});
         return send(res, 200, await ops.storeCatalog(db), undefined, {}, env);
       }
       if (url.pathname === '/api/store/orders' && req.method === 'POST') {

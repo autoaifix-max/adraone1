@@ -37,7 +37,7 @@ async function loadForecast(){ try{
 $2('fcLoad').onclick=loadForecast;
 window.approveFc=async(branch_id,product_id,target_date,suggested_qty)=>{ try{
   await api2('/api/forecast-decision',{method:'POST',body:JSON.stringify({branch_id,product_id,target_date,suggested_qty,
-    approved_qty:Number($2('fcQty'+product_id).value)})}); alert('اعتمدت كمية الغد');
+    approved_qty:Number($2('fcQty'+product_id).value)})}); toast('اعتمدت كمية الغد');
 }catch(e){ alert(e.message); } };
 async function loadWeekly(){ try{
   const d=await api2('/api/weekly');
@@ -57,7 +57,7 @@ async function loadCouriers(){ try{ couriers=(await api2('/api/couriers')).rows;
 $2('ncCreate').onclick=async()=>{ try{
   await api2('/api/couriers',{method:'POST',body:JSON.stringify({name:$2('ncName').value,email:$2('ncEmail').value,
     phone:$2('ncPhone').value||null,password:$2('ncPass').value,branch_ids:me.branches.map(b=>b.id)})});
-  $2('ncPass').value=''; loadCouriers(); alert('أُنشئ حساب المندوب');
+  $2('ncPass').value=''; loadCouriers(); toast('أُنشئ حساب المندوب');
 }catch(e){ alert(e.message); } };
 const NEXT={new:[['confirmed','تأكيد'],['cancelled','إلغاء']],confirmed:[['preparing','بدء التجهيز'],['cancelled','إلغاء']],
  preparing:[['ready','جاهز'],['cancelled','إلغاء']],ready:[['out_for_delivery','خروج مع مندوب'],['delivered','تسليم مباشر']],
@@ -126,7 +126,7 @@ $2('setSave').onclick=async()=>{ try{
     branch_daily_fixed_cost:$2('setFixedCost')?$2('setFixedCost').value:'',
     churn_days:$2('setChurnDays')?$2('setChurnDays').value:'30',
     anomaly_threshold_pct:$2('setAnomalyPct')?$2('setAnomalyPct').value:'50'})});
-  alert('حُفظت الإعدادات'); loadSettings();
+  toast('حُفظت الإعدادات'); loadSettings();
 }catch(e){ alert(e.message); } };
 /* day report share */
 $2('reportBtn').onclick=async()=>{ try{

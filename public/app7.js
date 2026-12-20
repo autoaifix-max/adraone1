@@ -165,7 +165,7 @@ async function loadPerformance(){
   }catch(e){ el.textContent=e.message; }
 }
 window.copyPerf=id=>{ const r=(window._perfRows||[]).find(x=>x.courier_id===id);
-  if(r) navigator.clipboard?.writeText(r.daily_report).then(()=>alert('نُسخ التقرير اليومي')); };
+  if(r) navigator.clipboard?.writeText(r.daily_report).then(()=>toast('نُسخ التقرير اليومي')); };
 function pinIcon(label,cls=''){
   return window.L?L.divIcon({className:'',html:`<div class="map-pin ${cls}">${esc(label)}</div>`,
     iconSize:[38,34],iconAnchor:[19,17]}):null;
@@ -187,6 +187,7 @@ async function loadCourierMap(){
         ${o.customer_location?` · موقع عميل ${o.customer_location.lat.toFixed(5)}, ${o.customer_location.lng.toFixed(5)}`:' · لا إحداثيات عميل'}</small></div><span></span></div>`).join('')||'<p>لا طلبات نشطة.</p>')
       +'<h5>الفرعان</h5>'+d.branches.map(b=>`<div class="line"><div><b>${esc(b.name_ar)}</b>
         <small>${b.lat!==null?b.lat+', '+b.lng:esc(b.location_note)}</small></div><span></span></div>`).join('');
+    await ensureLeaflet().catch(()=>null);
     if(!window.L){ list.insertAdjacentHTML('afterbegin','<p class="error">تعذرت مكتبة الخريطة؛ القائمة والإحداثيات أدناه هي البديل.</p>'); return; }
     if(!courierMap){
       courierMap=L.map('courierMap',{scrollWheelZoom:true}).setView([26.09,43.98],12);
@@ -217,7 +218,7 @@ function bindCourierOps(){
   injectOpsUi();
   if($7('myStatusSave')) $7('myStatusSave').onclick=async()=>{ try{
     await api('/api/courier/status',{method:'POST',body:JSON.stringify({status:$7('myCourierStatus').value})});
-    alert('حُفظت حالة التوفر');
+    toast('حُفظت حالة التوفر');
   }catch(e){ alert(e.message); } };
   if($7('locStart')) $7('locStart').onclick=()=>{
     if(!navigator.geolocation) return alert('المتصفح لا يدعم تحديد الموقع؛ جرّب Chrome على Android أو Safari على iPhone واسمح بالموقع.');
@@ -236,7 +237,7 @@ function bindCourierOps(){
   if($7('profCreate')) $7('profCreate').onclick=async()=>{ try{
     await api('/api/courier-profiles',{method:'POST',body:JSON.stringify({
       name:$7('profName').value,phone:$7('profPhone').value,zone:$7('profZone').value||null,branch_ids:[]})});
-    loadCourierMgmt7(); alert('أُضيف ملف المندوب بلا حساب دخول');
+    loadCourierMgmt7(); toast('أُضيف ملف المندوب بلا حساب دخول');
   }catch(e){ alert(e.message); } };
   if($7('mapLoad')) $7('mapLoad').onclick=loadCourierMap;
   if($7('perfLoad')) $7('perfLoad').onclick=loadPerformance;
@@ -247,7 +248,7 @@ function bindCourierOps(){
         email:$7('nc2Email').value,phone:$7('nc2Phone').value||null,password:$7('nc2Pass').value,
         branch_ids:me.branches.map(b=>b.id),courier_zone:$7('nc2Zone')?.value||null,
         courier_max_active:Number($7('nc2Max')?.value||3),courier_status:$7('nc2Status')?.value||'available'})});
-      $7('nc2Pass').value=''; loadCourierMgmt7(); alert('أُنشئ حساب المندوب');
+      $7('nc2Pass').value=''; loadCourierMgmt7(); toast('أُنشئ حساب المندوب');
     }catch(e){ alert(e.message); } };
   }
 }
@@ -259,6 +260,8 @@ async function loadOrders7(){
   const put=(k,id)=>{ const v=$7(id)?.value; if(v) params.set(k,v); };
   put('status','ordStatus'); put('q','ordQ'); put('branch_id','ordBranch');
   put('date','ordDate'); put('channel','ordChannel'); put('fulfillment','ordFulfil');
+  const savedAssign={};
+  document.querySelectorAll('[id^="ordCourier"]').forEach(sel=>{ if(sel.value) savedAssign[sel.id]=sel.value; });
   try{ const {rows}=await api('/api/orders'+(params.toString()?'?'+params:''));
     const fresh=rows.filter(o=>o.status==='new'&&!lastOrderIds.has(o.id));
     if(lastOrderIds.size&&fresh.length&&typeof Notification!=='undefined'&&Notification.permission==='granted')
@@ -279,7 +282,7 @@ async function loadOrders7(){
       <small><a href="tel:${esc(o.customer_phone)}">اتصال</a> ·
       <a href="https://wa.me/${esc(String(o.customer_phone).replace(/\D/g,'').replace(/^0/,'966'))}?text=${encodeURIComponent('طلب درة العنب '+o.code+' حالته '+o.status_ar)}" target="_blank" rel="noopener">واتساب العميل</a></small></div>
       <span class="ops-actions">
-      ${o.fulfillment==='delivery'&&['confirmed','preparing','ready','out_for_delivery'].includes(o.status)
+      ${o.fulfillment==='delivery'&&['new','confirmed','preparing','ready','out_for_delivery'].includes(o.status)
         ?`<select id="ordCourier${o.id}"><option value="">اختر مندوباً</option>
           ${(window.courierProfiles||[]).filter(pr=>pr.active).map(pr=>`<option value="p:${pr.id}" ${o.courier_profile_id===pr.id?'selected':''}>${esc(pr.name)} (ملف بلا دخول · ${esc(pr.status_ar)} ${pr.active_orders}/${pr.max_active})</option>`).join('')}${couriers.filter(c=>c.active).map(c=>`<option value="${c.id}" ${o.courier_id===c.id?'selected':''}>${esc(c.name)} (${esc(c.courier_status_ar)} ${c.active_deliveries}/${c.courier_max_active})</option>`).join('')}</select>
           <button onclick="suggestAssign(${o.id})">اقتراح إسناد</button>
@@ -289,6 +292,20 @@ async function loadOrders7(){
       <button onclick="printOrder7(${o.id})">فاتورة/ملصق</button></span>
       <small id="assignOut${o.id}"></small></div>`).join('')
       :'<p>لا طلبات مطابقة للفلاتر.</p>';
+    for(const [id,v] of Object.entries(savedAssign)){ const sel=$7(id); if(sel&&!sel.value) sel.value=v; }
+    // Preselect the suggested courier for new unassigned delivery orders so
+    // assignment is: open orders -> confirm assign (2 clicks).
+    for(const o of rows.filter(o=>o.status==='new'&&o.fulfillment==='delivery'&&!o.courier_id&&!o.courier_profile_id)){
+      const sel=$7('ordCourier'+o.id); if(!sel||sel.value) continue;
+      api(`/api/orders/${o.id}/assignment-suggestion`).then(d=>{
+        const v=d.suggested_courier_profile_id?'p:'+d.suggested_courier_profile_id:(d.suggested_courier_id||'');
+        if(v&&!sel.value){ sel.value=String(v);
+          const out=$7('assignOut'+o.id);
+          const best=d.candidates.find(c=>c.eligible);
+          if(out&&best) out.textContent='المقترح مختار مسبقاً: '+best.name+' ('+best.reasons.join('، ')+') — اضغط إسناد للاعتماد';
+        }
+      }).catch(()=>{});
+    }
     loadNotifications('orderNotifList');
   }catch(e){ $7('orderList').textContent=e.message; }
 }
@@ -305,9 +322,12 @@ window.assignOrder7=async id=>{ try{
   if(!v) return alert('اختر مندوباً أو اضغط اقتراح إسناد');
   const body=v.startsWith('p:')?{courier_profile_id:Number(v.slice(2))}:{courier_id:Number(v)};
   const r=await api(`/api/orders/${id}/assign`,{method:'POST',body:JSON.stringify(body)});
-  if(r.courier_whatsapp_link&&confirm('أُسند الطلب. فتح واتساب المندوب لإرسال الملخص يدوياً؟'))
-    window.open(r.courier_whatsapp_link,'_blank','noopener');
-  loadOrders7();
+  toast('أُسند الطلب إلى '+r.courier_name);
+  const out=$7('assignOut'+id);
+  if(out) out.innerHTML=r.courier_whatsapp_link
+    ?`أُسند إلى ${esc(r.courier_name)} · <a href="${r.courier_whatsapp_link}" target="_blank" rel="noopener"><button type="button">واتساب المندوب بالملخص</button></a>`
+    :'أُسند إلى '+esc(r.courier_name);
+  setTimeout(loadOrders7,4000);
 }catch(e){ alert(e.message); } };
 window.ordTransition7=async(id,status)=>{ try{
   const body={status};
@@ -354,15 +374,15 @@ if($7('aiAuthoritySave')) $7('aiAuthoritySave').onclick=async()=>{ try{
   const a=await api('/api/ai/authority',{method:'PUT',body:JSON.stringify({level,confirm,limits:{
     max_discount_percent:Number($7('setAiMaxDiscount').value),max_coupon_uses:Number($7('setAiMaxUses').value),
     max_transfer_qty:Number($7('setAiMaxTransfer').value),max_prep_qty:Number($7('setAiMaxPrep').value)}})});
-  alert('صلاحية الذكاء الآن: '+a.level_ar); loadAuthority7();
+  toast('صلاحية الذكاء الآن: '+a.level_ar); loadAuthority7();
 }catch(e){ alert(e.message); } };
 if($7('aiEmergencyStop')) $7('aiEmergencyStop').onclick=async()=>{ try{
   await api('/api/ai/authority/emergency-stop',{method:'POST',body:JSON.stringify({stop:true})});
-  alert('توقف تنفيذ الذكاء فوراً'); loadAuthority7();
+  toast('توقف تنفيذ الذكاء فوراً'); loadAuthority7();
 }catch(e){ alert(e.message); } };
 if($7('aiEmergencyResume')) $7('aiEmergencyResume').onclick=async()=>{ try{
   await api('/api/ai/authority/emergency-stop',{method:'POST',body:JSON.stringify({stop:false})});
-  alert('أُلغي الإيقاف الطارئ'); loadAuthority7();
+  toast('أُلغي الإيقاف الطارئ'); loadAuthority7();
 }catch(e){ alert(e.message); } };
 /* wire tabs + polling for new orders while orders tab is open */
 document.querySelectorAll('#tabs button').forEach(b=>b.addEventListener('click',()=>{

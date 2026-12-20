@@ -75,6 +75,20 @@ async function seedCatalog(db, orgId) {
     .run(now(), orgId);
   return added;
 }
+const catalogReady=new WeakMap();
+/** Seed the catalog only when it is actually missing: one COUNT query per
+ * process, then process memory. The store catalog endpoint used to run the
+ * full seed (20 inserts + update, each a Neon round-trip) on EVERY request,
+ * which made the catalog take ~3.1s. */
+async function ensureCatalog(db){
+  if(!catalogReady.has(db)) catalogReady.set(db,(async()=>{
+    const { orgId } = await ensureOrg(db);
+    const r = await db.prepare('SELECT COUNT(*) AS c FROM products WHERE org_id=?').get(orgId);
+    if (Number(r.c) < CATALOG.length) await seedCatalog(db, orgId);
+    return orgId;
+  })().catch(e=>{ catalogReady.delete(db); throw e; }));
+  return catalogReady.get(db);
+}
 async function ensureOrg(db) {
   const existing = await db.prepare("SELECT id FROM organizations WHERE slug='durat-alenab'").get();
   if (existing) return { orgId: existing.id, created: false };
@@ -150,4 +164,4 @@ if (require.main === module) {
     try { console.log(await seed(db)); } finally { await db.close(); }
   })().catch(e => { console.error(e.message); process.exit(1); });
 }
-module.exports = { seed, resolveSeedPasswords, needsSetup, completeSetup };
+module.exports = { seed, resolveSeedPasswords, needsSetup, completeSetup, ensureCatalog, CATALOG };

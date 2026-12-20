@@ -25,7 +25,7 @@ $('setupBtn').onclick=async()=>{
     body:JSON.stringify({adminPassword:$('setupAdmin').value,fakhriyahPassword:$('setupFakhriyah').value,qadisiyahPassword:$('setupQadisiyah').value})}).then(x=>x.json());
     if(!r.ok) throw new Error(r.error||'فشل الإعداد');
     $('setupBox').hidden=true; $('loginBox').hidden=false;
-    alert('اكتمل الإعداد. سجّل الدخول الآن بكلمة مرور الإدارة.');
+    toast('اكتمل الإعداد. سجّل الدخول الآن بكلمة مرور الإدارة.');
   }catch(e){ $('setupError').textContent=e.message; }
 };
 checkSetup();
@@ -66,28 +66,39 @@ function renderDay(){
   const v=dayView, closed=v.day.status==='closed';
   $('dayStatus').textContent=`${v.day.branch} — ${v.date} — الحالة: ${v.day.status_ar}`;
   $('receiving').innerHTML=v.lines.map(l=>`<div class="line">
-    <div><b>${esc(l.product_name)}</b><small>${esc(l.category)} · ${esc(l.unit)} · مرحّل ${l.carryover} · تحويل وارد ${l.transfer_in} · المتاح ${l.available}</small></div>
+    <div><b>${esc(l.product_name)}</b><small>${esc(l.category)} · ${esc(l.unit)} · مرحّل ${l.carryover} · تحويل وارد ${l.transfer_in} · المتاح <span data-avail="${l.product_id}">${l.available}</span></small></div>
     <input type="number" min="0" step="any" inputmode="decimal" data-rec="${l.product_id}" value="${l.received}" ${closed?'disabled':''} aria-label="مستلم ${esc(l.product_name)}">
   </div>`).join('')||'<p>لا منتجات بعد. أضفها من تبويب المنتجات.</p>';
-  document.querySelectorAll('[data-rec]').forEach(inp=>inp.oninput=()=>autosave(saveReceiving));
+  const recInputs=[...document.querySelectorAll('[data-rec]')];
+  recInputs.forEach((inp,i)=>{ inp.oninput=()=>autosave(()=>saveReceiving(false));
+    inp.addEventListener('keydown',e=>{ if(e.key==='Enter'){ e.preventDefault();
+      const next=recInputs[i+1]; if(next){ next.focus(); next.select(); } } }); });
   const wasteCols=[['waste_damaged','تالف'],['waste_broken','مكسور'],['waste_burnt','محروق'],['waste_unfit','غير صالح'],['waste_internal','تذوق/داخلي'],['waste_adjustment','تسوية']];
-  $('closingTable').innerHTML='<tr><th>المنتج</th><th>مرحّل</th><th>مستلم</th><th>وارد</th><th>المتاح</th><th>مباع محسوب</th>'
-    +wasteCols.map(c=>`<th>${c[1]}</th>`).join('')+'<th>صادر</th><th>متبقي فعلي</th></tr>'
-    +v.lines.map(l=>`<tr><td>${esc(l.product_name)}<br><small>${esc(l.unit)}</small></td><td>${l.carryover}</td><td>${l.received}</td>
-      <td>${l.transfer_in}</td><td>${l.available}</td><td><b>${l.sold??'—'}</b></td>`
+  $('closingTable').innerHTML='<tr><th class="sticky-col">المنتج</th><th>متبقي فعلي</th><th>المتاح</th><th>مباع محسوب</th>'
+    +wasteCols.map(c=>`<th>${c[1]}</th>`).join('')+'<th>مرحّل</th><th>مستلم</th><th>وارد</th><th>صادر</th></tr>'
+    +v.lines.map(l=>`<tr><td class="sticky-col"><b>${esc(l.product_name)}</b><br><small>${esc(l.unit)}</small></td>
+      <td><input type="number" min="0" step="any" inputmode="decimal" data-rem="${l.product_id}" value="${l.closing_remaining??''}" ${closed?'disabled':''} aria-label="متبقي ${esc(l.product_name)}"></td>
+      <td data-avail-cell="${l.product_id}">${l.available}</td><td><b data-sold-cell="${l.product_id}">${l.sold??'—'}</b></td>`
       +wasteCols.map(c=>`<td><input type="number" min="0" step="any" inputmode="decimal" data-waste="${c[0]}" data-pid="${l.product_id}" value="${l[c[0]]}" ${closed?'disabled':''}></td>`).join('')
-      +`<td>${l.transfer_out}</td><td><input type="number" min="0" step="any" inputmode="decimal" data-rem="${l.product_id}" value="${l.closing_remaining??''}" ${closed?'disabled':''}></td></tr>`).join('');
+      +`<td>${l.carryover}</td><td>${l.received}</td><td>${l.transfer_in}</td><td>${l.transfer_out}</td></tr>`).join('');
   document.querySelectorAll('[data-waste],[data-rem]').forEach(inp=>inp.oninput=()=>autosave(()=>saveClosing(false)));
   $('closeNote').value=v.day.note||'';
   $('approveBtn').disabled=closed; $('readyBtn').disabled=closed; $('draftBtn').disabled=closed;
   $('closeErrors').textContent=closed?'الإغلاق معتمد. التعديل بعده للإدارة العليا فقط مع سبب ويسجل في التدقيق.':'';
 }
-async function saveReceiving(){
+async function saveReceiving(rerender=true){
   const lines=[...document.querySelectorAll('[data-rec]')].map(i=>({product_id:Number(i.dataset.rec),received:Number(i.value||0),source:'المطبخ المركزي'}));
   dayView=await api(`/api/branches/${branchId()}/day/receiving`,{method:'POST',body:JSON.stringify({date:date(),lines})});
-  renderDay();
+  if(rerender){ renderDay(); return; }
+  // In-place update only: re-rendering destroyed the focused input mid-entry.
+  $('dayStatus').textContent=`${dayView.day.branch} — ${dayView.date} — الحالة: ${dayView.day.status_ar}`;
+  for(const l of dayView.lines){
+    const a=document.querySelector(`[data-avail="${l.product_id}"]`); if(a) a.textContent=l.available;
+    const c=document.querySelector(`[data-avail-cell="${l.product_id}"]`); if(c) c.textContent=l.available;
+    const sd=document.querySelector(`[data-sold-cell="${l.product_id}"]`); if(sd) sd.textContent=l.sold??'—';
+  }
 }
-$('readyBtn').onclick=async()=>{ try{ await saveReceiving();
+$('readyBtn').onclick=async()=>{ try{ await saveReceiving(true);
   dayView=await api(`/api/branches/${branchId()}/day/ready`,{method:'POST',body:JSON.stringify({date:date()})}); renderDay();
 }catch(e){alert(e.message);} };
 function closingLines(){
@@ -113,7 +124,7 @@ $('approveBtn').onclick=async()=>{
       await api(`/api/branches/${branchId()}/day/attachment`,{method:'POST',
         body:JSON.stringify({date:date(),filename:f.name,mime:f.type,data_base64:b64})}); }
     dayView=await api(`/api/branches/${branchId()}/day/approve`,{method:'POST',body:JSON.stringify({date:date()})});
-    renderDay(); alert('اعتمد الإغلاق. المباع المحسوب: '+dayView.totals.sold);
+    renderDay(); toast('اعتمد الإغلاق. المباع المحسوب: '+dayView.totals.sold);
   }catch(e){ $('closeErrors').textContent=e.message; }
 };
 /* transfers */
@@ -205,3 +216,21 @@ $('voiceBtn').onclick=()=>{ const SR=window.SpeechRecognition||window.webkitSpee
 $('stopBtn').onclick=()=>{if(rec)rec.stop();speechSynthesis.cancel();$('stopBtn').hidden=true;};
 if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
 if(token) startApp().catch(()=>{localStorage.removeItem('adra_token');token='';});
+
+/* smart closing: zero-all / suggested fill, then edit exceptions only */
+function smartCloseFill(mode){
+  if(!dayView) return;
+  for(const l of dayView.lines){
+    const inp=document.querySelector(`[data-rem="${l.product_id}"]`);
+    if(!inp||inp.disabled) continue;
+    if(mode==='zero') inp.value=0;
+    else { const recorded=(l.orders_qty||0)+(l.pos_qty||0);
+      const waste=['waste_damaged','waste_broken','waste_burnt','waste_unfit','waste_internal','waste_adjustment']
+        .reduce((a,f)=>a+(Number(document.querySelector(`[data-waste="${f}"][data-pid="${l.product_id}"]`)?.value||0)),0);
+      inp.value=Math.max(0,(l.available||0)-recorded-waste-(l.transfer_out||0)); }
+  }
+  autosave(()=>saveClosing(false));
+  toast(mode==='zero'?'المتبقي صفر للكل — عدّل الاستثناءات فقط':'عُبّئ المتبقي المقترح من المباع المسجل — راجع الاستثناءات');
+}
+if($('closeZeroBtn')) $('closeZeroBtn').onclick=()=>smartCloseFill('zero');
+if($('closeSuggestBtn')) $('closeSuggestBtn').onclick=()=>smartCloseFill('suggest');

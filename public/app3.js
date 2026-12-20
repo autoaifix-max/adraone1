@@ -64,7 +64,7 @@ $3('cpCreate').onclick=async()=>{ try{
     value:Number($3('cpValue').value),min_subtotal:Number($3('cpMin').value||0),
     max_uses:$3('cpMax').value?Number($3('cpMax').value):null,
     expires_at:$3('cpExp').value?$3('cpExp').value+'T23:59:59.000Z':null})});
-  loadCoupons(); alert('أُنشئ الكوبون');
+  loadCoupons(); toast('أُنشئ الكوبون');
 }catch(e){ alert(e.message); } };
 async function loadFeedback(){ try{
   const d=await api('/api/feedback');
@@ -83,7 +83,7 @@ $3('stfCreate').onclick=async()=>{ try{
   await api('/api/staff',{method:'POST',body:JSON.stringify({name:$3('stfName').value,email:$3('stfEmail').value,
     role:$3('stfRole').value,password:$3('stfPass').value,
     branch_ids:$3('stfBranch').value?[Number($3('stfBranch').value)]:[]})});
-  $3('stfPass').value=''; loadStaff(); alert('أُنشئ حساب الموظف');
+  $3('stfPass').value=''; loadStaff(); toast('أُنشئ حساب الموظف');
 }catch(e){ alert(e.message); } };
 async function loadExportStatus(){ try{
   const s=await api('/api/export/weekly/status');

@@ -260,8 +260,8 @@ async function assignCourier(db,user,orderId,courierId,{note=null}={}) {
   const o = await db.prepare('SELECT * FROM orders WHERE id=? AND org_id=?').get(orderId,user.org_id);
   if (!o) throw err('طلب غير موجود','NOT_FOUND');
   await assertBranchAccess(db,user,o.branch_id);
-  if (!['confirmed','preparing','ready','out_for_delivery'].includes(o.status))
-    throw err('الإسناد لطلب مؤكد أو قيد التجهيز أو جاهز أو مع المندوب فقط');
+  if (!['new','confirmed','preparing','ready','out_for_delivery'].includes(o.status))
+    throw err('الإسناد لطلب جديد أو مؤكد أو قيد التجهيز أو جاهز أو مع المندوب فقط');
   if (o.fulfillment!=='delivery') throw err('طلب الاستلام لا يحتاج مندوباً');
   if(courierId&&typeof courierId==='object'&&courierId.courier_profile_id){
     const prof=(await profileRows(db,user)).find(x=>x.id===Number(courierId.courier_profile_id));
