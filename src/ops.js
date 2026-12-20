@@ -311,9 +311,11 @@ function assertWorkHours(settings,branchId,scheduledSlot=null,at=new Date()) {
 }
 async function storeCatalog(db) {
   const oid=await orgId(db); if(!oid) return {branches:[],products:[],whatsapp_number:''};
-  const settings=await getSettings(db,oid);
-  const branches=await db.prepare('SELECT id,name_ar,city FROM branches WHERE org_id=? ORDER BY id').all(oid);
-  const products=(await db.prepare('SELECT id,name,unit,category,reference_price,notes,min_qty FROM products WHERE org_id=? AND active=1 ORDER BY sort_order,id').all(oid))
+  const [settings,branches,productRows]=await Promise.all([
+    getSettings(db,oid),
+    db.prepare('SELECT id,name_ar,city FROM branches WHERE org_id=? ORDER BY id').all(oid),
+    db.prepare('SELECT id,name,unit,category,reference_price,notes,min_qty FROM products WHERE org_id=? AND active=1 ORDER BY sort_order,id').all(oid)]);
+  const products=productRows
     .map(p=>({...p,price:p.reference_price,price_known:p.reference_price!==null,
       min_qty:p.min_qty??(/حد أدنى 5/.test(p.notes||'')?5:1)}));
   const availability={};
