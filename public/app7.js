@@ -274,7 +274,7 @@ async function loadOrders7(){
       ${o.customer_neighborhood?' · حي '+esc(o.customer_neighborhood):''}${o.customer_address?' · '+esc(o.customer_address):''}</small>
       <small>${o.items.map(i=>`${esc(i.product_name)} ×${i.qty}`).join('، ')} · ${o.total_complete?o.total_sar+' ر.س':'الإجمالي يُؤكد'}
       · الدفع عند التسليم${o.courier_name?' · المندوب '+esc(o.courier_name):''}</small>
-      <small>${o.fulfillment==='delivery'?'توصيل'+(o.delivery_zone?' '+esc(o.delivery_zone):'')+(o.delivery_fee?' رسوم '+o.delivery_fee:' مجاني'):'استلام'}
+      <small>${o.fulfillment==='delivery'?'توصيل'+(o.delivery_zone?' '+esc(o.delivery_zone):'')+(o.delivery_fee?' رسوم '+o.delivery_fee+' ر.س':' مجاني')+(o.delivery_needs_confirmation?' · ⚠ تأكيد قرب العميل':'')+(o.delivery_fee_reason?' · '+esc(o.delivery_fee_reason):''):'استلام'}
       ${o.scheduled_slot?' · فتحة '+esc(o.scheduled_slot.replace('T',' ')):''}
       ${o.discount_sar?' · خصم '+o.discount_sar+(o.coupon_code?' ('+esc(o.coupon_code)+')':''):''}
       ${o.delivery_failure_reason?' · تعذر: '+esc(o.delivery_failure_reason):''}

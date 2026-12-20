@@ -20,7 +20,7 @@ const product=async(db,orgId,name)=>db.prepare('SELECT * FROM products WHERE org
 test('platform: readiness, plans/trial, templates, menu import, payment, WhatsApp, owner/report/backup/export',async()=>{
   const {db,owner,mgr}=await fixture();
   const readiness=await platform.readiness(db,owner,{});
-  assert.ok(readiness.items.some(i=>i.key==='delivery_approved'&&!i.done));
+  assert.ok(readiness.items.some(i=>i.key==='delivery_approved'&&i.done)); // owner approved 2026-12-20
   assert.ok(readiness.items.some(i=>i.key==='courier_accounts'));
   assert.match(readiness.note,/لا تُعد اعتماداً/);
   await assert.rejects(()=>platform.readiness(db,mgr,{}),/عليا/);

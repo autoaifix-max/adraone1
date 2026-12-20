@@ -18,21 +18,22 @@ const deliver=async(db,mgr,o,courierId=null)=>{
   return ops.transitionOrder(db,mgr,o.id,{status:'delivered'});
 };
 
-test('1 delivery: zone fee, minimum, free-over, pickup free, defaults labelled',async()=>{
+test('1 delivery: owner-approved policy (near free, >=50 free, far under 50 = 10, no minimum)',async()=>{
   const {db,owner,branches,byName}=await fixture();
   const cat=await ops.storeCatalog(db);
-  assert.match(cat.delivery.defaults_label,/افتراضية قابلة للتعديل/);
-  assert.equal(cat.delivery.zones.length,3);
-  // below minimum (5 kubba = 10 < 20)
-  await assert.rejects(()=>ops.createOrder(db,{branch_id:branches[0].id,customer_name:'عميل',customer_phone:'0500000001',
-    fulfillment:'delivery',delivery_zone:'داخل عنيزة',customer_address:'حي القادسية',
-    items:[{product_id:byName('كبة').id,qty:5}]}),/الحد الأدنى لطلب التوصيل 20/);
-  // zone fee 10 on 40 SAR
+  assert.match(cat.delivery.policy_label,/معتمدة من أبو مانع/);
+  assert.equal(cat.delivery.zones.length,2);
+  // no delivery minimum: 5 kubba = 10 SAR far pays 10 fee, not rejected
+  const small=await ops.createOrder(db,{branch_id:branches[0].id,customer_name:'عميل',customer_phone:'0500000001',
+    fulfillment:'delivery',delivery_near:false,customer_address:'حي بعيد',
+    items:[{product_id:byName('كبة').id,qty:5}]});
+  assert.equal(small.delivery_fee,10); assert.equal(small.total_sar,20);
+  // far fee 10 on 40 SAR (legacy zone name still understood)
   const o=await ops.createOrder(db,{branch_id:branches[0].id,customer_name:'عميل',customer_phone:'0500000001',
     fulfillment:'delivery',delivery_zone:'داخل عنيزة',customer_address:'حي القادسية',
     items:[{product_id:byName('بوكس ورق عنب 40 حبة').id,qty:1}]});
   assert.equal(o.subtotal_sar,40); assert.equal(o.delivery_fee,10); assert.equal(o.total_sar,50);
-  // free over 80
+  // free at 50+ anywhere in Unaizah
   const free=await ops.createOrder(db,{branch_id:branches[0].id,customer_name:'عميل',customer_phone:'0500000001',
     fulfillment:'delivery',delivery_zone:'داخل عنيزة',customer_address:'حي القادسية',
     items:[{product_id:byName('بوكس العائلة 50 حبة').id,qty:1}]});
@@ -42,7 +43,7 @@ test('1 delivery: zone fee, minimum, free-over, pickup free, defaults labelled',
     items:[{product_id:byName('كبة').id,qty:5}]});
   assert.equal(pick.fulfillment,'pickup'); assert.equal(pick.total_sar,10);
   // admin can retune: fee 3, min 5, free-over 30
-  await ops.setSettings(db,owner,{delivery_fee_default:'3',delivery_min_order:'5',delivery_free_over:'30',delivery_zones_json:''});
+  await ops.setSettings(db,owner,{delivery_fee_default:'3',delivery_min_order:'5',delivery_free_over:'30',delivery_zones_json:'',delivery_near_free:'0'});
   const q=growth.quoteDelivery(await ops.getSettings(db,owner.org_id),{fulfillment:'delivery',subtotal:20});
   assert.equal(q.fee,3); assert.equal(q.min_order,5);
   await db.close();

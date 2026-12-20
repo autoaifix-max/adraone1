@@ -70,11 +70,15 @@ async function getSession(db,orgId,channel,phone){
     s=await db.prepare('SELECT * FROM conversation_sessions WHERE id=?').get(id);}
   return s;
 }
-function cartSummary(cart,settings){
+function cartSummary(cart,settings,fulfillment='pickup',near=null){
   if(!cart.length)return 'سلتك فارغة.';
   const lines=cart.map(i=>`- ${i.name}: ${i.qty} ${i.unit}${i.price!=null?` × ${i.price} = ${r2(i.qty*i.price)} ر.س`:' (السعر يُؤكد عند التأكيد)'}`);
   const subtotal=r2(cart.reduce((s,i)=>s+(i.price==null?0:i.qty*i.price),0));
-  return `سلتك:\n${lines.join('\n')}\nالمجموع المعروف: ${subtotal} ر.س${cart.some(i=>i.price==null)?' + أصناف بلا سعر مؤكد':''}`;
+  const q=growth.quoteDelivery(settings,{fulfillment,subtotal,near});
+  const feeLine=fulfillment==='delivery'
+    ?`\nالتوصيل: ${q.fee===0?'مجاني':q.fee+' ر.س'} — ${q.reason}\nالإجمالي المعروف مع التوصيل: ${r2(subtotal+q.fee)} ر.س`
+    :'';
+  return `سلتك:\n${lines.join('\n')}\nالمجموع المعروف: ${subtotal} ر.س${cart.some(i=>i.price==null)?' + أصناف بلا سعر مؤكد':''}${feeLine}`;
 }
 async function transcribeAudio(audioBase64,mime,env,fetchImpl){
   const base=env.ADRA_STT_BASE_URL,key=env.ADRA_STT_API_KEY,model=env.ADRA_STT_MODEL;
@@ -105,6 +109,7 @@ async function conversationTurn(db,{restaurant_slug=null,channel='whatsapp',phon
   const s=await getSession(db,org.id,channel,ph);
   let cart=jsonParse(s.cart_json,[]),state=s.state,misses=s.misses||0;
   let customerName=name||s.customer_name,address=s.customer_address,fulfillment=s.fulfillment||'pickup';
+  let deliveryNear=s.delivery_near===null||s.delivery_near===undefined?null:Number(s.delivery_near)===1;
   let branchId=branch_id?Number(branch_id):s.branch_id;
   const branches=await db.prepare('SELECT * FROM branches WHERE org_id=? ORDER BY id').all(org.id);
   if(!branches.some(b=>b.id===branchId))branchId=branches[0]?.id;
@@ -127,6 +132,8 @@ async function conversationTurn(db,{restaurant_slug=null,channel='whatsapp',phon
     if(branchHit)branchId=branchHit.id;
     if(/توصيل|وصل|للبيت/.test(t))fulfillment='delivery';
     if(/استلام|من الفرع|اجي اخذ/.test(t))fulfillment='pickup';
+    if(/(قريب|ضمن خمس|ضمن 5|خمس دقايق|5 دقايق)/.test(t)){deliveryNear=true;fulfillment='delivery';}
+    if(/(بعيد|ابعد من خمس|اكثر من خمس|أبعد)/.test(t)){deliveryNear=false;fulfillment='delivery';}
     const nameM=input.match(/(?:اسمي|الاسم)[:：]?\s*([^\n،,]{2,50}?)(?=[،,\s]*(?:توصيل|استلام|العنوان|عنواني|تأكيد|تاكيد)|[،,]|$)/);if(nameM)customerName=clean(nameM[1],60);
     const addrM=input.match(/(?:العنوان|عنواني|الحي)[:：]?\s*([^\n]{3,160})/);if(addrM)address=clean(addrM[1].replace(/[،,]\s*(?:تأكيد|تاكيد)\s*$/,''),200);
     const items=parseCartText(input,products);
@@ -144,26 +151,26 @@ async function conversationTurn(db,{restaurant_slug=null,channel='whatsapp',phon
         reply=`طلبك مسجل أصلاً برقم ${prev.code} وحالته ${prev.status_ar}. اكتب «إلغاء» لبدء سلة جديدة.`;
         order={code:prev.code,status:prev.status};
       }else if(!cart.length)reply='لا أصناف للتأكيد. اكتب «منيو» أو اطلب صنفاً وكمية.';
-      else if(!customerName)reply=cartSummary(cart,settings)+'\nما اسمك لتأكيد الطلب؟ اكتب: اسمي …';
+      else if(!customerName)reply=cartSummary(cart,settings,fulfillment,deliveryNear)+'\nما اسمك لتأكيد الطلب؟ اكتب: اسمي …';
       else if(fulfillment==='delivery'&&!address)
-        reply=cartSummary(cart,settings)+'\nأرسل عنوان التوصيل بصيغة: العنوان: الحي والشارع، ثم «تأكيد». أو اكتب «استلام».';
+        reply=cartSummary(cart,settings,fulfillment,deliveryNear)+'\nأرسل عنوان التوصيل بصيغة: العنوان: الحي والشارع، ثم «تأكيد». أو اكتب «استلام».';
       else{
         const created=await ops.createOrder(db,{branch_id:branchId,customer_name:customerName,
           customer_phone:ph,customer_address:fulfillment==='delivery'?address:null,
           note:`طلب ${channel==='phone'?'وكيل هاتف':'محادثة واتساب'}${simulate?' (محاكاة/قناة غير رسمية)':''}`,
           items:cart.map(i=>({product_id:i.product_id,qty:i.qty})),
-          channel:channel==='phone'?'phone_agent':'whatsapp',org_id:org.id,fulfillment});
+          channel:channel==='phone'?'phone_agent':'whatsapp',org_id:org.id,fulfillment,delivery_near:deliveryNear});
         order={id:created.id,code:created.code,total_sar:created.total_sar,branch:created.branch,
           tracking_token:created.tracking_token,delivery_code:created.delivery_code};
         state='ordered';
         await db.prepare('UPDATE conversation_sessions SET order_id=? WHERE id=?').run(created.id,s.id);
-        reply=`تم تأكيد طلبك ${created.code} في ${created.branch}. الإجمالي ${created.total_sar} ر.س، الدفع عند ${fulfillment==='delivery'?'التسليم':'الاستلام'}. رمز التسليم ${created.delivery_code}.`;
+        reply=`تم تأكيد طلبك ${created.code} في ${created.branch}. الإجمالي ${created.total_sar} ر.س${fulfillment==='delivery'?(created.delivery_fee?` شامل توصيل ${created.delivery_fee} ر.س`:' والتوصيل مجاني')+(created.delivery_fee_reason?' — '+created.delivery_fee_reason:''):''}، الدفع عند ${fulfillment==='delivery'?'التسليم':'الاستلام'}. رمز التسليم ${created.delivery_code}.`;
         cart=[];
       }
     }else if(/(سله|سلتي|المجموع)/.test(t)){
-      reply=cartSummary(cart,settings)+`\nالفرع: ${branches.find(b=>b.id===branchId)?.name_ar||'—'} · ${fulfillment==='delivery'?'توصيل':'استلام'}. اكتب «تأكيد» للإرسال.`;
+      reply=cartSummary(cart,settings,fulfillment,deliveryNear)+`\nالفرع: ${branches.find(b=>b.id===branchId)?.name_ar||'—'} · ${fulfillment==='delivery'?'توصيل':'استلام'}. اكتب «تأكيد» للإرسال.`;
     }else if(items.length){
-      reply='أضفت إلى السلة.\n'+cartSummary(cart,settings)+'\nأضف أصنافاً أو اكتب «تأكيد».';
+      reply='أضفت إلى السلة.\n'+cartSummary(cart,settings,fulfillment,deliveryNear)+'\nأضف أصنافاً أو اكتب «تأكيد».';
     }else{
       reply='لم أتعرف على صنف من المنيو. اكتب «منيو» أو اذكر اسم الصنف والكمية كما في القائمة.';
     }
@@ -171,8 +178,9 @@ async function conversationTurn(db,{restaurant_slug=null,channel='whatsapp',phon
   const transcriptAll=[s.transcript,input?`${channel==='phone'?'المتصل':'العميل'}: ${input}`:null,`أدرى: ${reply}`]
     .filter(Boolean).join('\n').slice(-8000);
   await db.prepare(`UPDATE conversation_sessions SET branch_id=?,customer_name=?,customer_address=?,fulfillment=?,
-    cart_json=?,state=?,transcript=?,last_reply=?,misses=?,updated_at=? WHERE id=?`)
-    .run(branchId,customerName||null,address||null,fulfillment,JSON.stringify(cart),state,transcriptAll,reply,misses,now(),s.id);
+    delivery_near=?,cart_json=?,state=?,transcript=?,last_reply=?,misses=?,updated_at=? WHERE id=?`)
+    .run(branchId,customerName||null,address||null,fulfillment,
+      deliveryNear===null?null:(deliveryNear?1:0),JSON.stringify(cart),state,transcriptAll,reply,misses,now(),s.id);
   await db.prepare('INSERT INTO whatsapp_messages(org_id,direction,phone,body,status,created_at) VALUES(?,?,?,?,?,?)')
     .run(org.id,'in',ph,input||'[صوت بلا تفريغ]',simulate?'simulated':'received',now());
   const official=ops.whatsappStatus(env);
@@ -695,7 +703,7 @@ async function agentCreateOrder(db,secret,p={}){
   const created=await ops.createOrder(db,{branch_id:Number(p.branch_id),customer_name:p.customer_name,
     customer_phone:p.customer_phone,customer_address:p.customer_address||null,note:p.note||'طلب وكيل ذكاء خارجي',
     items:p.items||[],channel:'agent_api',org_id:auth.org.id,fulfillment:p.fulfillment||null,
-    delivery_zone:p.delivery_zone||null,scheduled_slot:p.scheduled_slot||null,coupon_code:p.coupon_code||null});
+    delivery_zone:p.delivery_zone||null,delivery_near:p.delivery_near??null,customer_lat:p.customer_lat??null,customer_lng:p.customer_lng??null,scheduled_slot:p.scheduled_slot||null,coupon_code:p.coupon_code||null});
   if(externalRef)await db.prepare('UPDATE orders SET external_ref=?,integration_provider=? WHERE id=?')
     .run(externalRef,'agent_api',created.id);
   await audit(db,{orgId:auth.org.id,userId:null,action:'agent_api.order.create',entity:`order:${created.id}`,
@@ -1025,7 +1033,7 @@ async function integrationOrderWebhook(db,{provider,org_slug,payload,secret},env
     customer_name:payload.customer_name||'عميل منصة',customer_phone:payload.customer_phone,
     customer_address:payload.customer_address||null,note:`طلب ${item.name} ${externalId}`,
     items,channel:'integration_'+provider,org_id:org.id,
-    fulfillment:payload.fulfillment||(payload.customer_address?'delivery':'pickup')});
+    fulfillment:payload.fulfillment||(payload.customer_address?'delivery':'pickup'),delivery_near:payload.delivery_near??null,customer_lat:payload.customer_lat??null,customer_lng:payload.customer_lng??null});
   await db.prepare('UPDATE orders SET external_ref=?,integration_provider=? WHERE id=?')
     .run(provider+':'+externalId,provider,created.id);
   await db.prepare(`INSERT INTO integration_events(org_id,kind,provider,external_id,status,payload_json,result_json,created_at)

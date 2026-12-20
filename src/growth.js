@@ -5,8 +5,9 @@
  * addresses/loyalty (phone + tracking token, NO customer passwords/OTP —
  * OTP needs WhatsApp Business which is not linked yet), courier board,
  * weekly export runs, fine-grained staff roles, WhatsApp official setup
- * readiness. All monetary defaults are DEFAULTS labelled as such in the UI,
- * never owner facts. No Sahl/POS, no payment gateway, no secrets. */
+ * readiness. Delivery money is an owner-approved policy only when
+ * delivery_approved=1 (Durat Alenab, 2026-12-20); other restaurants keep
+ * labelled configurable defaults. No Sahl/POS, no payment gateway. */
 const crypto = require('node:crypto');
 const { now } = require('./db');
 const { hashPassword, allowedBranchIds, assertBranchAccess, assertCan, ROLES } = require('./auth');
@@ -26,28 +27,108 @@ const DEFAULT_ZONES = [
   { name:'أطراف عنيزة (بعيد)', fee:15, min_order:30, free_over:120 },
 ];
 function deliveryConfig(settings={}) {
+  const approved = settings.delivery_approved==='1';
+  const nearFree = settings.delivery_near_free==='1';
+  const nearMinutes = Math.max(1, Number(settings.delivery_near_minutes ?? 5) || 5);
+  const defaultFee = Number(settings.delivery_fee_default ?? 10);
+  const minOrder = Number(settings.delivery_min_order ?? 20);
+  const freeOver = Number(settings.delivery_free_over ?? 80);
   let zones = DEFAULT_ZONES;
   try { const z = JSON.parse(settings.delivery_zones_json||'null');
     if (Array.isArray(z) && z.length) zones = z; } catch(e) {}
-  return { zones,
-    default_fee: Number(settings.delivery_fee_default ?? 10),
-    min_order: Number(settings.delivery_min_order ?? 20),
-    free_over: Number(settings.delivery_free_over ?? 80),
-    defaults_label: 'قيم افتراضية قابلة للتعديل من الإعدادات — ليست أسعاراً معتمدة بعد' };
+  if (nearFree) zones = [
+    { name:`قريب ضمن ${nearMinutes} دقائق`, fee:0, min_order:0, free_over:freeOver, near:true },
+    { name:`أبعد من ${nearMinutes} دقائق داخل عنيزة`, fee:defaultFee,
+      min_order:minOrder, free_over:freeOver, near:false },
+  ];
+  const rule = nearFree
+    ? `التوصيل مجاني للقريب ضمن ${nearMinutes} دقائق من الفرع المنفذ، ومجاني لأي طلب ${freeOver} ر.س فأكثر داخل عنيزة، و${defaultFee} ر.س للطلب تحت ${freeOver} ر.س والأبعد من ${nearMinutes} دقائق`
+    : `رسوم التوصيل ${defaultFee} ر.س، حد أدنى ${minOrder} ر.س، مجاني فوق ${freeOver} ر.س`;
+  const label = approved
+    ? `رسوم توصيل معتمدة من أبو مانع: ${rule}.`
+    : 'قيم افتراضية قابلة للتعديل من الإعدادات — ليست أسعاراً معتمدة بعد';
+  return { zones, approved, near_free:nearFree, near_minutes:nearMinutes,
+    default_fee:defaultFee, min_order:minOrder, free_over:freeOver,
+    rule, policy_label:label, defaults_label:label,
+    proximity_basis:'القرب يُحسب تقديرياً من إحداثيات الفرع المنفذ وموقع العميل (مسافة مستقيمة × معامل طريق 1.3 ÷ 30 كم/ساعة)؛ بلا موقع يختار العميل أو المشرف «قريب ضمن 5 دقائق» ويؤكده المشرف عند الشك' };
 }
+const validCoord=(lat,lng)=>Number.isFinite(Number(lat))&&Number.isFinite(Number(lng))
+  &&Math.abs(Number(lat))<=90&&Math.abs(Number(lng))<=180&&(Number(lat)!==0||Number(lng)!==0);
+function haversineKm(aLat,aLng,bLat,bLng){
+  const rad=d=>Number(d)*Math.PI/180, R=6371;
+  const dLat=rad(bLat-aLat), dLng=rad(bLng-aLng);
+  const h=Math.sin(dLat/2)**2+Math.cos(rad(aLat))*Math.cos(rad(bLat))*Math.sin(dLng/2)**2;
+  return 2*R*Math.asin(Math.sqrt(h));
+}
+/** Estimated drive minutes from straight-line distance. No routing API is
+ * claimed: road factor 1.3 at 30 km/h, shown to the customer as an estimate. */
+function estimateDriveMinutes(distanceKm){ return distanceKm*1.3/30*60; }
 /** Quote only; min-order enforcement lives in createOrder. Free-over is
- * judged on the discounted subtotal. Pickup is always free, no minimum. */
-function quoteDelivery(settings, { fulfillment='pickup', zone=null, subtotal=0 }={}) {
+ * judged on the discounted subtotal. Pickup is always free, no minimum.
+ * Approved Durat rule: near (<= near_minutes) free at any subtotal;
+ * subtotal >= free_over free anywhere in Unaizah; otherwise default fee. */
+function quoteDelivery(settings, { fulfillment='pickup', zone=null, subtotal=0,
+    near=null, customer_lat=null, customer_lng=null, branch_lat=null, branch_lng=null }={}) {
   const cfg = deliveryConfig(settings);
   if (fulfillment !== 'delivery')
-    return { fulfillment:'pickup', zone:null, fee:0, min_order:0, free_over:null, free_applied:false };
+    return { fulfillment:'pickup', zone:null, fee:0, min_order:0, free_over:null,
+      free_applied:false, reason:'استلام من الفرع — بلا رسوم توصيل', near:false,
+      distance_km:null, eta_minutes:null, proximity_source:null,
+      needs_supervisor_confirmation:false };
   const z = cfg.zones.find(x=>x.name===zone) || null;
-  const fee0 = z ? Number(z.fee) : cfg.default_fee;
-  const min = z && z.min_order!==undefined ? Number(z.min_order) : cfg.min_order;
-  const freeOver = z && z.free_over!==undefined ? Number(z.free_over) : cfg.free_over;
-  const free = freeOver>0 && subtotal>=freeOver;
-  return { fulfillment:'delivery', zone:z?z.name:(zone||null), fee:free?0:fee0,
-    fee_before_free:fee0, min_order:min, free_over:freeOver, free_applied:free };
+  // Legacy zone names still understood (admin/WhatsApp/API callers).
+  let explicitNear = near===true||near==='1'||near==='near' ? true
+    : near===false||near==='0'||near==='far' ? false : null;
+  if (explicitNear===null && zone) {
+    if (/قريب|ضمن\s*5/.test(String(zone))) explicitNear=true;
+    else if (/بعيد|أبعد|داخل عنيزة|أطراف/.test(String(zone))) explicitNear=false;
+  }
+  let distanceKm=null, etaMinutes=null, nearByCoords=null;
+  if (validCoord(branch_lat,branch_lng)&&validCoord(customer_lat,customer_lng)) {
+    distanceKm=round2(haversineKm(branch_lat,branch_lng,customer_lat,customer_lng));
+    etaMinutes=round2(estimateDriveMinutes(distanceKm));
+    nearByCoords=etaMinutes<=cfg.near_minutes;
+  }
+  if (!cfg.near_free) {
+    const fee0 = z ? Number(z.fee) : cfg.default_fee;
+    const min = z && z.min_order!==undefined ? Number(z.min_order) : cfg.min_order;
+    const freeOver = z && z.free_over!==undefined ? Number(z.free_over) : cfg.free_over;
+    const free = freeOver>0 && subtotal>=freeOver;
+    return { fulfillment:'delivery', zone:z?z.name:(zone||null), fee:free?0:fee0,
+      fee_before_free:fee0, min_order:min, free_over:freeOver, free_applied:free,
+      near:explicitNear, distance_km:distanceKm, eta_minutes:etaMinutes,
+      proximity_source:nearByCoords!==null?'coordinates':(explicitNear!==null?'choice':null),
+      needs_supervisor_confirmation:false,
+      reason:free?`توصيل مجاني لأن طلبك ${subtotal} ر.س (${freeOver} ر.س فأكثر)`
+        :`رسوم توصيل ${fee0} ر.س` };
+  }
+  const freeOver=cfg.free_over, fee0=cfg.default_fee;
+  const base={ fulfillment:'delivery', fee_before_free:fee0, min_order:cfg.min_order,
+    free_over:freeOver, distance_km:distanceKm, eta_minutes:etaMinutes };
+  if (freeOver>0 && subtotal>=freeOver)
+    return { ...base, zone:`طلب ${freeOver} ر.س فأكثر داخل عنيزة`, fee:0, free_applied:true,
+      near:nearByCoords??explicitNear,
+      proximity_source:nearByCoords!==null?'coordinates':(explicitNear!==null?'choice':null),
+      needs_supervisor_confirmation:false,
+      reason:`توصيل مجاني لأن طلبك ${subtotal} ر.س (${freeOver} ر.س فأكثر داخل عنيزة)` };
+  if (nearByCoords===true)
+    return { ...base, zone:`قريب ضمن ${cfg.near_minutes} دقائق`, fee:0, free_applied:true,
+      near:true, proximity_source:'coordinates', needs_supervisor_confirmation:false,
+      reason:`توصيل مجاني لأن موقعك قريب من الفرع المنفذ تقديرياً (${distanceKm} كم، نحو ${etaMinutes} دقيقة قيادة تقديرية ضمن ${cfg.near_minutes} دقائق)` };
+  if (nearByCoords===false)
+    return { ...base, zone:`أبعد من ${cfg.near_minutes} دقائق داخل عنيزة`, fee:fee0,
+      free_applied:false, near:false, proximity_source:'coordinates',
+      needs_supervisor_confirmation:explicitNear===true,
+      reason:`رسوم توصيل ${fee0} ر.س لأن طلبك تحت ${freeOver} ر.س وموقعك أبعد من ${cfg.near_minutes} دقائق تقديرياً (${distanceKm} كم، نحو ${etaMinutes} دقيقة قيادة تقديرية)${explicitNear===true?'؛ اخترت «قريب» فيؤكد المشرف القرب عند المراجعة':''}` };
+  if (explicitNear===true)
+    return { ...base, zone:`قريب ضمن ${cfg.near_minutes} دقائق`, fee:0, free_applied:true,
+      near:true, proximity_source:'choice', needs_supervisor_confirmation:true,
+      reason:`توصيل مجاني لاختيارك «قريب ضمن ${cfg.near_minutes} دقائق» — يؤكد المشرف القرب عند مراجعة الطلب` };
+  return { ...base, zone:`أبعد من ${cfg.near_minutes} دقائق داخل عنيزة`, fee:fee0,
+    free_applied:false, near:false,
+    proximity_source:explicitNear===false?'choice':null,
+    needs_supervisor_confirmation:false,
+    reason:`رسوم توصيل ${fee0} ر.س لأن طلبك تحت ${freeOver} ر.س ولم يُؤكد أنك قريب ضمن ${cfg.near_minutes} دقائق؛ أرفق موقعك أو اختر «قريب» إن كنت قريباً` };
 }
 
 /* ---------- 2) scheduled slots + branch suggestion ---------- */
@@ -396,7 +477,7 @@ function whatsappSetup(env=process.env, settings={}) {
     note:'تجهيز فقط: لا تفعيل حي ولا إرسال رسمي دون بيانات WhatsApp Business من أبو مانع. روابط wa.me تعمل الآن.' };
 }
 
-module.exports = { normalizePhone, DEFAULT_ZONES, deliveryConfig, quoteDelivery, slotConfig, slotTimes,
+module.exports = { normalizePhone, DEFAULT_ZONES, deliveryConfig, quoteDelivery, haversineKm, estimateDriveMinutes, slotConfig, slotTimes,
   listSlots, validateSlot, suggestBranch, createCoupon, updateCoupon, validateCoupon, listCoupons,
   upsertCustomer, saveAddress, loyaltyMove, customerProfile, submitFeedback, listFeedback,
   stockoutForecast, courierBoard, saveDeliveryProof, weeklyExportRows, exportStatus,

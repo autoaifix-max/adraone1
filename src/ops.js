@@ -20,8 +20,11 @@ const ORDER_FLOW = { new:['confirmed','cancelled'], confirmed:['preparing','canc
 
 /* ---------- settings ---------- */
 const DEFAULT_SETTINGS = { close_time:'23:00', escalation_minutes:'60', waste_limit_pct:'5', whatsapp_number:'',
-  // Growth defaults — labelled «افتراضية قابلة للتعديل» everywhere, NOT owner facts.
+  // Delivery: generic defaults labelled unapproved for new restaurants.
+  // Durat Alenab's owner-approved policy is seeded once in seed.js
+  // (near <=5min free, >=50 SAR free in Unaizah, otherwise 10 SAR, no min).
   delivery_fee_default:'10', delivery_min_order:'20', delivery_free_over:'80', delivery_zones_json:'',
+  delivery_near_free:'0', delivery_near_minutes:'5', delivery_policy_applied:'0',
   open_time:'12:00', close_time_slots:'23:00', slot_minutes:'60', slot_capacity_per_branch:'10',
   stockout_threshold_hours:'3', loyalty_points_per_10sar:'1', loyalty_max_discount_pct:'20',
   export_schedule_enabled:'0', export_schedule_day:'saturday', export_schedule_time:'09:00',
@@ -74,7 +77,7 @@ async function setSettings(db, user, patch={}) {
     if (k==='close_time' && !/^\d{2}:\d{2}$/.test(v)) throw err('وقت الإغلاق بصيغة HH:MM');
     if (k==='whatsapp_number' && v && !/^\d{9,15}$/.test(v.replace(/[+\s-]/g,''))) throw err('رقم واتساب غير صالح');
     if (['open_time','close_time_slots','export_schedule_time','owner_report_time','backup_schedule_time'].includes(k) && v && !/^\d{2}:\d{2}$/.test(v)) throw err('الوقت بصيغة HH:MM');
-    if (['delivery_fee_default','delivery_min_order','delivery_free_over','slot_minutes','slot_capacity_per_branch',
+    if (['delivery_fee_default','delivery_min_order','delivery_free_over','delivery_near_minutes','slot_minutes','slot_capacity_per_branch',
       'stockout_threshold_hours','loyalty_points_per_10sar','loyalty_max_discount_pct','churn_days','anomaly_threshold_pct'].includes(k)
       && (!Number.isFinite(Number(v))||Number(v)<0)) throw err(`قيمة رقمية غير صالحة: ${k}`);
     if (k==='delivery_zones_json' && v) { try { const z=JSON.parse(v);
@@ -88,7 +91,7 @@ async function setSettings(db, user, patch={}) {
     if (k==='receipt_paper_size' && v && !['80mm','a4'].includes(v)) throw err('حجم ورق الإيصال: 80mm أو a4');
     if (k==='theme_default' && v && !['dark','light'].includes(v)) throw err('المظهر الافتراضي: dark أو light');
     if (k==='alerts_enabled' && v && !['0','1'].includes(v)) throw err('تفعيل التنبيهات: 0 أو 1');
-    if (['ai_enabled','ai_share_customer_data','work_hours_enforced','customer_location_tracking_enabled','delivery_approved','work_hours_approved','store_public_enabled','payment_enabled','owner_report_enabled','backup_schedule_enabled','ai_vision_enabled','export_schedule_enabled','whatsapp_order_enabled','phone_agent_enabled','kds_enabled','inventory_deduct_enabled','agent_api_enabled','dynamic_pricing_enabled','customer_marketing_enabled','abandoned_cart_reminder_enabled','integrations_enabled'].includes(k) && v && !['0','1'].includes(v)) throw err('قيمة تفعيل الذكاء: 0 أو 1');
+    if (['ai_enabled','ai_share_customer_data','work_hours_enforced','customer_location_tracking_enabled','delivery_approved','delivery_near_free','work_hours_approved','store_public_enabled','payment_enabled','owner_report_enabled','backup_schedule_enabled','ai_vision_enabled','export_schedule_enabled','whatsapp_order_enabled','phone_agent_enabled','kds_enabled','inventory_deduct_enabled','agent_api_enabled','dynamic_pricing_enabled','customer_marketing_enabled','abandoned_cart_reminder_enabled','integrations_enabled'].includes(k) && v && !['0','1'].includes(v)) throw err('قيمة تفعيل الذكاء: 0 أو 1');
     if (k==='ai_authority_level' && v==='max_auto') throw err('أقصى تنفيذ يُفعّل من قسم صلاحيات الذكاء بتأكيد صريح فقط');
     if (k==='ai_authority_level' && v && !['read_only','proposals','limited_auto'].includes(v)) throw err('مستوى صلاحية ذكاء غير صالح');
     if (['ai_max_discount_percent','ai_max_coupon_uses','ai_max_transfer_qty','ai_max_prep_qty'].includes(k) && (!Number.isFinite(Number(v))||Number(v)<0)) throw err('حد صلاحية ذكاء غير صالح');
@@ -369,7 +372,7 @@ async function storeCatalog(db,slug=null) {
     note:'الأسعار المعروضة من قائمة المطعم المعتمدة؛ الأصناف بلا سعر يُؤكد سعرها عند تأكيد الطلب.' };
 }
 async function createOrder(db,{branch_id,customer_name,customer_phone,customer_address=null,note=null,items=[],channel='store',created_by=null,org_id=null,
-    fulfillment=null,delivery_zone=null,scheduled_slot=null,coupon_code=null,loyalty_redeem_points=0,address_label=null,customer_neighborhood=null,customer_lat=null,customer_lng=null}={}) {
+    fulfillment=null,delivery_zone=null,delivery_near=null,scheduled_slot=null,coupon_code=null,loyalty_redeem_points=0,address_label=null,customer_neighborhood=null,customer_lat=null,customer_lng=null}={}) {
   const branchRow=await db.prepare('SELECT * FROM branches WHERE id=?').get(branch_id);
   const oid=org_id||branchRow?.org_id||await orgId(db); if(!oid) throw err('المتجر غير مهيأ بعد','NOT_FOUND');
   const branch=branchRow&&branchRow.org_id===oid?branchRow:null;
@@ -422,21 +425,28 @@ async function createOrder(db,{branch_id,customer_name,customer_phone,customer_a
   }
   discount=growth.round2(Math.min(discount,subtotal));
   const discounted=growth.round2(subtotal-discount);
-  const quote=growth.quoteDelivery(settings,{fulfillment:fulfil,zone:delivery_zone,subtotal:discounted});
-  if (coupon?.free_delivery) quote.fee=0;
+  const branchLoc=branchHours(settings,branch_id);
+  const quote=growth.quoteDelivery(settings,{fulfillment:fulfil,zone:delivery_zone,
+    near:delivery_near,subtotal:discounted,customer_lat:custLat,customer_lng:custLng,
+    branch_lat:branchLoc.lat,branch_lng:branchLoc.lng});
+  if (coupon?.free_delivery) { quote.fee=0; quote.free_applied=true;
+    quote.reason='توصيل مجاني بكوبون '+coupon.code; }
   if (fulfil==='delivery' && complete && subtotal<quote.min_order)
-    throw err(`الحد الأدنى لطلب التوصيل ${quote.min_order} ر.س (قيمة أصنافك ${subtotal} ر.س) — قيمة افتراضية قابلة للتعديل من الإدارة`);
+    throw err(`الحد الأدنى لطلب التوصيل ${quote.min_order} ر.س (قيمة أصنافك ${subtotal} ر.س)${settings.delivery_approved==='1'?'':' — قيمة افتراضية قابلة للتعديل من الإدارة'}`);
   const total=complete?growth.round2(discounted+quote.fee):null;
   const code='AD-'+crypto.randomBytes(3).toString('hex').toUpperCase();
   const tracking=crypto.randomBytes(12).toString('hex');
   const ratingToken=crypto.randomBytes(9).toString('hex');
   const deliveryCode=String(crypto.randomInt(1000,10000));
-  const id=Number((await db.prepare(`INSERT INTO orders(org_id,branch_id,code,channel,customer_name,customer_phone,customer_address,note,status,total_sar,total_complete,tracking_token,delivery_code,created_by,created_at,updated_at,fulfillment,delivery_zone,delivery_fee,subtotal_sar,discount_sar,coupon_code,scheduled_slot,customer_id,loyalty_redeemed,rating_token,customer_neighborhood,customer_lat,customer_lng)
-    VALUES(?,?,?,?,?,?,?,?, 'new',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+  const id=Number((await db.prepare(`INSERT INTO orders(org_id,branch_id,code,channel,customer_name,customer_phone,customer_address,note,status,total_sar,total_complete,tracking_token,delivery_code,created_by,created_at,updated_at,fulfillment,delivery_zone,delivery_fee,subtotal_sar,discount_sar,coupon_code,scheduled_slot,customer_id,loyalty_redeemed,rating_token,customer_neighborhood,customer_lat,customer_lng,delivery_fee_reason,delivery_near,delivery_distance_km,delivery_eta_minutes,delivery_proximity_source,delivery_needs_confirmation)
+    VALUES(?,?,?,?,?,?,?,?, 'new',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
     .run(oid,branch_id,code,channel,String(customer_name).trim(),phone,customer_address,note,
       total,complete?1:0,tracking,deliveryCode,created_by,now(),now(),fulfil,quote.zone,quote.fee,
       complete?subtotal:null,discount,coupon?coupon.code:null,scheduled_slot||null,customer.id,loyaltyRedeemed,ratingToken,
-      String(customer_neighborhood||'').trim()||null,custLat,custLng)).lastInsertRowid);
+      String(customer_neighborhood||'').trim()||null,custLat,custLng,quote.reason||null,
+      quote.near===null||quote.near===undefined?null:(quote.near?1:0),
+      quote.distance_km??null,quote.eta_minutes??null,quote.proximity_source||null,
+      quote.needs_supervisor_confirmation?1:0)).lastInsertRowid);
   for (const {p,qty} of lines)
     await db.prepare('INSERT INTO order_items(order_id,product_id,product_name,unit,qty,unit_price) VALUES(?,?,?,?,?,?)')
       .run(id,p.id,p.name,p.unit,qty,p.reference_price);
@@ -444,7 +454,7 @@ async function createOrder(db,{branch_id,customer_name,customer_phone,customer_a
   if (loyaltyRedeemed) await growth.loyaltyMove(db,oid,customer.id,id,'redeem',-loyaltyRedeemed,'استبدال عند الطلب '+code);
   if (customer_address) await growth.saveAddress(db,customer.id,customer_address,quote.zone,address_label||'المنزل');
   await db.prepare('INSERT INTO order_events(order_id,actor_id,actor_label,to_status,note,created_at) VALUES(?,?,?,?,?,?)')
-    .run(id,created_by,channel==='store'?'العميل (المتجر)':'الإدارة','new',scheduled_slot?`فتحة ${scheduled_slot}`:null,now());
+    .run(id,created_by,channel==='store'?'العميل (المتجر)':'الإدارة','new',[scheduled_slot?`فتحة ${scheduled_slot}`:null,fulfil==='delivery'?quote.reason:null,quote.needs_supervisor_confirmation?'يحتاج تأكيد المشرف لقرب العميل':null].filter(Boolean).join(' · ')||null,now());
   await delivery.notifyBranchStaff(db,{orgId:oid,branchId:branch_id,orderId:id,kind:'order_new',
     title:`طلب جديد ${code} — ${branch.name_ar}`,
     body:`${String(customer_name).trim()} · ${fulfil==='delivery'?'توصيل':'استلام'}${scheduled_slot?' · '+scheduled_slot.replace('T',' '):''}`,
@@ -452,7 +462,7 @@ async function createOrder(db,{branch_id,customer_name,customer_phone,customer_a
   await audit(db,{orgId:oid,userId:created_by,action:'order.create',entity:`order:${id}`,details:{code,channel,branch_id,items:lines.length,fulfillment:fulfil,coupon:coupon?.code||null,slot:scheduled_slot||null}});
   const order=await getOrder(db,id);
   const freshCustomer=await db.prepare('SELECT points_balance FROM customers WHERE id=?').get(customer.id);
-  return { ...order,tracking_token:tracking,delivery_code:deliveryCode,rating_token:ratingToken,
+  return { ...order,delivery_quote:quote,tracking_token:tracking,delivery_code:deliveryCode,rating_token:ratingToken,
     rating_link:`/store?rate=${code}&token=${ratingToken}`,
     points_balance:freshCustomer.points_balance,
     whatsapp_link:whatsappOrderLink(settings.whatsapp_number,order) };
@@ -569,7 +579,7 @@ async function trackOrder(db,code,token) {
   return { code:full.code,status:full.status,status_ar:full.status_ar,branch:full.branch,items:full.items,
     total_sar:full.total_sar,total_complete:full.total_complete,payment_status:full.payment_status,
     delivery_code:raw.delivery_code,fulfillment:full.fulfillment,delivery_zone:full.delivery_zone,
-    delivery_fee:full.delivery_fee,subtotal_sar:full.subtotal_sar,discount_sar:full.discount_sar,
+    delivery_fee:full.delivery_fee,delivery_fee_reason:full.delivery_fee_reason||null,delivery_near:full.delivery_near,delivery_distance_km:full.delivery_distance_km,delivery_eta_minutes:full.delivery_eta_minutes,delivery_needs_confirmation:full.delivery_needs_confirmation,subtotal_sar:full.subtotal_sar,discount_sar:full.discount_sar,
     coupon_code:full.coupon_code,scheduled_slot:full.scheduled_slot,
     courier_location:courierLocation,
     courier_whatsapp_link:await delivery.customerCourierWhatsapp(db,full,settings),
@@ -584,7 +594,8 @@ function orderSummaryText(o){
   const lines=o.items.map(i=>`- ${i.product_name}: ${i.qty} ${i.unit}${i.unit_price!==null?` × ${i.unit_price} ر.س`:''}`).join('\n');
   const extra=[o.scheduled_slot?`الفتحة: ${o.scheduled_slot.replace('T',' ')}`:null,
     o.discount_sar?`خصم: ${o.discount_sar} ر.س${o.coupon_code?' ('+o.coupon_code+')':''}`:null,
-    o.delivery_fee?`رسوم توصيل: ${o.delivery_fee} ر.س`:null].filter(Boolean).join('\n');
+    o.fulfillment==='delivery'?(o.delivery_fee?`رسوم توصيل: ${o.delivery_fee} ر.س`:'التوصيل: مجاني'):null,
+    o.delivery_fee_reason||null].filter(Boolean).join('\n');
   return `طلب درة العنب ${o.code} (${o.branch})\n${lines}\n${extra?extra+'\n':''}${o.total_complete?`الإجمالي: ${o.total_sar} ر.س`:'الإجمالي يُؤكد عند تأكيد الطلب'}\nالعميل: ${o.customer_name} ${o.customer_phone}${o.customer_address?'\nالعنوان: '+o.customer_address:''}`;
 }
 const whatsappOrderLink=(number,o)=>waLink(number,orderSummaryText(o));

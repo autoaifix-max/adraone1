@@ -472,11 +472,15 @@
     <label>التصعيد بعد (دقيقة)<input id="setEsc" type="number" min="5"></label>
     <label>حد الهدر الافتراضي % من المتاح<input id="setWaste" type="number" min="0" step="any"></label>
     <label>رقم واتساب المتجر (دولي بلا +)<input id="setWa" inputmode="tel" placeholder="9665xxxxxxxx"></label>
-    <h4>التوصيل والفتحات (قيم افتراضية قابلة للتعديل — ليست معتمدة بعد)</h4>
-    <label>رسوم توصيل افتراضية ر.س<input id="setFee" type="number" min="0" step="any"></label>
-    <label>حد أدنى لطلب التوصيل ر.س<input id="setMinOrder" type="number" min="0" step="any"></label>
-    <label>توصيل مجاني فوق ر.س<input id="setFreeOver" type="number" min="0" step="any"></label>
-    <label>مناطق التوصيل JSON [{name,fee,min_order,free_over}]<input id="setZones" placeholder="اتركه فارغاً للمناطق الافتراضية"></label>
+    <h4>التوصيل والفتحات</h4>
+    <p class="hint" id="setDeliveryPolicy">رسوم التوصيل تُضبط هنا؛ المعتمدة تظهر للعميل مع سبب المجانية أو الرسم قبل تأكيد الطلب.</p>
+    <label>حالة اعتماد رسوم التوصيل<select id="setDeliveryApproved"><option value="0">افتراضية غير معتمدة</option><option value="1">معتمدة من الإدارة</option></select></label>
+    <label>رسوم التوصيل للأبعد ر.س<input id="setFee" type="number" min="0" step="any"></label>
+    <label>حد أدنى لطلب التوصيل ر.س (0 = بلا حد)<input id="setMinOrder" type="number" min="0" step="any"></label>
+    <label>توصيل مجاني لطلب ر.س فأكثر<input id="setFreeOver" type="number" min="0" step="any"></label>
+    <label>مجاني للقريب من الفرع<select id="setNearFree"><option value="0">لا</option><option value="1">نعم — مهما كان مبلغ الطلب</option></select></label>
+    <label>حد القرب (دقائق قيادة تقديرية)<input id="setNearMinutes" type="number" min="1" step="any"></label>
+    <label>مناطق التوصيل JSON [{name,fee,min_order,free_over}] (لغير قاعدة القرب)<input id="setZones" placeholder="اتركه فارغاً للمناطق الافتراضية"></label>
     <label>بداية فتحات الاستلام<input id="setOpen" type="time"></label>
     <label>نهاية الفتحات<input id="setSlotClose" type="time"></label>
     <label>مدة الفتحة (دقيقة)<input id="setSlotMin" type="number" min="15"></label>

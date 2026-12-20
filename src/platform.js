@@ -107,8 +107,11 @@ async function readiness(db,user,env=process.env){
   const ai=require('./ai'); const aiStatus=await ai.aiStatus(db,user,env).catch(e=>({ready:false,mode_ar:e.message,has_key:false,model:null}));
   const item=(key,label,done,detail,link)=>({key,label,status:done?'done':'pending',done:!!done,detail,link});
   const items=[
-   item('delivery_approved','اعتماد رسوم التوصيل والحد الأدنى وحد المجاني',settings.delivery_approved==='1',
-     settings.delivery_approved==='1'?`معتمدة: رسم ${settings.delivery_fee_default}، حد أدنى ${settings.delivery_min_order}، مجاني فوق ${settings.delivery_free_over} ر.س`
+   item('delivery_approved','اعتماد رسوم التوصيل',settings.delivery_approved==='1',
+     settings.delivery_approved==='1'
+       ?(settings.delivery_near_free==='1'
+         ?`معتمدة: مجاني للقريب ضمن ${settings.delivery_near_minutes||5} دقائق من الفرع المنفذ مهما كان المبلغ، ومجاني لطلب ${settings.delivery_free_over} ر.س فأكثر داخل عنيزة، و${settings.delivery_fee_default} ر.س للطلب تحت ${settings.delivery_free_over} ر.س والأبعد من ${settings.delivery_near_minutes||5} دقائق؛ حد أدنى ${settings.delivery_min_order} ر.س`
+         :`معتمدة: رسم ${settings.delivery_fee_default}، حد أدنى ${settings.delivery_min_order}، مجاني لطلب ${settings.delivery_free_over} ر.س فأكثر`)
        :`الحالية افتراضية غير معتمدة: رسم ${settings.delivery_fee_default}، حد أدنى ${settings.delivery_min_order}، مجاني فوق ${settings.delivery_free_over} ر.س`,'settings'),
    item('work_hours_approved','اعتماد أوقات العمل وتفعيل منع الطلب خارجها',settings.work_hours_approved==='1'&&settings.work_hours_enforced==='1',
      `الأوقات الحالية ${settings.open_time}–${settings.close_time_slots}؛ الاعتماد ${settings.work_hours_approved==='1'?'تم':'لم يتم'} والمنع ${settings.work_hours_enforced==='1'?'مفعل':'غير مفعل'}`,'settings'),

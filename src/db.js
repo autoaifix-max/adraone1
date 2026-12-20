@@ -198,10 +198,12 @@ function migrateSqlite(raw) {
   for (const [c,t] of Object.entries(userCols)) if (!cols('users').includes(c)) raw.exec(`ALTER TABLE users ADD COLUMN ${c} ${t}`);
   const orderCols={fulfillment:"TEXT NOT NULL DEFAULT 'pickup'",delivery_zone:'TEXT',delivery_fee:'REAL NOT NULL DEFAULT 0',
     subtotal_sar:'REAL',discount_sar:'REAL NOT NULL DEFAULT 0',coupon_code:'TEXT',scheduled_slot:'TEXT',
-    customer_id:'INTEGER',loyalty_redeemed:'INTEGER NOT NULL DEFAULT 0',loyalty_earned:'INTEGER NOT NULL DEFAULT 0',rating_token:'TEXT',customer_neighborhood:'TEXT',payment_method:'TEXT',payment_provider:'TEXT',payment_ref:'TEXT',external_ref:'TEXT',integration_provider:'TEXT',assigned_at:'TEXT',picked_up_at:'TEXT',delivery_failure_reason:'TEXT',delivery_failed_at:'TEXT',rejection_reason:'TEXT',customer_lat:'REAL',customer_lng:'REAL',courier_profile_id:'INTEGER'};
+    customer_id:'INTEGER',loyalty_redeemed:'INTEGER NOT NULL DEFAULT 0',loyalty_earned:'INTEGER NOT NULL DEFAULT 0',rating_token:'TEXT',customer_neighborhood:'TEXT',payment_method:'TEXT',payment_provider:'TEXT',payment_ref:'TEXT',external_ref:'TEXT',integration_provider:'TEXT',assigned_at:'TEXT',picked_up_at:'TEXT',delivery_failure_reason:'TEXT',delivery_failed_at:'TEXT',rejection_reason:'TEXT',customer_lat:'REAL',customer_lng:'REAL',courier_profile_id:'INTEGER',delivery_fee_reason:'TEXT',delivery_near:'INTEGER',delivery_distance_km:'REAL',delivery_eta_minutes:'REAL',delivery_proximity_source:'TEXT',delivery_needs_confirmation:"INTEGER NOT NULL DEFAULT 0"};
   for (const [c,t] of Object.entries(orderCols)) if (!cols('orders').includes(c)) raw.exec(`ALTER TABLE orders ADD COLUMN ${c} ${t}`);
   const customerCols={marketing_consent:"INTEGER NOT NULL DEFAULT 0",whatsapp_consent:"INTEGER NOT NULL DEFAULT 0",preferred_channel:'TEXT',tags_json:"TEXT NOT NULL DEFAULT '[]'",last_seen_at:'TEXT'};
   for (const [c,t] of Object.entries(customerCols)) if (!cols('customers').includes(c)) raw.exec(`ALTER TABLE customers ADD COLUMN ${c} ${t}`);
+  if (!cols('conversation_sessions').includes('delivery_near'))
+    raw.exec('ALTER TABLE conversation_sessions ADD COLUMN delivery_near INTEGER');
   const posCols={customer_id:'INTEGER'};
   for (const [c,t] of Object.entries(posCols)) if (!cols('pos_sales').includes(c)) raw.exec(`ALTER TABLE pos_sales ADD COLUMN ${c} ${t}`);
   const usersSql = (raw.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").get()||{}).sql||'';
@@ -376,6 +378,13 @@ const POSTGRES_SCHEMA = `
   ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_lat DOUBLE PRECISION;
   ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_lng DOUBLE PRECISION;
   ALTER TABLE orders ADD COLUMN IF NOT EXISTS courier_profile_id BIGINT;
+  ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_fee_reason TEXT;
+  ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_near BIGINT;
+  ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_distance_km DOUBLE PRECISION;
+  ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_eta_minutes DOUBLE PRECISION;
+  ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_proximity_source TEXT;
+  ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_needs_confirmation BIGINT NOT NULL DEFAULT 0;
+  ALTER TABLE conversation_sessions ADD COLUMN IF NOT EXISTS delivery_near BIGINT;
   ALTER TABLE products ADD COLUMN IF NOT EXISTS waste_limit_pct DOUBLE PRECISION;
   ALTER TABLE products ADD COLUMN IF NOT EXISTS barcode TEXT;
   ALTER TABLE products ADD COLUMN IF NOT EXISTS min_qty DOUBLE PRECISION;

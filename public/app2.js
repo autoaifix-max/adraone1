@@ -69,7 +69,7 @@ async function loadOrders(){ try{
     <b>${esc(o.code)}</b> <span class="badge">${esc(o.status_ar)}</span> <span class="badge">${esc(o.channel)}</span>
     <small>${esc(o.branch)} · ${esc(o.customer_name)} ${esc(o.customer_phone)}${o.customer_address?' · '+esc(o.customer_address):''}</small>
     <small>${o.items.map(i=>`${esc(i.product_name)} ×${i.qty}`).join('، ')} · ${o.total_complete?o.total_sar+' ر.س':'الإجمالي يُؤكد'} · الدفع: عند التسليم${o.courier_name?' · المندوب: '+esc(o.courier_name):''}</small>
-    <small>${o.fulfillment==='delivery'?'توصيل'+(o.delivery_zone?' '+esc(o.delivery_zone):'')+(o.delivery_fee?' رسوم '+o.delivery_fee:' مجاني'):'استلام'}${o.scheduled_slot?' · فتحة '+esc(o.scheduled_slot.replace('T',' ')):''}${o.discount_sar?' · خصم '+o.discount_sar+(o.coupon_code?' ('+esc(o.coupon_code)+')':''):''}</small></div>
+    <small>${o.fulfillment==='delivery'?'توصيل'+(o.delivery_zone?' '+esc(o.delivery_zone):'')+(o.delivery_fee?' رسوم '+o.delivery_fee+' ر.س':' مجاني')+(o.delivery_needs_confirmation?' · ⚠ تأكيد قرب العميل':'')+(o.delivery_fee_reason?' · '+esc(o.delivery_fee_reason):''):'استلام'}${o.scheduled_slot?' · فتحة '+esc(o.scheduled_slot.replace('T',' ')):''}${o.discount_sar?' · خصم '+o.discount_sar+(o.coupon_code?' ('+esc(o.coupon_code)+')':''):''}</small></div>
     <span>${o.status==='ready'?`<select id="ordCourier${o.id}"><option value="">اختر مندوباً</option>${couriers.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select>`:''}
     ${(NEXT[o.status]||[]).map(([s,label])=>`<button onclick="ordTransition(${o.id},'${s}')">${label}</button>`).join(' ')}</span></div>`).join('')
     :'<p>لا طلبات في هذه الحالة.</p>';
@@ -105,6 +105,12 @@ async function loadSettings(){ try{
   $2('setWaste').value=s.waste_limit_pct; $2('setWa').value=s.whatsapp_number||'';
   $2('setFee').value=s.delivery_fee_default; $2('setMinOrder').value=s.delivery_min_order;
   $2('setFreeOver').value=s.delivery_free_over; $2('setZones').value=s.delivery_zones_json||'';
+  if($2('setDeliveryApproved')){ $2('setDeliveryApproved').value=s.delivery_approved||'0';
+    $2('setNearFree').value=s.delivery_near_free||'0';
+    $2('setNearMinutes').value=s.delivery_near_minutes||5;
+    $2('setDeliveryPolicy').textContent=s.delivery_approved==='1'
+      ?`معتمدة: مجاني للقريب ضمن ${s.delivery_near_minutes||5} دقائق${s.delivery_near_free==='1'?'':' (غير مفعّل)'}، ومجاني لطلب ${s.delivery_free_over} ر.س فأكثر داخل عنيزة، و${s.delivery_fee_default} ر.س تحت ذلك والأبعد. حد أدنى ${s.delivery_min_order} ر.س.`
+      :'الحالية افتراضية غير معتمدة؛ اضبطها واختر «معتمدة من الإدارة» لاعتمادها.'; }
   $2('setOpen').value=s.open_time; $2('setSlotClose').value=s.close_time_slots;
   $2('setSlotMin').value=s.slot_minutes; $2('setSlotCap').value=s.slot_capacity_per_branch;
   $2('setStockH').value=s.stockout_threshold_hours;
@@ -119,6 +125,9 @@ $2('setSave').onclick=async()=>{ try{
     escalation_minutes:$2('setEsc').value,waste_limit_pct:$2('setWaste').value,whatsapp_number:$2('setWa').value,
     delivery_fee_default:$2('setFee').value,delivery_min_order:$2('setMinOrder').value,
     delivery_free_over:$2('setFreeOver').value,delivery_zones_json:$2('setZones').value,
+    delivery_approved:$2('setDeliveryApproved')?$2('setDeliveryApproved').value:'0',
+    delivery_near_free:$2('setNearFree')?$2('setNearFree').value:'0',
+    delivery_near_minutes:$2('setNearMinutes')?$2('setNearMinutes').value:'5',
     open_time:$2('setOpen').value,close_time_slots:$2('setSlotClose').value,
     slot_minutes:$2('setSlotMin').value,slot_capacity_per_branch:$2('setSlotCap').value,
     stockout_threshold_hours:$2('setStockH').value,

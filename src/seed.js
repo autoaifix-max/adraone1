@@ -130,6 +130,24 @@ async function ensureBranchLocations(db, orgId) {
       ON CONFLICT(org_id,key) DO UPDATE SET value=excluded.value`).run(orgId, JSON.stringify(cfg));
   return changed;
 }
+/** Owner-approved Durat Alenab delivery policy (2026-12-20): free for
+ * customers within 5 drive-minutes of the fulfilling branch at any order
+ * value; free for orders of 50 SAR or more anywhere in Unaizah; 10 SAR for
+ * orders under 50 SAR farther than 5 minutes. No delivery minimum.
+ * Applied ONCE (delivery_policy_applied marker) so later admin edits win. */
+const DELIVERY_POLICY = {
+  delivery_fee_default:'10', delivery_min_order:'0', delivery_free_over:'50',
+  delivery_zones_json:'', delivery_approved:'1', delivery_near_free:'1',
+  delivery_near_minutes:'5', delivery_policy_applied:'1',
+};
+async function ensureDeliveryPolicy(db, orgId) {
+  const row = await db.prepare("SELECT value FROM settings WHERE org_id=? AND key='delivery_policy_applied'").get(orgId);
+  if (row && row.value==='1') return false;
+  for (const [k,v] of Object.entries(DELIVERY_POLICY))
+    await db.prepare(`INSERT INTO settings(org_id,key,value) VALUES(?,?,?)
+      ON CONFLICT(org_id,key) DO UPDATE SET value=excluded.value`).run(orgId,k,v);
+  return true;
+}
 async function userCount(db, orgId) {
   const r = await db.prepare('SELECT COUNT(*) AS c FROM users WHERE org_id=?').get(orgId);
   return Number(r.c);
@@ -177,6 +195,7 @@ async function seed(db, env = process.env) {
   const { orgId, created } = await ensureOrg(db);
   await seedCatalog(db, orgId);
   await ensureBranchLocations(db, orgId);
+  await ensureDeliveryPolicy(db, orgId);
   if ((await userCount(db, orgId)) > 0) {
     resolveSeedPasswords(env, { creating: false }); // reject weak/default env values in prod
     return { orgId, created: false, needsSetup: false };
@@ -195,4 +214,4 @@ if (require.main === module) {
     try { console.log(await seed(db)); } finally { await db.close(); }
   })().catch(e => { console.error(e.message); process.exit(1); });
 }
-module.exports = { seed, resolveSeedPasswords, needsSetup, completeSetup, ensureCatalog, ensureBranchLocations, BRANCH_LOCATIONS, CATALOG };
+module.exports = { seed, resolveSeedPasswords, needsSetup, completeSetup, ensureCatalog, ensureBranchLocations, BRANCH_LOCATIONS, ensureDeliveryPolicy, DELIVERY_POLICY, CATALOG };
