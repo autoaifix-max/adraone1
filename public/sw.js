@@ -1,11 +1,11 @@
-/* ADRA service worker v12 — mobile/iPhone-safe updates.
+/* ADRA service worker v13 — mobile/iPhone-safe updates.
  * Network-first for pages and JS/CSS (revalidating past the HTTP cache)
  * so a new deploy is never masked by a stale store on iOS; cache-first
  * only for immutable icons. Install tolerates individual asset
  * failures instead of failing the whole worker on slow mobile data. */
-const C = 'adra-v12';
-const ASSETS = ['.', 'index.html', 'store.html', 'style.css', 'store.css?v=compact2', 'ui.js', 'app.js', 'app2.js', 'app3.js',
-  'app4.js', 'app5.js', 'app6.js', 'app7.js', 'app8.js', 'app9.js', 'app10.js', 'landing.html', 'landing.js', 'customer.html', 'customer.js', 'store.js?v=compact2', 'voice-parse.js', 'manifest.webmanifest', 'store-manifest.webmanifest',
+const C = 'adra-v13';
+const ASSETS = ['.', 'index.html', 'store.html', 'style.css', 'store.css?v=store3', 'ui.js', 'app.js', 'app2.js', 'app3.js',
+  'app4.js', 'app5.js', 'app6.js', 'app7.js', 'app8.js', 'app9.js', 'app10.js', 'landing.html', 'landing.js', 'customer.html', 'customer.js', 'store.js?v=store3', 'voice-parse.js', 'manifest.webmanifest', 'store-manifest.webmanifest',
   'icon.svg', '/api/store/icon/180.png', '/api/store/icon/192.png', '/api/store/icon/512.png',
   'vendor/leaflet/leaflet.css', 'vendor/leaflet/leaflet.js'];
 self.addEventListener('install', e => {

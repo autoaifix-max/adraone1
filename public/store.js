@@ -556,19 +556,6 @@ if('IntersectionObserver' in window){
       setActiveNav(sectionNav[e.target.id]);
   },{rootMargin:'-30% 0px -55% 0px'});
   for(const id of Object.keys(sectionNav)){ const el=$(id); if(el) navObserver.observe(el); }
-  /* While checkout is on screen the fixed nav collapses to an icon
-   * strip so it never covers the steps/form; cart stays reachable
-   * via the collapsed nav and the sticky cart bar. */
-  const checkoutEl=$('checkoutSection');
-  if(checkoutEl){
-    const checkoutObserver=new IntersectionObserver(entries=>{
-      for(const e of entries)
-        document.body.classList.toggle('checkout-active',e.isIntersecting);
-    },{rootMargin:'-18% 0px -30% 0px'});
-    checkoutObserver.observe(checkoutEl);
-    checkoutEl.addEventListener('focusin',()=>
-      document.body.classList.add('checkout-active'));
-  }
 }
 load().catch(e=>{ $('catalog').textContent='تعذر تحميل الكتالوج: '+e.message; });
 if('serviceWorker' in navigator){
