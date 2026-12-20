@@ -42,16 +42,16 @@ async function userFromToken(db, token) {
   if (!token) return null;
   const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
   const row = await db.prepare(`SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?`).get(tokenHash, now());
-  if (!row) return null;
+  if (!row || row.active===0) return null;
   return publicUser(db, row);
 }
 async function publicUser(db, row) {
   const branches = await db.prepare('SELECT b.* FROM branches b JOIN user_branches ub ON ub.branch_id=b.id WHERE ub.user_id=? ORDER BY b.id').all(row.id);
-  return { id: row.id, org_id: row.org_id, email: row.email, name: row.name, role: row.role, branches };
+  return { id: row.id, org_id: row.org_id, email: row.email, name: row.name, role: row.role, phone:row.phone||null, active:row.active!==0, courier_status:row.courier_status||'available', courier_max_active:row.courier_max_active??3, courier_zone:row.courier_zone||null, branches };
 }
 async function login(db, email, password) {
   const row = await db.prepare('SELECT * FROM users WHERE email=?').get(String(email || '').trim().toLowerCase());
-  if (!row || !verifyPassword(String(password || ''), row.password_hash)) return null;
+  if (!row || row.active===0 || !verifyPassword(String(password || ''), row.password_hash)) return null;
   return { token: await createSession(db, row.id), user: await publicUser(db, row) };
 }
 const ROLES = { owner:'إدارة عليا', branch_manager:'مدير فرع', branch_supervisor:'مشرف فرع',
@@ -64,7 +64,7 @@ const PERMISSIONS = {
   branch_supervisor: ['day.read','day.write','transfers','orders.read','orders.write','alerts','reports.read','export','feedback.read','stockout','couriers.read','smart.read','smart.write','pos.read','pos.write','warehouse.read','factory.read','factory.write'],
   order_receiver: ['orders.read','orders.write','alerts.read','feedback.read','stockout','couriers.read','products.read','smart.read','pos.read','pos.write','warehouse.read','factory.read'],
   accountant_readonly: ['day.read','orders.read','reports.read','export','feedback.read','coupons.read','stockout','smart.read','pos.read','warehouse.read','factory.read'],
-  courier: ['orders.own','smart.route'],
+  courier: ['orders.own','smart.route','notifications.read'],
 };
 const can = (user, perm) => { const list = PERMISSIONS[user?.role] || [];
   return list.includes('*') || list.includes(perm); };

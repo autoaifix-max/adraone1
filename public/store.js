@@ -1,7 +1,7 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-let catalog={products:[],branches:[],whatsapp_number:''}; const cart=new Map();
+let catalog={products:[],branches:[],whatsapp_number:''}; const cart=new Map(); let customerLocation=null,trackMap=null;
 async function api(path,opts={}){ return fetch(path,opts).then(async x=>{ const d=await x.json();
   if(!x.ok) throw new Error(d.error||x.status); return d; }); }
 const post=(path,body)=>api(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -32,16 +32,35 @@ async function load(){
   $('stZone').innerHTML=(catalog.delivery?.zones||[]).map(z=>
     `<option value="${esc(z.name)}">${esc(z.name)} — توصيل ${z.fee} ر.س، حد أدنى ${z.min_order}، مجاني فوق ${z.free_over}</option>`).join('');
   $('deliveryNote').textContent=(catalog.delivery?.defaults_label||'')+' · '+(catalog.slots?.defaults_label||'');
-  $('catalog').innerHTML=catalog.products.map(p=>`<div class="kpi"><b>${esc(p.name)}</b>
-    <small>${esc(p.category)} · ${esc(p.unit)}${p.notes?' · '+esc(p.notes):''}</small><br>
-    ${p.price_known?`<b>${p.price} ر.س</b> / ${esc(p.unit)}`:'<span class="badge">السعر يُؤكد عند تأكيد الطلب</span>'}
-    <div class="row"><input type="number" min="0" step="any" inputmode="decimal" id="qty${p.id}" placeholder="الكمية (حد أدنى ${p.min_qty})">
-    <button onclick="addToCart(${p.id})">أضف</button></div></div>`).join('')||'<p>الكتالوج غير متاح بعد.</p>';
+  $('stCategory').innerHTML='<option value="">كل التصنيفات</option>'+(catalog.categories||[]).map(c=>`<option>${esc(c)}</option>`).join('');
+  renderCatalog();
   renderCart(); loadSlots();
   const q=new URLSearchParams(location.search);
   if(q.get('code')){ $('trCode').value=q.get('code'); $('trToken').value=q.get('token')||''; track(); }
   if(q.get('rate')){ $('fbCode').value=q.get('rate'); $('fbToken').value=q.get('token')||''; }
 }
+function renderCatalog(){
+  const q=($('stSearch').value||'').trim(); const cat=$('stCategory').value;
+  const branchId=$('stBranch').value;
+  const rows=catalog.products.filter(p=>(!cat||p.category===cat)&&(!q||p.name.includes(q)||p.category.includes(q)));
+  $('catalog').innerHTML=rows.map(p=>{ const a=p.availability?.[branchId];
+    const avail=a?.known?`المتاح المتبقي تقديرياً: ${a.remaining_est} ${esc(p.unit)}`:'المتاح يُؤكد عند تأكيد الطلب';
+    const qty=cart.get(p.id)||0;
+    return `<div class="kpi"><b>${esc(p.name)}</b>
+    <small>${esc(p.category)} · ${esc(p.unit)}${p.notes?' · '+esc(p.notes):''}</small><br>
+    ${p.price_known?`<b>${p.price} ر.س</b> / ${esc(p.unit)}`:'<span class="badge">السعر يُؤكد عند تأكيد الطلب</span>'}
+    <small>${avail} · حد أدنى ${p.min_qty}</small>
+    <div class="row"><span class="qty-ctl"><button type="button" onclick="stepQty(${p.id},-1)">−</button>
+    <input type="number" min="0" step="any" inputmode="decimal" id="qty${p.id}" value="${qty||''}" placeholder="الكمية" aria-label="كمية ${esc(p.name)}">
+    <button type="button" onclick="stepQty(${p.id},1)">+</button></span>
+    <button onclick="addToCart(${p.id})">أضف للسلة</button></div></div>`;}).join('')
+    ||'<p>لا منتجات مطابقة للبحث أو التصنيف.</p>';
+}
+window.stepQty=(id,dir)=>{ const p=catalog.products.find(x=>x.id===id);
+  const input=$('qty'+id); let qty=Number(input.value||0)+dir*(p.min_qty||1);
+  if(qty<p.min_qty) qty=dir>0?p.min_qty:0;
+  input.value=qty||''; if(qty) cart.set(id,qty); else cart.delete(id); renderCart(); };
+$('stSearch').oninput=renderCatalog; $('stCategory').onchange=renderCatalog;
 window.addToCart=id=>{
   const p=catalog.products.find(x=>x.id===id); const qty=Number($('qty'+id).value||0);
   if(qty<p.min_qty) return alert(`${p.name}: الحد الأدنى ${p.min_qty} ${p.unit}`);
@@ -49,8 +68,8 @@ window.addToCart=id=>{
 };
 function renderCart(){
   const rows=[...cart.entries()].map(([id,qty])=>{ const p=catalog.products.find(x=>x.id===id);
-    return `<div class="line"><div><b>${esc(p.name)}</b><small>${qty} ${esc(p.unit)}${p.price_known?' × '+p.price+' ر.س':''}</small></div>
-    <button onclick="cart.delete(${id});renderCart()">حذف</button></div>`; }).join('');
+    return `<div class="line"><div><b>${esc(p.name)}</b><small>${qty} ${esc(p.unit)}${p.price_known?' × '+p.price+' ر.س = '+(qty*p.price)+' ر.س':''}</small></div>
+    <span class="ops-actions"><button onclick="stepQty(${id},-1);renderCatalog()">−</button><button onclick="stepQty(${id},1);renderCatalog()">+</button><button onclick="cart.delete(${id});renderCart();renderCatalog()">حذف</button></span></div>`; }).join('');
   const sub=cartSubtotal(); const q=deliveryQuote();
   const warn=$('stFulfil').value==='delivery'&&sub>0&&sub<q.min
     ?`<p class="error">الحد الأدنى للتوصيل ${q.min} ر.س (قيمة افتراضية قابلة للتعديل) — أضف ${q.min-sub} ر.س أو اختر الاستلام.</p>`:'';
@@ -59,7 +78,16 @@ function renderCart(){
     :'<p>السلة فارغة. أضف منتجات من الأعلى.</p>';
 }
 ['stFulfil','stZone'].forEach(id=>$(id).onchange=renderCart);
-$('stBranch').onchange=loadSlots;
+$('stBranch').onchange=()=>{ loadSlots(); renderCatalog(); };
+$('stLocBtn').onclick=()=>{
+  if(!navigator.geolocation) return alert('المتصفح لا يدعم تحديد الموقع؛ اكتب الحي والعنوان يدوياً.');
+  $('stLocOut').textContent='جارٍ طلب إذن الموقع…';
+  navigator.geolocation.getCurrentPosition(pos=>{
+    customerLocation={lat:pos.coords.latitude,lng:pos.coords.longitude};
+    $('stLocOut').textContent=`أُرفق موقعك الحالي للتوصيل · دقة تقريبية ${Math.round(pos.coords.accuracy||0)}م. يمكنك إرسال الطلب الآن.`;
+  },e=>{ $('stLocOut').textContent='تعذر الموقع: '+e.message+' — اكتب الحي والعنوان يدوياً.'; },
+  {enableHighAccuracy:true,timeout:20000});
+};
 $('couponBtn').onclick=async()=>{ try{
   const v=await post('/api/store/coupon/validate',{code:$('stCoupon').value,subtotal:cartSubtotal(),phone:$('stPhone').value});
   $('couponOut').textContent=v.free_delivery?'كوبون توصيل مجاني صالح':`كوبون صالح: خصم ${v.discount} ر.س`;
@@ -68,7 +96,8 @@ $('stOrder').onclick=async()=>{
   if(!cart.size) return alert('السلة فارغة');
   try{
     const r=await post('/api/store/orders',{branch_id:Number($('stBranch').value),customer_name:$('stName').value,
-      customer_phone:$('stPhone').value,customer_address:$('stAddr').value||null,note:$('stNote').value||null,
+      customer_phone:$('stPhone').value,customer_address:$('stAddr').value||null,customer_neighborhood:$('stNeighborhood').value||null,
+      customer_lat:customerLocation?.lat??null,customer_lng:customerLocation?.lng??null,note:$('stNote').value||null,
       fulfillment:$('stFulfil').value,delivery_zone:$('stZone').value||null,
       scheduled_slot:$('stSlot').value||null,coupon_code:$('stCoupon').value.trim()||null,
       loyalty_redeem_points:Number($('stPoints').value||0),
@@ -107,7 +136,21 @@ async function track(){
       <p>${r.items.map(i=>`${esc(i.product_name)} ×${i.qty}`).join('، ')} · ${r.total_complete?r.total_sar+' ر.س':'الإجمالي يُؤكد'}
       ${r.scheduled_slot?' · الفتحة '+esc(r.scheduled_slot.replace('T',' ')):''} · رمز التسليم ${esc(r.delivery_code)}</p>
       ${r.rating_link?`<p><a href="${esc(r.rating_link)}">قيّم طلبك</a></p>`:''}
-      <p class="hint">${r.events.map(e=>esc(e.status_ar)+' '+esc(e.created_at)).join(' ← ')}</p>`;
+      <p class="hint">${r.events.map(e=>esc(e.status_ar)+' '+esc(e.created_at)).join(' ← ')}</p>
+      ${r.courier_location?`<p class="status">موقع المندوب: ${r.courier_location.lat.toFixed(5)}, ${r.courier_location.lng.toFixed(5)}
+        · قبل ${r.courier_location.age_minutes} دقيقة${r.courier_location.stale?' (قديم)':''}</p>
+        <p class="hint">${esc(r.courier_location.note)}</p>`:'<p class="hint">موقع المندوب يظهر عند خروج الطلب للتوصيل إن فعّلته الإدارة وشاركه المندوب.</p>'}`;
+    const mapEl=$('trackMap');
+    if(r.courier_location&&window.L){ mapEl.hidden=false;
+      if(!trackMap){ trackMap=L.map('trackMap').setView([r.courier_location.lat,r.courier_location.lng],15);
+        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'}).addTo(trackMap); }
+      if(window._trackMarker) window._trackMarker.remove();
+      window._trackMarker=L.marker([r.courier_location.lat,r.courier_location.lng],
+        {icon:L.divIcon({className:'',html:'<div class="map-pin">مندوب</div>',iconSize:[52,34],iconAnchor:[26,17]})})
+        .addTo(trackMap).bindPopup('مندوب طلبك '+esc(r.code));
+      trackMap.setView([r.courier_location.lat,r.courier_location.lng],15);
+      setTimeout(()=>trackMap.invalidateSize(),80);
+    } else if(mapEl) mapEl.hidden=true;
   }catch(e){ $('trOut').textContent=e.message; }
 }
 $('trBtn').onclick=track;

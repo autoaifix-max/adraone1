@@ -149,6 +149,8 @@ const SQLITE_SCHEMA = `
   CREATE TABLE IF NOT EXISTS factory_orders(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,branch_id INTEGER NOT NULL REFERENCES branches(id),code TEXT UNIQUE NOT NULL,status TEXT NOT NULL DEFAULT 'requested' CHECK(status IN ('requested','preparing','dispatched','received','cancelled')),note TEXT,needed_date TEXT,created_by INTEGER,received_date TEXT,received_by INTEGER,received_at TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS factory_order_items(id INTEGER PRIMARY KEY,factory_order_id INTEGER NOT NULL REFERENCES factory_orders(id),product_id INTEGER NOT NULL REFERENCES products(id),product_name TEXT NOT NULL,unit TEXT NOT NULL,qty_requested REAL NOT NULL,qty_received REAL);
   CREATE TABLE IF NOT EXISTS export_runs(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,format TEXT NOT NULL,period_from TEXT,period_to TEXT,rows_count INTEGER NOT NULL DEFAULT 0,created_by INTEGER,created_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS courier_profiles(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,user_id INTEGER REFERENCES users(id),name TEXT NOT NULL,phone TEXT NOT NULL,zone TEXT,branch_ids_json TEXT NOT NULL DEFAULT '[]',active INTEGER NOT NULL DEFAULT 1,status TEXT NOT NULL DEFAULT 'available',max_active INTEGER NOT NULL DEFAULT 5,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,UNIQUE(org_id,phone));
+  CREATE TABLE IF NOT EXISTS notifications(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,user_id INTEGER,branch_id INTEGER,order_id INTEGER,kind TEXT NOT NULL,title TEXT NOT NULL,body TEXT,status TEXT NOT NULL DEFAULT 'open',dedupe_key TEXT UNIQUE,created_at TEXT NOT NULL,acked_at TEXT);
 `;
 
 function migrateSqlite(raw) {
@@ -162,9 +164,11 @@ function migrateSqlite(raw) {
   if (!cols('products').includes('barcode')) raw.exec('ALTER TABLE products ADD COLUMN barcode TEXT');
   if (!cols('products').includes('min_qty')) raw.exec('ALTER TABLE products ADD COLUMN min_qty REAL');
   if (!cols('users').includes('phone')) raw.exec('ALTER TABLE users ADD COLUMN phone TEXT');
+  const userCols={active:"INTEGER NOT NULL DEFAULT 1",courier_status:"TEXT NOT NULL DEFAULT 'available'",courier_max_active:"INTEGER NOT NULL DEFAULT 3",courier_zone:'TEXT',location_sharing:"INTEGER NOT NULL DEFAULT 0",location_lat:'REAL',location_lng:'REAL',location_accuracy:'REAL',location_updated_at:'TEXT',location_order_id:'INTEGER'};
+  for (const [c,t] of Object.entries(userCols)) if (!cols('users').includes(c)) raw.exec(`ALTER TABLE users ADD COLUMN ${c} ${t}`);
   const orderCols={fulfillment:"TEXT NOT NULL DEFAULT 'pickup'",delivery_zone:'TEXT',delivery_fee:'REAL NOT NULL DEFAULT 0',
     subtotal_sar:'REAL',discount_sar:'REAL NOT NULL DEFAULT 0',coupon_code:'TEXT',scheduled_slot:'TEXT',
-    customer_id:'INTEGER',loyalty_redeemed:'INTEGER NOT NULL DEFAULT 0',loyalty_earned:'INTEGER NOT NULL DEFAULT 0',rating_token:'TEXT'};
+    customer_id:'INTEGER',loyalty_redeemed:'INTEGER NOT NULL DEFAULT 0',loyalty_earned:'INTEGER NOT NULL DEFAULT 0',rating_token:'TEXT',customer_neighborhood:'TEXT',assigned_at:'TEXT',picked_up_at:'TEXT',delivery_failure_reason:'TEXT',delivery_failed_at:'TEXT',rejection_reason:'TEXT',customer_lat:'REAL',customer_lng:'REAL',courier_profile_id:'INTEGER'};
   for (const [c,t] of Object.entries(orderCols)) if (!cols('orders').includes(c)) raw.exec(`ALTER TABLE orders ADD COLUMN ${c} ${t}`);
   const usersSql = (raw.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").get()||{}).sql||'';
   if (!usersSql.includes("'order_receiver'")) {
@@ -273,6 +277,8 @@ const POSTGRES_SCHEMA = `
   CREATE TABLE IF NOT EXISTS factory_orders(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,branch_id BIGINT NOT NULL REFERENCES branches(id),code TEXT UNIQUE NOT NULL,status TEXT NOT NULL DEFAULT 'requested' CHECK(status IN ('requested','preparing','dispatched','received','cancelled')),note TEXT,needed_date TEXT,created_by BIGINT,received_date TEXT,received_by BIGINT,received_at TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS factory_order_items(id BIGSERIAL PRIMARY KEY,factory_order_id BIGINT NOT NULL REFERENCES factory_orders(id),product_id BIGINT NOT NULL REFERENCES products(id),product_name TEXT NOT NULL,unit TEXT NOT NULL,qty_requested DOUBLE PRECISION NOT NULL,qty_received DOUBLE PRECISION);
   CREATE TABLE IF NOT EXISTS export_runs(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,format TEXT NOT NULL,period_from TEXT,period_to TEXT,rows_count BIGINT NOT NULL DEFAULT 0,created_by BIGINT,created_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS courier_profiles(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,user_id BIGINT REFERENCES users(id),name TEXT NOT NULL,phone TEXT NOT NULL,zone TEXT,branch_ids_json TEXT NOT NULL DEFAULT '[]',active BIGINT NOT NULL DEFAULT 1,status TEXT NOT NULL DEFAULT 'available',max_active BIGINT NOT NULL DEFAULT 5,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,UNIQUE(org_id,phone));
+  CREATE TABLE IF NOT EXISTS notifications(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,user_id BIGINT,branch_id BIGINT,order_id BIGINT,kind TEXT NOT NULL,title TEXT NOT NULL,body TEXT,status TEXT NOT NULL DEFAULT 'open',dedupe_key TEXT UNIQUE,created_at TEXT NOT NULL,acked_at TEXT);
 
   ALTER TABLE orders ADD COLUMN IF NOT EXISTS fulfillment TEXT NOT NULL DEFAULT 'pickup';
   ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_zone TEXT;
@@ -286,6 +292,25 @@ const POSTGRES_SCHEMA = `
   ALTER TABLE orders ADD COLUMN IF NOT EXISTS loyalty_earned BIGINT NOT NULL DEFAULT 0;
   ALTER TABLE orders ADD COLUMN IF NOT EXISTS rating_token TEXT;
 
+  ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_neighborhood TEXT;
+  ALTER TABLE orders ADD COLUMN IF NOT EXISTS assigned_at TEXT;
+  ALTER TABLE orders ADD COLUMN IF NOT EXISTS picked_up_at TEXT;
+  ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_failure_reason TEXT;
+  ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_failed_at TEXT;
+  ALTER TABLE orders ADD COLUMN IF NOT EXISTS rejection_reason TEXT;
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS active BIGINT NOT NULL DEFAULT 1;
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS courier_status TEXT NOT NULL DEFAULT 'available';
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS courier_max_active BIGINT NOT NULL DEFAULT 3;
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS courier_zone TEXT;
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS location_sharing BIGINT NOT NULL DEFAULT 0;
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS location_lat DOUBLE PRECISION;
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS location_lng DOUBLE PRECISION;
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS location_accuracy DOUBLE PRECISION;
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS location_updated_at TEXT;
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS location_order_id BIGINT;
+  ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_lat DOUBLE PRECISION;
+  ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_lng DOUBLE PRECISION;
+  ALTER TABLE orders ADD COLUMN IF NOT EXISTS courier_profile_id BIGINT;
   ALTER TABLE products ADD COLUMN IF NOT EXISTS waste_limit_pct DOUBLE PRECISION;
   ALTER TABLE products ADD COLUMN IF NOT EXISTS barcode TEXT;
   ALTER TABLE products ADD COLUMN IF NOT EXISTS min_qty DOUBLE PRECISION;

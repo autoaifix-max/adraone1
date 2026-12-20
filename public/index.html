@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0284c7">
-<title>أدرى ADRA — تطبيقات درة العنب</title><link rel="manifest" href="manifest.webmanifest"><link rel="stylesheet" href="style.css"></head>
+<title>أدرى ADRA — تطبيقات درة العنب</title><link rel="manifest" href="manifest.webmanifest"><link rel="stylesheet" href="vendor/leaflet/leaflet.css"><link rel="stylesheet" href="style.css"></head>
 <body>
 <header><h1>أدرى <span>ADRA</span></h1><p id="who">حركة كميات المنتجات والإغلاق اليومي — درة العنب: الفاخرية والقادسية</p></header>
 <main>
@@ -361,6 +361,13 @@
     <div class="row wrap"><button type="button" id="aiGroqPresetBtn">تجهيز Groq المجاني بضغطة واحدة</button><button type="button" id="aiTestBtn">اختبار اتصال الذكاء</button></div>
     <p class="hint" id="aiGroqHelp">إعداد Groq المجاني: نموذج qwen/qwen3.8-27b عبر https://api.groq.com/openai/v1، أسعار صفرية ضمن الخطة المجانية فقط، وحد داخلي 90 طلباً/يوم. حدود Groq المنشورة: 10 طلبات/دقيقة، 100/يوم، 8 آلاف توكن/دقيقة، 200 ألف/يوم، وقد تختلف حدود منظمتك. لتفعيل المفتاح: 1) أنشئ مفتاحاً مجانياً من Groq Console ← API Keys. 2) ضعه بنفسك في Vercel ← مشروع adraone ← Settings ← Environment Variables باسم ADRA_AI_API_KEY في Production، دون إرساله في المحادثة أو إدخاله هنا. 3) أعد النشر Redeploy ثم اضغط اختبار اتصال الذكاء.</p>
     <p class="hint">بلا مفتاح يعمل المساعد الحتمي موسوماً «وضع بلا نموذج لغوي». الإجراءات مقترحات معلقة باعتماد الإدارة، ولا وصول مباشر من النموذج لقاعدة البيانات.</p>
+    <h4>المناديب والطلبات والخريطة</h4>
+    <label>إظهار واتساب المندوب للعميل عند خروج طلبه فقط<select id="setCourierWa"><option value="0">موقوف — الافتراضي</option><option value="1">مفعل بقرار الإدارة</option></select></label>
+    <label>إظهار موقع المندوب للعميل عند خروج طلبه<select id="setCustLoc"><option value="0">موقوف — الافتراضي</option><option value="1">مفعل بقرار الإدارة</option></select></label>
+    <label>اعتبار موقع المندوب قديماً بعد (دقائق)<input id="setLocStale" type="number" min="1" value="5"></label>
+    <label>تنبيه الطلب المتأخر بعد (دقائق)<input id="setOrderLate" type="number" min="1" value="60"></label>
+    <label>منع طلبات المتجر خارج أوقات العمل المضبوطة<select id="setWorkHours"><option value="0">غير مفعل حتى اعتماد أوقات العمل</option><option value="1">مفعل</option></select></label>
+    <p class="hint">موقع المندوب بإذنه الصريح أثناء الوردية فقط، مع زر إيقاف يحذف الإحداثيات. إحداثيات الفرعين تُضبط اختيارياً في إعدادات الفروع JSON بصيغة lat/lng؛ لا تُخترع إن غابت. الخريطة OpenStreetMap وLeaflet، والقائمة بديل عند تعذر البلاطات.</p>
     <h4>المستخدمون والأدوار والنسخ والتصدير</h4>
     <p class="hint">إنشاء الموظفين والأدوار من قسم «النمو والتشغيل»، والمندوبين من أيقونة «المناديب». النسخ الاحتياطي والتصدير من «التقارير» والتصدير الأسبوعي من «النمو والتشغيل».</p>
     <div class="row wrap"><button type="button" data-goto="growth">المستخدمون والأدوار</button>
@@ -375,4 +382,4 @@
   <nav id="bottomNav" aria-label="تنقل سريع"><button type="button" data-nav="home"><span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/></svg></span><span>الرئيسية</span></button><button type="button" data-nav="pos"><span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="18" height="12" rx="2"/><path d="M7 7V4h10v3"/><path d="M7 12h.01M11 12h.01M15 12h.01M7 16h10"/></svg></span><span>الكاشير</span></button><button type="button" data-nav="orders"><span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4a3 3 0 016 0M9 11h6M9 15h4"/></svg></span><span>الطلبات</span></button><button type="button" data-nav="couriers"><span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5.5" cy="17" r="3.5"/><circle cx="18.5" cy="17" r="3.5"/><path d="M5.5 17L9 9h4l2 5h3.5M9 9H6.5M13 9l1.5-3H17"/></svg></span><span>المناديب</span></button><button type="button" data-nav="settings"><span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/></svg></span><span>الإعدادات</span></button></nav>
 </section>
 </main>
-<script src="voice-parse.js"></script><script src="app.js"></script><script src="app2.js"></script><script src="app3.js"></script><script src="app4.js"></script><script src="app5.js"></script><script src="app6.js"></script></body></html>
+<script src="voice-parse.js"></script><script src="app.js"></script><script src="app2.js"></script><script src="app3.js"></script><script src="app4.js"></script><script src="app5.js"></script><script src="app6.js"></script><script src="vendor/leaflet/leaflet.js"></script><script src="app7.js"></script></body></html>

@@ -10,6 +10,7 @@ const { hashPassword, allowedBranchIds, assertBranchAccess, assertCan, can } = r
 const growth = require('./growth');
 const { audit } = require('./audit');
 const mv = require('./movement');
+const delivery = require('./delivery');
 
 const err = (m, code='VALIDATION') => { const e=new Error(m); e.code=code; return e; };
 const num = (v,name) => { const n=Number(v??0); if(!Number.isFinite(n)||n<0) throw err(`قيمة غير صالحة: ${name}`); return n; };
@@ -33,7 +34,9 @@ const DEFAULT_SETTINGS = { close_time:'23:00', escalation_minutes:'60', waste_li
   // AI layer (2026-12-20): key NEVER here — server env ADRA_AI_API_KEY only.
   ai_enabled:'1', ai_provider:'openai-compatible', ai_model:'', ai_base_url:'',
   ai_monthly_budget_sar:'20', ai_price_in_per_1m_sar:'', ai_price_out_per_1m_sar:'',
-  ai_daily_request_limit:'0', ai_share_customer_data:'0' };
+  ai_daily_request_limit:'0', ai_share_customer_data:'0',
+  work_hours_enforced:'0', order_late_minutes:'60',
+  customer_location_tracking_enabled:'0', courier_location_stale_minutes:'5',expose_courier_whatsapp_to_customer:'0' };
 async function getSettings(db, orgId) {
   const rows = await db.prepare('SELECT key,value FROM settings WHERE org_id=?').all(orgId);
   const settings = { ...DEFAULT_SETTINGS, ...Object.fromEntries(rows.map(r=>[r.key,r.value])) };
@@ -64,7 +67,9 @@ async function setSettings(db, user, patch={}) {
     if (k==='receipt_paper_size' && v && !['80mm','a4'].includes(v)) throw err('حجم ورق الإيصال: 80mm أو a4');
     if (k==='theme_default' && v && !['dark','light'].includes(v)) throw err('المظهر الافتراضي: dark أو light');
     if (k==='alerts_enabled' && v && !['0','1'].includes(v)) throw err('تفعيل التنبيهات: 0 أو 1');
-    if (['ai_enabled','ai_share_customer_data'].includes(k) && v && !['0','1'].includes(v)) throw err('قيمة تفعيل الذكاء: 0 أو 1');
+    if (['ai_enabled','ai_share_customer_data','work_hours_enforced','customer_location_tracking_enabled'].includes(k) && v && !['0','1'].includes(v)) throw err('قيمة تفعيل الذكاء: 0 أو 1');
+    if (k==='courier_location_stale_minutes' && (!Number.isInteger(Number(v))||Number(v)<1)) throw err('حد قدم موقع المندوب دقائق صحيحة موجبة');
+    if (k==='order_late_minutes' && (!Number.isInteger(Number(v))||Number(v)<1)) throw err('حد تأخر الطلب دقائق صحيحة موجبة');
     if (k==='ai_daily_request_limit' && (!Number.isInteger(Number(v))||Number(v)<0)) throw err('حد طلبات الذكاء اليومي عدد صحيح غير سالب (0 = بلا حد داخلي)');
     if (k==='ai_monthly_budget_sar' && (!Number.isFinite(Number(v))||Number(v)<0)) throw err('حد إنفاق الذكاء رقم غير سالب');
     if (['ai_price_in_per_1m_sar','ai_price_out_per_1m_sar'].includes(k) && v!=='' && (!Number.isFinite(Number(v))||Number(v)<0)) throw err('سعر التوكن رقم غير سالب أو فارغ');
@@ -220,27 +225,84 @@ async function todayNow(db,user) {
 }
 
 /* ---------- couriers ---------- */
-async function createCourier(db,user,{name,email,password,phone=null,branch_ids=[]}={}) {
+async function createCourier(db,user,{name,email,password,phone=null,branch_ids=[],courier_zone=null,courier_max_active=3,courier_status='available'}={}) {
   if (user.role!=='owner') throw err('إنشاء حسابات المندوبين للإدارة العليا فقط','FORBIDDEN');
   if (!String(name||'').trim()||!/^[^@\s]+@[^@\s]+$/.test(String(email||''))) throw err('الاسم والبريد مطلوبان بصيغة صحيحة');
   if (String(password||'').length<12) throw err('كلمة مرور المندوب 12 حرفاً فأكثر');
-  const id=Number((await db.prepare('INSERT INTO users(org_id,email,name,role,password_hash,created_at,phone) VALUES(?,?,?,?,?,?,?)')
-    .run(user.org_id,String(email).trim().toLowerCase(),String(name).trim(),'courier',hashPassword(password),now(),phone)).lastInsertRowid);
+  if (!delivery.COURIER_STATUS[courier_status]) throw err('حالة المندوب: متاح أو مشغول أو غير متاح');
+  const maxActive=Number(courier_max_active);
+  if (!Number.isInteger(maxActive)||maxActive<1||maxActive>50) throw err('حد الطلبات المتزامنة بين 1 و50');
+  const id=Number((await db.prepare(`INSERT INTO users(org_id,email,name,role,password_hash,created_at,phone,active,courier_status,courier_max_active,courier_zone)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(user.org_id,String(email).trim().toLowerCase(),String(name).trim(),'courier',hashPassword(password),now(),phone,1,courier_status,maxActive,courier_zone||null)).lastInsertRowid);
   for (const b of branch_ids) { await assertBranchAccess(db,user,b);
     await db.prepare('INSERT INTO user_branches(user_id,branch_id) VALUES(?,?) ON CONFLICT DO NOTHING').run(id,Number(b)); }
   await audit(db,{orgId:user.org_id,userId:user.id,action:'courier.create',entity:`user:${id}`,details:{name,email}});
-  return { id,name,email:String(email).trim().toLowerCase(),role:'courier',phone };
+  return { id,name,email:String(email).trim().toLowerCase(),role:'courier',phone,active:true,courier_status,courier_max_active:maxActive,courier_zone:courier_zone||null };
 }
 async function listCouriers(db,user) {
   assertCan(user,'couriers.read');
-  return db.prepare(`SELECT u.id,u.name,u.email,u.phone,
-    (SELECT COUNT(*) FROM orders o WHERE o.courier_id=u.id AND o.status='out_for_delivery') active_deliveries,
-    (SELECT COUNT(*) FROM orders o WHERE o.courier_id=u.id AND o.status='delivered') delivered_total
-    FROM users u WHERE u.org_id=? AND u.role='courier' ORDER BY u.id`).all(user.org_id);
+  return delivery.courierRows(db,user);
 }
 
 /* ---------- orders + store ---------- */
 async function orgId(db){ const r=await db.prepare("SELECT id FROM organizations WHERE slug='durat-alenab'").get(); return r?.id; }
+
+/** Estimated sellable remainder today. known=false until the branch starts
+ * its day (receiving/ready/closed); before that availability is honestly
+ * unknown and orders are not blocked on invented stock. */
+async function branchAvailability(db,oid,branchId,date=mv.today()) {
+  const day=await db.prepare('SELECT * FROM branch_days WHERE branch_id=? AND date=?').get(branchId,date);
+  if (!day || day.status==='not_started') return { known:false,status:day?.status||'not_started',by_product:{} };
+  const lines=await db.prepare(`SELECT l.*,p.name FROM day_lines l JOIN products p ON p.id=l.product_id
+    WHERE l.day_id=?`).all(day.id);
+  const by={};
+  for (const l of lines) {
+    const tin=Number((await db.prepare(`SELECT COALESCE(SUM(qty_received),0) s FROM transfers
+      WHERE to_branch_id=? AND received_date=? AND product_id=? AND status='confirmed'`).get(branchId,date,l.product_id)).s);
+    const tout=Number((await db.prepare(`SELECT COALESCE(SUM(qty_sent),0) s FROM transfers
+      WHERE from_branch_id=? AND sent_date=? AND product_id=? AND status IN ('pending','confirmed')`).get(branchId,date,l.product_id)).s);
+    const waste=['waste_damaged','waste_broken','waste_burnt','waste_unfit','waste_internal','waste_adjustment']
+      .reduce((a,f)=>a+(l[f]||0),0);
+    const reservedRows=await db.prepare(`SELECT oi.qty,o.scheduled_slot,o.created_at,o.status,o.delivered_at
+      FROM order_items oi JOIN orders o ON o.id=oi.order_id
+      WHERE o.branch_id=? AND oi.product_id=? AND o.status IN ('new','confirmed','preparing','ready','out_for_delivery','delivered')`)
+      .all(branchId,l.product_id);
+    const reserved=reservedRows.filter(r=>r.status==='delivered'
+      ? mv.riyadhDate(r.delivered_at)===date
+      : (r.scheduled_slot?r.scheduled_slot.slice(0,10)===date:mv.riyadhDate(r.created_at)===date))
+      .reduce((a,r)=>a+r.qty,0);
+    const pos=Number((await db.prepare(`SELECT COALESCE(SUM(pi.qty),0) s FROM pos_sale_items pi
+      JOIN pos_sales ps ON ps.id=pi.sale_id WHERE ps.branch_id=? AND pi.product_id=? AND ps.sale_date=?`)
+      .get(branchId,l.product_id,date)).s);
+    const available=(l.carryover||0)+(l.received||0)+tin;
+    by[l.product_id]={ product_id:l.product_id,product:l.name,available,
+      reserved_orders:reserved,pos_qty:pos,waste,transfer_out:tout,
+      remaining_est:Math.max(0,available-waste-tout-reserved-pos) };
+  }
+  return { known:true,status:day.status,by_product:by };
+}
+function branchHours(settings,branchId) {
+  let cfg={}; try{cfg=JSON.parse(settings.branch_settings_json||'{}');}catch(e){}
+  const b=cfg[branchId]||cfg[String(branchId)]||{};
+  const configured=Boolean(b.open&&b.close);
+  return { open:b.open||settings.open_time||'12:00',close:b.close||settings.close_time_slots||settings.close_time||'23:00',
+    configured,lat:delivery.validLatLng(b.lat,b.lng)?Number(b.lat):null,
+    lng:delivery.validLatLng(b.lat,b.lng)?Number(b.lng):null };
+}
+function assertWorkHours(settings,branchId,scheduledSlot=null,at=new Date()) {
+  const h=branchHours(settings,branchId);
+  if (!h.configured && settings.work_hours_enforced!=='1') return h;
+  const toMin=t=>{const [a,b]=String(t).split(':').map(Number);return a*60+(b||0);};
+  let minutes;
+  if (scheduledSlot) minutes=toMin(scheduledSlot.slice(11,16));
+  else { const r=new Date(at.toLocaleString('en-US',{timeZone:'Asia/Riyadh'}));
+    minutes=r.getHours()*60+r.getMinutes(); }
+  const open=toMin(h.open),close=toMin(h.close);
+  const inside=close>open?(minutes>=open&&minutes<close):(minutes>=open||minutes<close);
+  if (!inside) throw err(`خارج أوقات عمل الفرع (${h.open}–${h.close})؛ اختر فتحة داخل أوقات العمل`);
+  return h;
+}
 async function storeCatalog(db) {
   const oid=await orgId(db); if(!oid) return {branches:[],products:[],whatsapp_number:''};
   const settings=await getSettings(db,oid);
@@ -248,14 +310,24 @@ async function storeCatalog(db) {
   const products=(await db.prepare('SELECT id,name,unit,category,reference_price,notes,min_qty FROM products WHERE org_id=? AND active=1 ORDER BY sort_order,id').all(oid))
     .map(p=>({...p,price:p.reference_price,price_known:p.reference_price!==null,
       min_qty:p.min_qty??(/حد أدنى 5/.test(p.notes||'')?5:1)}));
-  return { branches,products,whatsapp_number:settings.whatsapp_number||'',
+  const availability={};
+  for (const b of branches) availability[b.id]=await branchAvailability(db,oid,b.id);
+  for (const p of products) p.availability=Object.fromEntries(branches.map(b=>{
+    const a=availability[b.id]; const line=a.by_product[p.id];
+    return [b.id,a.known?{known:true,remaining_est:line?.remaining_est??0}
+      :{known:false,remaining_est:null,note:'المتاح يُؤكد عند تأكيد الطلب'}];}));
+  return { branches:branches.map(b=>({...b,...branchHours(settings,b.id),
+      day_status:availability[b.id].status,availability_known:availability[b.id].known})),
+    products,categories:[...new Set(products.map(p=>p.category))],
+    whatsapp_number:settings.whatsapp_number||'',
+    customer_location_tracking_enabled:settings.customer_location_tracking_enabled==='1',
     delivery:growth.deliveryConfig(settings), slots:growth.slotConfig(settings),
     slot_times:growth.slotTimes(settings),
     payment:'الدفع عند الاستلام/التسليم — لا دفع إلكتروني مفعّل بعد',
     note:'الأسعار المعروضة من قائمة درة العنب المعتمدة؛ الأصناف بلا سعر يُؤكد سعرها عند تأكيد الطلب.' };
 }
 async function createOrder(db,{branch_id,customer_name,customer_phone,customer_address=null,note=null,items=[],channel='store',created_by=null,org_id=null,
-    fulfillment=null,delivery_zone=null,scheduled_slot=null,coupon_code=null,loyalty_redeem_points=0,address_label=null}={}) {
+    fulfillment=null,delivery_zone=null,scheduled_slot=null,coupon_code=null,loyalty_redeem_points=0,address_label=null,customer_neighborhood=null,customer_lat=null,customer_lng=null}={}) {
   const oid=org_id||await orgId(db); if(!oid) throw err('المتجر غير مهيأ بعد','NOT_FOUND');
   const branch=await db.prepare('SELECT * FROM branches WHERE id=? AND org_id=?').get(branch_id,oid);
   if(!branch) throw err('فرع غير معروف');
@@ -280,6 +352,18 @@ async function createOrder(db,{branch_id,customer_name,customer_phone,customer_a
     : fulfillment==='pickup' ? 'pickup' : (customer_address ? 'delivery' : 'pickup');
   if (fulfil==='delivery' && !String(customer_address||'').trim()) throw err('عنوان التوصيل مطلوب لطلبات التوصيل');
   await growth.validateSlot(db,oid,settings,branch_id,scheduled_slot||null);
+  assertWorkHours(settings,branch_id,scheduled_slot||null);
+  const orderDate=scheduled_slot?scheduled_slot.slice(0,10):mv.today();
+  if (orderDate<=mv.today()) {
+    const avail=await branchAvailability(db,oid,branch_id,orderDate);
+    if (avail.status==='closed') throw err('يوم الفرع مغلق؛ اختر فرعاً آخر أو فتحة غداً');
+    if (avail.known) for (const {p,qty} of lines) {
+      const left=avail.by_product[p.id]?.remaining_est??0;
+      if (qty>left) throw err(`${p.name}: المتاح المتبقي في ${branch.name_ar} ${left} ${p.unit} فقط`);
+    }
+  }
+  const custLat=delivery.validLatLng(customer_lat,customer_lng)?Number(customer_lat):null;
+  const custLng=custLat===null?null:Number(customer_lng);
   let discount=0, coupon=null;
   if (coupon_code) { const v=await growth.validateCoupon(db,oid,coupon_code,subtotal,phone);
     coupon=v; discount+=v.discount; }
@@ -304,11 +388,12 @@ async function createOrder(db,{branch_id,customer_name,customer_phone,customer_a
   const tracking=crypto.randomBytes(12).toString('hex');
   const ratingToken=crypto.randomBytes(9).toString('hex');
   const deliveryCode=String(crypto.randomInt(1000,10000));
-  const id=Number((await db.prepare(`INSERT INTO orders(org_id,branch_id,code,channel,customer_name,customer_phone,customer_address,note,status,total_sar,total_complete,tracking_token,delivery_code,created_by,created_at,updated_at,fulfillment,delivery_zone,delivery_fee,subtotal_sar,discount_sar,coupon_code,scheduled_slot,customer_id,loyalty_redeemed,rating_token)
-    VALUES(?,?,?,?,?,?,?,?, 'new',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+  const id=Number((await db.prepare(`INSERT INTO orders(org_id,branch_id,code,channel,customer_name,customer_phone,customer_address,note,status,total_sar,total_complete,tracking_token,delivery_code,created_by,created_at,updated_at,fulfillment,delivery_zone,delivery_fee,subtotal_sar,discount_sar,coupon_code,scheduled_slot,customer_id,loyalty_redeemed,rating_token,customer_neighborhood,customer_lat,customer_lng)
+    VALUES(?,?,?,?,?,?,?,?, 'new',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
     .run(oid,branch_id,code,channel,String(customer_name).trim(),phone,customer_address,note,
       total,complete?1:0,tracking,deliveryCode,created_by,now(),now(),fulfil,quote.zone,quote.fee,
-      complete?subtotal:null,discount,coupon?coupon.code:null,scheduled_slot||null,customer.id,loyaltyRedeemed,ratingToken)).lastInsertRowid);
+      complete?subtotal:null,discount,coupon?coupon.code:null,scheduled_slot||null,customer.id,loyaltyRedeemed,ratingToken,
+      String(customer_neighborhood||'').trim()||null,custLat,custLng)).lastInsertRowid);
   for (const {p,qty} of lines)
     await db.prepare('INSERT INTO order_items(order_id,product_id,product_name,unit,qty,unit_price) VALUES(?,?,?,?,?,?)')
       .run(id,p.id,p.name,p.unit,qty,p.reference_price);
@@ -317,6 +402,10 @@ async function createOrder(db,{branch_id,customer_name,customer_phone,customer_a
   if (customer_address) await growth.saveAddress(db,customer.id,customer_address,quote.zone,address_label||'المنزل');
   await db.prepare('INSERT INTO order_events(order_id,actor_id,actor_label,to_status,note,created_at) VALUES(?,?,?,?,?,?)')
     .run(id,created_by,channel==='store'?'العميل (المتجر)':'الإدارة','new',scheduled_slot?`فتحة ${scheduled_slot}`:null,now());
+  await delivery.notifyBranchStaff(db,{orgId:oid,branchId:branch_id,orderId:id,kind:'order_new',
+    title:`طلب جديد ${code} — ${branch.name_ar}`,
+    body:`${String(customer_name).trim()} · ${fulfil==='delivery'?'توصيل':'استلام'}${scheduled_slot?' · '+scheduled_slot.replace('T',' '):''}`,
+    dedupeBase:`order_new:${id}`});
   await audit(db,{orgId:oid,userId:created_by,action:'order.create',entity:`order:${id}`,details:{code,channel,branch_id,items:lines.length,fulfillment:fulfil,coupon:coupon?.code||null,slot:scheduled_slot||null}});
   const order=await getOrder(db,id);
   const freshCustomer=await db.prepare('SELECT points_balance FROM customers WHERE id=?').get(customer.id);
@@ -327,7 +416,7 @@ async function createOrder(db,{branch_id,customer_name,customer_phone,customer_a
 }
 async function getOrder(db,id) {
   const o=await db.prepare(`SELECT o.*,b.name_ar branch,u.name courier_name FROM orders o
-    JOIN branches b ON b.id=o.branch_id LEFT JOIN users u ON u.id=o.courier_id WHERE o.id=?`).get(id);
+    JOIN branches b ON b.id=o.branch_id LEFT JOIN users u ON u.id=o.courier_id LEFT JOIN courier_profiles cp ON cp.id=o.courier_profile_id WHERE o.id=?`).get(id);
   if(!o) return null;
   o.items=await db.prepare('SELECT * FROM order_items WHERE order_id=? ORDER BY id').all(id);
   o.events=await db.prepare('SELECT * FROM order_events WHERE order_id=? ORDER BY id').all(id);
@@ -335,17 +424,30 @@ async function getOrder(db,id) {
   delete o.tracking_token; delete o.delivery_code; delete o.rating_token;
   return o;
 }
-async function listOrders(db,user,{status=null}={}) {
+async function listOrders(db,user,{status=null,branch_id=null,q=null,date=null,channel=null,
+    fulfillment=null,courier_id=null,slot=null}={}) {
   if (user.role!=='courier') assertCan(user,'orders.read');
-  let rows;
-  if (user.role==='courier') {
-    rows=await db.prepare(`SELECT o.id FROM orders o WHERE o.org_id=? AND o.courier_id=? ${status?'AND o.status=?':''} ORDER BY o.id DESC LIMIT 100`)
-      .all(user.org_id,user.id,...(status?[status]:[]));
-  } else {
-    const ids=await allowedBranchIds(db,user);
-    rows=await db.prepare(`SELECT o.id FROM orders o WHERE o.org_id=? AND o.branch_id IN (${ids.map(()=>'?').join(',')})
-      ${status?'AND o.status=?':''} ORDER BY o.id DESC LIMIT 100`).all(user.org_id,...ids,...(status?[status]:[]));
+  const where=['o.org_id=?'], params=[user.org_id];
+  if (user.role==='courier') { where.push('o.courier_id=?'); params.push(user.id); }
+  else {
+    let ids=await allowedBranchIds(db,user);
+    if (branch_id) { await assertBranchAccess(db,user,branch_id); ids=[Number(branch_id)]; }
+    where.push(`o.branch_id IN (${ids.map(()=>'?').join(',')})`); params.push(...ids);
   }
+  if (status) { where.push('o.status=?'); params.push(status); }
+  if (channel) { where.push('o.channel=?'); params.push(channel); }
+  if (fulfillment) { where.push('o.fulfillment=?'); params.push(fulfillment); }
+  if (courier_id) { where.push('o.courier_id=?'); params.push(Number(courier_id)); }
+  if (slot) { where.push('o.scheduled_slot=?'); params.push(slot); }
+  if (date) { where.push('(substr(o.created_at,1,10)=? OR substr(o.scheduled_slot,1,10)=?)');
+    params.push(date,date); }
+  if (q) { const like='%'+String(q).trim()+'%';
+    where.push('(o.code LIKE ? OR o.customer_phone LIKE ? OR o.customer_name LIKE ? OR o.customer_neighborhood LIKE ?)');
+    params.push(like,like,like,like); }
+  const rows=await db.prepare(`SELECT o.id FROM orders o WHERE ${where.join(' AND ')}
+    ORDER BY CASE o.status WHEN 'new' THEN 0 WHEN 'confirmed' THEN 1 WHEN 'preparing' THEN 2
+      WHEN 'ready' THEN 3 WHEN 'out_for_delivery' THEN 4 ELSE 5 END,
+      COALESCE(o.scheduled_slot,o.created_at),o.id DESC LIMIT 200`).all(...params);
   const out=[]; for (const r of rows) out.push(await getOrder(db,r.id)); return out;
 }
 async function transitionOrder(db,user,id,{status,courier_id=null,delivery_code=null,note=null,proof_photo=null}={}) {
@@ -358,17 +460,34 @@ async function transitionOrder(db,user,id,{status,courier_id=null,delivery_code=
   if (!(ORDER_FLOW[o.status]||[]).includes(status))
     throw err(`لا يمكن نقل الطلب من «${ORDER_STATUS_AR[o.status]}» إلى «${ORDER_STATUS_AR[status]||status}»`);
   let courierId=o.courier_id;
-  if (status==='out_for_delivery') {
+  if (status==='out_for_delivery' && !courier_id && !o.courier_id && !o.courier_profile_id && user.role!=='courier')
+    throw err('أسند الطلب إلى مندوب قبل خروجه للتوصيل');
+  if (status==='out_for_delivery' && (courier_id||o.courier_id||user.role==='courier')) {
     courierId=Number(courier_id||o.courier_id||(user.role==='courier'?user.id:0));
     if(!courierId) throw err('أسند الطلب إلى مندوب قبل خروجه للتوصيل');
-    const c=await db.prepare("SELECT id FROM users WHERE id=? AND org_id=? AND role='courier'").get(courierId,user.org_id);
+    const c=(await delivery.courierRows(db,user)).find(x=>x.id===courierId);
     if(!c) throw err('مندوب غير معروف');
+    if(!c.active) throw err('حساب المندوب موقوف');
+    if(c.courier_status==='unavailable') throw err('المندوب غير متاح حالياً');
+    if(c.branches.length&&!c.branches.some(b=>b.id===o.branch_id)) throw err('المندوب غير مرتبط بفرع هذا الطلب');
+    if(c.id!==o.courier_id&&c.capacity_left<=0) throw err(`بلغ المندوب حد الطلبات المتزامنة (${c.courier_max_active})`);
   }
   if (status==='delivered' && o.courier_id && user.role==='courier'
       && String(delivery_code||'')!==o.delivery_code && !proof_photo)
     throw err('أكّد التسليم برمز العميل أو صورة تسليم');
-  await db.prepare('UPDATE orders SET status=?,courier_id=?,updated_at=?,delivered_at=? WHERE id=?')
-    .run(status,courierId,now(),status==='delivered'?now():o.delivered_at,id);
+  await db.prepare(`UPDATE orders SET status=?,courier_id=?,updated_at=?,delivered_at=?,
+      assigned_at=CASE WHEN ? IS NOT NULL AND (?<>courier_id OR assigned_at IS NULL) THEN ? ELSE assigned_at END,
+      picked_up_at=CASE WHEN ?='out_for_delivery' THEN ? ELSE picked_up_at END,
+      rejection_reason=CASE WHEN ?='cancelled' THEN ? ELSE rejection_reason END WHERE id=?`)
+    .run(status,courierId,now(),status==='delivered'?now():o.delivered_at,
+      courierId,courierId,now(),status,now(),status,note||null,id);
+  if (status==='out_for_delivery'&&courierId)
+    await db.prepare("UPDATE users SET courier_status='busy' WHERE id=? AND courier_status='available'").run(courierId);
+  if (status==='delivered'&&courierId) {
+    const left=Number((await db.prepare(`SELECT COUNT(*) n FROM orders WHERE courier_id=?
+      AND status IN ('ready','out_for_delivery')`).get(courierId)).n);
+    if (!left) await db.prepare("UPDATE users SET courier_status='available' WHERE id=? AND courier_status='busy'").run(courierId);
+  }
   if (status==='delivered' && proof_photo)
     await growth.saveDeliveryProof(db,id,courierId||user.id,proof_photo);
   if (status==='delivered' && o.customer_id && !o.loyalty_earned) {
@@ -386,6 +505,14 @@ async function transitionOrder(db,user,id,{status,courier_id=null,delivery_code=
   }
   await db.prepare('INSERT INTO order_events(order_id,actor_id,actor_label,from_status,to_status,note,created_at) VALUES(?,?,?,?,?,?,?)')
     .run(id,user.id,user.name,o.status,status,note,now());
+  if (status==='ready'&&courierId)
+    await delivery.notify(db,{orgId:user.org_id,userId:courierId,branchId:o.branch_id,orderId:id,
+      kind:'order_ready',title:`طلب ${o.code} جاهز للاستلام من الفرع`,
+      body:o.customer_neighborhood||o.customer_address||null,dedupe:`order_ready:${id}:${courierId}`});
+  if (['out_for_delivery','delivered','cancelled'].includes(status))
+    await delivery.notifyBranchStaff(db,{orgId:user.org_id,branchId:o.branch_id,orderId:id,
+      kind:'order_'+status,title:`طلب ${o.code}: ${ORDER_STATUS_AR[status]}`,
+      body:note||null,dedupeBase:`order_status:${id}:${status}:${Date.now()}`});
   await audit(db,{orgId:user.org_id,userId:user.id,action:'order.transition',entity:`order:${id}`,details:{code:o.code,from:o.status,to:status,courier_id:courierId}});
   return getOrder(db,id);
 }
@@ -394,11 +521,16 @@ async function trackOrder(db,code,token) {
   if(!o) throw err('طلب غير موجود أو رابط تتبع غير صالح','NOT_FOUND');
   const full=await getOrder(db,o.id);
   const raw=await db.prepare('SELECT delivery_code,rating_token FROM orders WHERE id=?').get(o.id);
+  const settings=await getSettings(db,full.org_id);
+  const courierLocation=await delivery.customerCourierLocation(db,full,settings);
   return { code:full.code,status:full.status,status_ar:full.status_ar,branch:full.branch,items:full.items,
     total_sar:full.total_sar,total_complete:full.total_complete,payment_status:full.payment_status,
     delivery_code:raw.delivery_code,fulfillment:full.fulfillment,delivery_zone:full.delivery_zone,
     delivery_fee:full.delivery_fee,subtotal_sar:full.subtotal_sar,discount_sar:full.discount_sar,
     coupon_code:full.coupon_code,scheduled_slot:full.scheduled_slot,
+    courier_location:courierLocation,
+    courier_whatsapp_link:await delivery.customerCourierWhatsapp(db,full,settings),
+    customer_neighborhood:full.customer_neighborhood||null,
     rating_link:full.status==='delivered'?`/store?rate=${full.code}&token=${raw.rating_token}`:null,
     events:full.events.map(e=>({to_status:e.to_status,status_ar:ORDER_STATUS_AR[e.to_status],created_at:e.created_at})) };
 }
@@ -479,7 +611,7 @@ async function scanLookup(db,user,code){
   throw err('رمز غير معروف؛ أدخله يدوياً أو اربط باركود المنتج من إدارة المنتجات','NOT_FOUND');
 }
 
-module.exports={ ORDER_STATUS_AR,raiseAlert,getSettings,setSettings,checkAlerts,listAlerts,ackAlert,
+module.exports={ ORDER_STATUS_AR,raiseAlert,getSettings,setSettings,checkAlerts,listAlerts,ackAlert,branchAvailability,branchHours,assertWorkHours,
   forecastV2,saveForecastDecision,weeklyComparison,todayNow,createCourier,listCouriers,
   storeCatalog,createOrder,getOrder,listOrders,transitionOrder,trackOrder,
   orgId,growth,waLink,orderSummaryText,whatsappOrderLink,whatsappStatus,whatsappSend,

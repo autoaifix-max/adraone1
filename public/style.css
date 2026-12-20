@@ -85,3 +85,11 @@ html[data-theme="light"] .pos-item{background:#f8fafc}
 @media(max-width:640px){.apps-grid{grid-template-columns:repeat(3,1fr);gap:8px}
   .app-icon{width:60px;height:60px;border-radius:17px}.app-icon svg{width:32px;height:32px}
   .app-sub{display:none}.app-tile{min-height:104px}.topbar .store-link{display:none}}
+
+/* Courier map + order operations */
+.map-box{height:420px;border-radius:14px;overflow:hidden;border:1px solid var(--line);background:#e5e7eb;color:#111}
+.map-pin{background:#0284c7;color:#fff;border:2px solid #fff;border-radius:999px;min-width:34px;height:34px;display:grid;place-items:center;font-weight:800;box-shadow:0 2px 8px #0008;padding:0 6px}
+.map-pin.branch{background:#059669}.map-pin.order{background:#d97706}.map-pin.stale{background:#dc2626}
+.ops-actions{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}.ops-actions button,.ops-actions a button{min-height:42px;padding:8px 11px}
+.notif{border-inline-start:5px solid #0284c7}.courier-card{align-items:start}
+@media(max-width:640px){.map-box{height:340px}.line{grid-template-columns:1fr}.ops-actions{justify-content:flex-start}}

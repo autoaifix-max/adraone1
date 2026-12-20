@@ -18,6 +18,7 @@ const growth = require('./growth');
 const smart = require('./smart');
 const apps = require('./apps');
 const ai = require('./ai');
+const delivery = require('./delivery');
 const { toCsv, toXlsx, toCsvRows, toXlsxRows } = require('./exporter');
 const { backupDb, verifyBackup, POSTGRES_BACKUP_MSG } = require('./backup');
 const { createLoginLimiter } = require('./ratelimit');
@@ -31,7 +32,7 @@ function securityHeaders(env = process.env) {
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'DENY',
     'Referrer-Policy': 'no-referrer',
-    'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+    'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
     'Permissions-Policy': 'camera=(self), geolocation=(), payment=()',
   };
   if (isProduction(env)) h['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains';
@@ -182,8 +183,9 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
       if (url.pathname.startsWith('/api/')) {
         const user = await authed(req); if (!user) return send(res, 401, { error: 'يلزم تسجيل الدخول' }, undefined, {}, env);
         // Courier isolation: own assigned orders only.
-        if (user.role === 'courier' && !['/api/me','/api/logout','/api/orders','/api/scan','/api/courier/board','/api/smart/route'].includes(url.pathname)
-            && !/^\/api\/orders\/\d+\/transition$/.test(url.pathname))
+        if (user.role === 'courier' && !['/api/me','/api/logout','/api/orders','/api/scan','/api/courier/board','/api/smart/route','/api/notifications','/api/courier/status','/api/courier/location','/api/couriers/performance'].includes(url.pathname)
+            && !/^\/api\/orders\/\d+\/(transition|fail-delivery|print)$/.test(url.pathname)
+            && !/^\/api\/notifications\/\d+\/ack$/.test(url.pathname))
           return send(res, 403, { error: 'حساب المندوب يصل إلى طلباته المسندة فقط' }, undefined, {}, env);
         // Fine-grained roles: accountant is read-only; order receiver is orders-scoped.
         if (user.role === 'accountant_readonly' && req.method !== 'GET'
@@ -193,8 +195,10 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
             && !['/api/me','/api/logout','/api/orders','/api/couriers','/api/alerts','/api/settings',
                  '/api/scan','/api/feedback','/api/stockout','/api/products','/api/smart/overview',
                  '/api/home','/api/pos/sales','/api/warehouse','/api/factory-orders',
-                 '/api/smart/assignment','/api/smart/proposals','/api/smart/churn','/api/smart/route','/api/chat','/api/ai/status','/api/ai/summary','/api/ai/search'].includes(url.pathname)
-            && !/^\/api\/orders\/\d+\/transition$/.test(url.pathname)
+                 '/api/smart/assignment','/api/smart/proposals','/api/smart/churn','/api/smart/route','/api/chat','/api/ai/status','/api/ai/summary','/api/ai/search','/api/notifications','/api/couriers/map','/api/couriers/performance'].includes(url.pathname)
+            && !/^\/api\/orders\/\d+\/(transition|assign|assignment-suggestion|fail-delivery|print)$/.test(url.pathname)
+            && !/^\/api\/couriers\/\d+$/.test(url.pathname)
+            && !/^\/api\/notifications\/\d+\/ack$/.test(url.pathname)
             && !/^\/api\/alerts\/\d+\/ack$/.test(url.pathname))
           return send(res, 403, { error: 'مستلم الطلبات يصل إلى الطلبات وما يتصل بها فقط' }, undefined, {}, env);
         if (user.role === 'order_receiver' && url.pathname === '/api/settings' && req.method !== 'GET')
@@ -308,8 +312,51 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
           return send(res, 200, { rows: await ops.listCouriers(db, user) }, undefined, {}, env);
         if (url.pathname === '/api/couriers' && req.method === 'POST')
           return send(res, 201, await ops.createCourier(db, user, await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/couriers/map' && req.method === 'GET')
+          return send(res, 200, await delivery.courierMap(db, user, await ops.getSettings(db, user.org_id)), undefined, {}, env);
+        if (url.pathname === '/api/couriers/performance' && req.method === 'GET')
+          return send(res, 200, await delivery.courierPerformance(db, user, { date:q.date||mv.today() }), undefined, {}, env);
+        const courierM = url.pathname.match(/^\/api\/couriers\/(\d+)$/);
+        if (courierM && req.method === 'PUT')
+          return send(res, 200, await delivery.updateCourier(db, user, Number(courierM[1]), await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/courier/status' && req.method === 'POST') {
+          const body=await json(req);
+          return send(res, 200, await delivery.setOwnCourierStatus(db, user, body.status), undefined, {}, env);
+        }
+        if (url.pathname === '/api/courier/location' && req.method === 'POST')
+          return send(res, 200, await delivery.updateCourierLocation(db, user, await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/notifications' && req.method === 'GET') {
+          const settings=await ops.getSettings(db,user.org_id);
+          await delivery.checkLateOrders(db,user,{lateMinutes:Number(settings.order_late_minutes||60)});
+          return send(res, 200, await delivery.listNotifications(db,user,{status:q.status===undefined?'open':(q.status||null)}), undefined, {}, env);
+        }
+        const notifM = url.pathname.match(/^\/api\/notifications\/(\d+)\/ack$/);
+        if (notifM && req.method === 'POST')
+          return send(res, 200, await delivery.ackNotification(db,user,Number(notifM[1])), undefined, {}, env);
+        if (url.pathname === '/api/courier-profiles' && req.method === 'GET')
+          return send(res, 200, await delivery.profileRows(db,user), undefined, {}, env);
+        if (url.pathname === '/api/courier-profiles' && req.method === 'POST')
+          return send(res, 201, await delivery.createCourierProfile(db,user,await json(req)), undefined, {}, env);
+        const profM = url.pathname.match(/^\/api\/courier-profiles\/(\d+)$/);
+        if (profM && req.method === 'PUT')
+          return send(res, 200, await delivery.updateCourierProfile(db,user,Number(profM[1]),await json(req)), undefined, {}, env);
+        const assignM = url.pathname.match(/^\/api\/orders\/(\d+)\/(assign|assignment-suggestion|fail-delivery|print)$/);
+        if (assignM && assignM[2]==='assignment-suggestion' && req.method==='GET')
+          return send(res, 200, await delivery.assignmentSuggestion(db,user,Number(assignM[1])), undefined, {}, env);
+        if (assignM && assignM[2]==='assign' && req.method==='POST') {
+          const body=await json(req);
+          return send(res, 200, await delivery.assignCourier(db,user,Number(assignM[1]),body.courier_profile_id?{courier_profile_id:body.courier_profile_id}:body.courier_id,{note:body.note||null}), undefined, {}, env);
+        }
+        if (assignM && assignM[2]==='fail-delivery' && req.method==='POST') {
+          const body=await json(req);
+          return send(res, 200, await delivery.failDelivery(db,user,Number(assignM[1]),body.reason), undefined, {}, env);
+        }
+        if (assignM && assignM[2]==='print' && req.method==='GET') {
+          const printed=await delivery.printOrder(db,user,Number(assignM[1]));
+          return send(res, 200, printed.html, 'text/html; charset=utf-8', {}, env);
+        }
         if (url.pathname === '/api/orders' && req.method === 'GET')
-          return send(res, 200, { rows: await ops.listOrders(db, user, { status: q.status || null }) }, undefined, {}, env);
+          return send(res, 200, { rows: await ops.listOrders(db, user, { status:q.status||null,branch_id:q.branch_id?Number(q.branch_id):null,q:q.q||null,date:q.date||null,channel:q.channel||null,fulfillment:q.fulfillment||null,courier_id:q.courier_id?Number(q.courier_id):null,slot:q.slot||null }) }, undefined, {}, env);
         if (url.pathname === '/api/orders' && req.method === 'POST') {
           if (['courier','accountant_readonly'].includes(user.role)) return send(res, 403, { error: 'إنشاء الطلبات للإدارة ومشرفي الفروع ومستلمي الطلبات والمتجر' }, undefined, {}, env);
           const body = await json(req);

@@ -301,10 +301,10 @@ async function courierBoard(db, user) {
   const rows = user.role==='courier'
     ? await db.prepare(`SELECT o.*,b.name_ar branch FROM orders o JOIN branches b ON b.id=o.branch_id
         WHERE o.org_id=? AND o.courier_id=? AND o.status IN ('ready','out_for_delivery')
-        ORDER BY COALESCE(o.scheduled_slot,o.created_at),o.id`).all(user.org_id,user.id)
+        ORDER BY COALESCE(o.scheduled_slot,o.created_at),COALESCE(o.customer_neighborhood,o.delivery_zone,''),o.id`).all(user.org_id,user.id)
     : await db.prepare(`SELECT o.*,b.name_ar branch,u.name courier_name FROM orders o JOIN branches b ON b.id=o.branch_id
         LEFT JOIN users u ON u.id=o.courier_id WHERE o.org_id=? AND o.courier_id IS NOT NULL
-        AND o.status IN ('ready','out_for_delivery') ORDER BY COALESCE(o.scheduled_slot,o.created_at),o.id`).all(user.org_id);
+        AND o.status IN ('ready','out_for_delivery') ORDER BY COALESCE(o.scheduled_slot,o.created_at),COALESCE(o.customer_neighborhood,o.delivery_zone,''),o.id`).all(user.org_id);
   const out=[];
   for (const o of rows) {
     const items = await db.prepare('SELECT product_name,unit,qty FROM order_items WHERE order_id=?').all(o.id);
@@ -312,9 +312,10 @@ async function courierBoard(db, user) {
     delete o.tracking_token; delete o.delivery_code; delete o.rating_token;
     out.push({ ...o, items, proof:proof||null,
       customer_whatsapp:`https://wa.me/${normalizePhone(o.customer_phone)}?text=${encodeURIComponent('طلب درة العنب '+o.code+' في الطريق إليك')}`,
+      customer_call_link:'tel:'+normalizePhone(o.customer_phone),
       maps_link:o.customer_address?`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(o.customer_address+' عنيزة')}`:null });
   }
-  return { orders:out, note:'مرتبة بفتحة الاستلام ثم الأقدم؛ التأكيد برمز العميل أو صورة تسليم' };
+  return { orders:out, note:'طلبات اليوم النشطة مرتبة بالفتحة ثم الحي؛ التأكيد برمز العميل أو صورة تسليم' };
 }
 async function saveDeliveryProof(db, orderId, courierId, { filename, mime, data_base64 }={}) {
   if (!/^image\/(png|jpeg|webp)$/.test(mime||'')) throw err('صورة التسليم PNG أو JPEG أو WebP');
