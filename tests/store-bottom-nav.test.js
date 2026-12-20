@@ -85,7 +85,7 @@ test('bottom nav: JS badge/total, WhatsApp wiring, active tracking', () => {
   assert.ok(js.includes('IntersectionObserver') && js.includes('setActiveNav(sectionNav[e.target.id])'),
     'active state follows scroll position');
   assert.ok(js.includes("el.setAttribute('aria-current','page')"), 'aria-current maintained');
-  assert.ok(html.includes('store.css?v=nav1') && html.includes('store.js?v=nav1'),
+  assert.ok(html.includes('store.css?v=compact1') && html.includes('store.js?v=compact1'),
     'cache-busted assets for the new bar');
-  assert.match(pub('sw.js'), /adra-v10/, 'service worker cache bumped');
+  assert.match(pub('sw.js'), /adra-v11/, 'service worker cache bumped');
 });

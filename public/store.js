@@ -100,14 +100,14 @@ function artFor(p){
 function availInfo(p){
   const a=p.availability?.[$('stBranch').value];
   if(a?.known) return a.remaining_est>0
-    ?{cls:'ok',text:`متوفر تقديرياً: ${fmt(a.remaining_est)} ${p.unit}`,out:false}
-    :{cls:'out',text:'نفد تقديرياً في هذا الفرع',out:true};
-  return {cls:'ask',text:'المتاح يُؤكد عند تأكيد الطلب',out:false};
+    ?{cls:'ok',text:`متوفر: ${fmt(a.remaining_est)} ${p.unit}`,out:false}
+    :{cls:'out',text:'نفد في الفرع',out:true};
+  return {cls:'ask',text:'يُؤكد عند الطلب',out:false};
 }
 function stepperHtml(p){
   const qty=cart.get(p.id)||0; const min=p.min_qty||1;
   if(!qty) return `<button type="button" class="add-btn" onclick="stepQty(${p.id},1)"
-    aria-label="أضف ${esc(p.name)} إلى السلة">أضف إلى السلة${min>1?` (يبدأ بـ${min})`:''}</button>`;
+    aria-label="أضف ${esc(p.name)} إلى السلة${min>1?`، يبدأ بـ${min}`:''}">إضافة للسلة</button>`;
   const quick=p.unit==='حبة'&&p.price_known&&p.price<=2
     ?`<div class="quick-row">${[10,20].map(n=>`<button type="button" onclick="addQty(${p.id},${n})" aria-label="أضف ${n} من ${esc(p.name)}">+${n}</button>`).join('')}</div>`:'';
   return `<div class="stepper">
@@ -127,8 +127,8 @@ function cardHtml(p,featured=false){
     <span class="p-meta">${esc(p.category)} · الوحدة: ${esc(p.unit)}${p.min_qty>1?` · حد أدنى ${p.min_qty}`:''}${p.notes?' · '+esc(p.notes):''}</span>
     ${p.price_known?`<span class="p-price">${fmt(p.price)} ر.س <small>/ ${esc(p.unit)}</small></span>`
       :'<span class="p-price"><small>السعر يُؤكد عند تأكيد الطلب</small></span>'}
-    <span class="p-avail ${a.cls}">${a.out?'⛔':a.cls==='ok'?'✅':'🕐'} ${esc(a.text)}</span>
-    <div class="p-actions">${a.out?'<button type="button" class="add-btn" disabled>غير متوفر في هذا الفرع</button>':stepperHtml(p)}</div>
+    <span class="p-avail ${a.cls}">${esc(a.text)}</span>
+    <div class="p-actions">${a.out?'<button type="button" class="add-btn" disabled>غير متوفر</button>':stepperHtml(p)}</div>
     </div></article>`;
 }
 function renderFeatured(){
@@ -278,7 +278,7 @@ async function load(){
   catalog=await api('/api/store/catalog'+(STORE_SLUG?'?restaurant='+STORE_SLUG:''));
   if(catalog.restaurant?.name){ document.title='متجر '+catalog.restaurant.name;
     $('storeTitle').textContent=catalog.restaurant.name; }
-  $('storeNote').textContent='الأسعار المعروضة من قائمة المطعم المعتمدة؛ اضغط «أضف إلى السلة» ثم عدّل الكمية.';
+  $('storeNote').textContent='الأسعار المعروضة من قائمة المطعم المعتمدة؛ اضغط «إضافة للسلة» ثم عدّل الكمية.';
   $('stBranch').innerHTML=catalog.branches.map(b=>
     `<option value="${b.id}">${esc(b.name_ar)} — ${esc(b.city)} (${esc(b.open||'')}–${esc(b.close||'')})</option>`).join('');
   if(catalog.delivery?.near_free){

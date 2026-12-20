@@ -108,8 +108,8 @@ test('mobile: layout maths fits iPhone/Android widths without overflow', () => {
   // iPhone SE/mini 320-375, iPhone 14/15/16 390-393, Plus/Max 412-430,
   // common Android 360-412, iPad portrait 768 (wider grid, still fits).
   for (const w of [320, 360, 375, 390, 393, 412, 430]) assert.ok(fits(w), `fits ${w}px`);
-  assert.match(css, /\.featured-grid\{grid-template-columns:1fr\}/,
-    'featured boxes single column on phones');
+  assert.match(css, /\.featured-grid\{grid-template-columns:repeat\(2,1fr\);gap:8px\}/,
+    'featured boxes balanced 2-across on phones (compact batch)');
   assert.match(css, /\.cart-line\{grid-template-columns:1fr/,
     'cart line stacks instead of squeezing the stepper');
   assert.match(css, /\.search-box\{flex:1 1 100%;min-width:0\}/);
@@ -131,7 +131,7 @@ test('mobile: iOS install guidance, call/maps links, geolocation errors', () => 
 
 test('mobile: service worker updates never mask a new store deploy', () => {
   const sw = pub('sw.js'), js = pub('store.js');
-  assert.match(sw, /adra-v10/);
+  assert.match(sw, /adra-v11/);
   assert.ok(sw.includes("fetch(e.request, { cache: 'no-cache' })"),
     'pages/JS/CSS revalidate network-first');
   assert.ok(sw.includes('Promise.allSettled'), 'install tolerates one slow asset');

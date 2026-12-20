@@ -269,3 +269,72 @@ section.card,details.card{scroll-margin-top:12px;scroll-margin-bottom:calc(var(-
   .bottom-nav-item svg{width:21px;height:21px}
   .nav-badge{top:2px}
 }
+
+/* ---- Compact product cards (2026-12-20) ----
+   Abu Mane': bottom nav fits, but item cards were too wide/tall and
+   browsing meant endless scrolling. Phones now get a dense 3-column
+   grid (2 columns under 360px), featured boxes sit 2-across instead
+   of one full-width card, art shrinks to ~50px, and type/padding
+   compress — while every tap target stays >=48px and price, unit,
+   minimum and availability stay readable. The bottom nav is
+   untouched. In-cart quantity keeps 48px +/- buttons with the qty
+   field as a centred pill between them, so 3 columns fit 360px. */
+@media(max-width:640px){
+  .store-hero{padding-bottom:16px}
+  .store-hero h1{font-size:30px}
+  .hero-sub{font-size:15px;margin-bottom:10px}
+  .hero-chips{gap:6px;margin-bottom:10px}
+  .hero-chip{padding:5px 10px;font-size:13px}
+  .store-main{padding-inline-start:calc(6px + env(safe-area-inset-left));
+    padding-inline-end:calc(6px + env(safe-area-inset-right))}
+  #catalogSection,#featuredSection{padding:10px 8px}
+  .section-head h2{font-size:20px;margin:0 0 2px}
+  .section-head .hint{font-size:13px;margin:2px 0}
+  .toolbar{gap:6px;margin:6px 0}
+  .search-box input{padding:10px 0}
+  .cat-chips{padding:4px 2px 8px;gap:6px}
+  .cat-chip{padding:8px 14px;font-size:15px}
+  #catalogCount{margin:2px 0 6px;font-size:13px}
+  .product-grid{grid-template-columns:repeat(3,1fr);gap:6px}
+  .featured-grid{grid-template-columns:repeat(2,1fr);gap:8px}
+  .p-card{border-radius:14px}
+  .p-art{height:50px}
+  .p-art svg{width:82px;height:50px}
+  .p-art .art-tag{font-size:9px;padding:1px 6px;bottom:4px;inset-inline-start:5px}
+  .p-badge{top:4px;inset-inline-start:4px;font-size:10.5px;padding:2px 7px}
+  .p-body{padding:6px 3px 7px;gap:2px}
+  .p-body h3{font-size:13.5px;line-height:1.25;display:-webkit-box;
+    -webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .p-meta{font-size:11px;line-height:1.3;display:-webkit-box;
+    -webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .p-price{font-size:16px;line-height:1.2}
+  .p-price small{font-size:10.5px}
+  .p-avail{font-size:11px;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .p-actions{padding-top:3px}
+  .add-btn{min-height:48px;font-size:13.5px;padding:6px 2px;border-radius:11px;line-height:1.2}
+  .product-grid .stepper{position:relative;justify-content:space-between;gap:0}
+  .product-grid .stepper button{width:48px;height:48px;font-size:22px;border-radius:11px}
+  .product-grid .stepper input{position:absolute;left:50%;top:50%;
+    transform:translate(-50%,-50%);width:38px;height:38px;min-height:38px;
+    padding:0;font-size:16px;border-radius:999px;background:#fff;
+    border:1.5px solid #d6cdb4;z-index:1}
+  .quick-row{gap:4px;margin-top:6px}
+  .quick-row button{min-height:48px;font-size:14px;border-radius:11px;padding:6px 2px}
+  /* Featured boxes: balanced 2-across, slightly larger than grid cards. */
+  .featured-grid .p-art{height:62px}
+  .featured-grid .p-art svg{width:104px;height:62px}
+  .featured-grid .p-body{padding:8px 8px 9px}
+  .featured-grid .p-body h3{font-size:15px}
+  .featured-grid .p-price{font-size:18px}
+  .featured-grid .add-btn{font-size:15px}
+  .featured-grid .stepper{gap:6px}
+  .featured-grid .stepper button{width:48px;height:48px;font-size:22px}
+  .featured-grid .stepper input{min-width:0;width:100%;padding:8px 2px;font-size:16px}
+}
+@media(max-width:359px){
+  .product-grid{grid-template-columns:repeat(2,1fr);gap:6px}
+  .p-art{height:58px}.p-art svg{width:96px;height:58px}
+  .p-body h3{font-size:14.5px}
+  .p-price{font-size:17px}
+  .add-btn{font-size:14.5px}
+}
