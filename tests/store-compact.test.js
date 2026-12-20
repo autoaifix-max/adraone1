@@ -102,8 +102,8 @@ test('compact: visible items per phone screen roughly double (box model)', () =>
 
 test('compact: cache-busted assets, bottom nav untouched', () => {
   const html = pub('store.html'), css = pub('store.css');
-  assert.ok(html.includes('store.css?v=compact1') && html.includes('store.js?v=compact1'));
-  assert.match(pub('sw.js'), /adra-v11/, 'service worker cache bumped');
+  assert.ok(html.includes('store.css?v=compact2') && html.includes('store.js?v=compact2'));
+  assert.match(pub('sw.js'), /adra-v12/, 'service worker cache bumped');
   // The nav Abu Mane' approved keeps its exact geometry.
   assert.match(css, /\.store-body\{--nav-h:64px;padding-bottom:calc\(var\(--nav-h\) \+ 22px/);
   assert.match(css, /\.bottom-nav-item\{position:relative;flex:1 1 0;min-width:0;min-height:var\(--nav-h\)/);

@@ -124,8 +124,8 @@ function cardHtml(p,featured=false){
     <div class="p-art">${artFor(p)}${badge?`<span class="p-badge">${badge}</span>`:''}
     <span class="art-tag">رسم توضيحي</span></div>
     <div class="p-body"><h3>${esc(p.name)}</h3>
-    <span class="p-meta">${esc(p.category)} · الوحدة: ${esc(p.unit)}${p.min_qty>1?` · حد أدنى ${p.min_qty}`:''}${p.notes?' · '+esc(p.notes):''}</span>
-    ${p.price_known?`<span class="p-price">${fmt(p.price)} ر.س <small>/ ${esc(p.unit)}</small></span>`
+    ${p.min_qty>1||p.notes?`<span class="p-meta">${p.min_qty>1?`حد أدنى ${p.min_qty} ${esc(p.unit)}`:''}${p.min_qty>1&&p.notes?' · ':''}${p.notes?esc(p.notes):''}</span>`:''}
+    ${p.price_known?`<span class="p-price">${fmt(p.price)} ر.س <small>/ ${esc(p.unit)}${p.min_qty>1?` · حد ${p.min_qty}`:''}</small></span>`
       :'<span class="p-price"><small>السعر يُؤكد عند تأكيد الطلب</small></span>'}
     <span class="p-avail ${a.cls}">${esc(a.text)}</span>
     <div class="p-actions">${a.out?'<button type="button" class="add-btn" disabled>غير متوفر</button>':stepperHtml(p)}</div>
@@ -556,6 +556,19 @@ if('IntersectionObserver' in window){
       setActiveNav(sectionNav[e.target.id]);
   },{rootMargin:'-30% 0px -55% 0px'});
   for(const id of Object.keys(sectionNav)){ const el=$(id); if(el) navObserver.observe(el); }
+  /* While checkout is on screen the fixed nav collapses to an icon
+   * strip so it never covers the steps/form; cart stays reachable
+   * via the collapsed nav and the sticky cart bar. */
+  const checkoutEl=$('checkoutSection');
+  if(checkoutEl){
+    const checkoutObserver=new IntersectionObserver(entries=>{
+      for(const e of entries)
+        document.body.classList.toggle('checkout-active',e.isIntersecting);
+    },{rootMargin:'-18% 0px -30% 0px'});
+    checkoutObserver.observe(checkoutEl);
+    checkoutEl.addEventListener('focusin',()=>
+      document.body.classList.add('checkout-active'));
+  }
 }
 load().catch(e=>{ $('catalog').textContent='تعذر تحميل الكتالوج: '+e.message; });
 if('serviceWorker' in navigator){

@@ -131,7 +131,7 @@ test('mobile: iOS install guidance, call/maps links, geolocation errors', () => 
 
 test('mobile: service worker updates never mask a new store deploy', () => {
   const sw = pub('sw.js'), js = pub('store.js');
-  assert.match(sw, /adra-v11/);
+  assert.match(sw, /adra-v12/);
   assert.ok(sw.includes("fetch(e.request, { cache: 'no-cache' })"),
     'pages/JS/CSS revalidate network-first');
   assert.ok(sw.includes('Promise.allSettled'), 'install tolerates one slow asset');

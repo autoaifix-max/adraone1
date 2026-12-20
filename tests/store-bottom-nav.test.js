@@ -10,7 +10,7 @@ const pub = f => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8'
 
 test('bottom nav: six Arabic destinations with icons and cart badge', () => {
   const html = pub('store.html');
-  assert.match(html, /<nav id="bottomNav" class="bottom-nav" aria-label="تنقل المتجر السفلي">/);
+  assert.match(html, /<nav id="storeBottomNav" class="bottom-nav" aria-label="تنقل المتجر السفلي">/);
   for (const [key, label] of [['products', 'المنتجات'], ['boxes', 'البوكسات'],
     ['cart', 'السلة'], ['track', 'تتبع الطلب'], ['account', 'حسابي'], ['whatsapp', 'واتساب']]) {
     assert.ok(html.includes(`data-nav="${key}"`), key + ' destination');
@@ -85,7 +85,7 @@ test('bottom nav: JS badge/total, WhatsApp wiring, active tracking', () => {
   assert.ok(js.includes('IntersectionObserver') && js.includes('setActiveNav(sectionNav[e.target.id])'),
     'active state follows scroll position');
   assert.ok(js.includes("el.setAttribute('aria-current','page')"), 'aria-current maintained');
-  assert.ok(html.includes('store.css?v=compact1') && html.includes('store.js?v=compact1'),
+  assert.ok(html.includes('store.css?v=compact2') && html.includes('store.js?v=compact2'),
     'cache-busted assets for the new bar');
-  assert.match(pub('sw.js'), /adra-v11/, 'service worker cache bumped');
+  assert.match(pub('sw.js'), /adra-v12/, 'service worker cache bumped');
 });

@@ -338,3 +338,64 @@ section.card,details.card{scroll-margin-top:12px;scroll-margin-bottom:calc(var(-
   .p-price{font-size:17px}
   .add-btn{font-size:14.5px}
 }
+
+/* ---- Compact2: screenshot-driven fix (2026-12-20) ----
+   Abu Mane' phone screenshot (720x1640 physical, ~360 CSS px): cards
+   still looked huge (big art, repeated unit line, tall add button)
+   and the fixed nav covered checkout. Root cause for the dark,
+   truncated-looking nav: the store nav reused the admin shell id
+   #bottomNav, so style.css admin rules (dark card background) won
+   over the store class rules by ID specificity. The store nav id is
+   now #storeBottomNav and pinned full-width here. Cards drop to
+   ~148px: 34px art, no unit/meta line and no art tag on phones
+   (the illustrative-art note stays under the grid), availability as
+   a chip over the art, price+minimum on one line, 44px add button.
+   During checkout the nav collapses to a 46px icon strip. */
+#storeBottomNav{width:100%;max-width:100%;box-sizing:border-box}
+html{scroll-padding-bottom:calc(var(--nav-h,64px) + 120px + env(safe-area-inset-bottom))}
+.store-main{padding-bottom:calc(var(--nav-h) + 118px + env(safe-area-inset-bottom))}
+section.card,details.card{scroll-margin-bottom:calc(var(--nav-h) + 128px)}
+#checkoutSection{padding-bottom:30px}
+@media(max-width:640px){
+  .p-card{border-radius:12px}
+  .p-art{height:34px}
+  .p-art svg{width:68px;height:34px}
+  .p-art .art-tag{display:none}
+  .p-badge{top:3px;inset-inline-start:3px;font-size:9.5px;padding:1px 6px}
+  .p-body{position:relative;padding:5px 5px 6px;gap:1px}
+  .p-body h3{font-size:13px;line-height:1.22;min-height:32px}
+  .p-meta{display:none}
+  .p-price{font-size:15.5px;line-height:1.15}
+  .p-price small{font-size:9.5px}
+  .p-avail{position:absolute;top:-24px;inset-inline-end:4px;font-size:9.5px;
+    line-height:1.25;padding:1px 6px;border-radius:999px;
+    background:rgba(255,255,255,.92);box-shadow:0 1px 4px rgba(0,0,0,.18)}
+  .p-actions{padding-top:2px}
+  .add-btn{min-height:44px;font-size:13px;padding:4px 2px;border-radius:10px}
+  .product-grid .stepper button{width:44px;height:44px;font-size:20px;border-radius:10px}
+  .product-grid .stepper input{width:34px;height:34px;min-height:34px;font-size:16px}
+  .quick-row{margin-top:4px}
+  .quick-row button{min-height:44px;font-size:13.5px}
+  .featured-grid .p-art{height:38px}
+  .featured-grid .p-art svg{width:78px;height:38px}
+  .featured-grid .p-body{padding:5px 7px 6px}
+  .featured-grid .p-body h3{font-size:14px;min-height:34px}
+  .featured-grid .p-price{font-size:17px}
+  .featured-grid .add-btn{font-size:14px}
+  .featured-grid .stepper button{width:44px;height:44px}
+  /* Checkout: nav collapses to icons only, sticky cart drops with it,
+     so steps and form fields are never covered; cart icon + sticky
+     bar keep the cart one tap away. */
+  .bottom-nav{transition:transform .22s ease}
+  body.checkout-active .bottom-nav{transform:translateY(calc(100% - 46px - env(safe-area-inset-bottom)))}
+  body.checkout-active .bottom-nav-item span,
+  body.checkout-active .bottom-nav-item .nav-total{visibility:hidden}
+  body.checkout-active .bottom-nav-item svg{transform:translateY(-9px)}
+  body.checkout-active .sticky-bar{bottom:calc(46px + env(safe-area-inset-bottom) + 8px)}
+  body.checkout-active{padding-bottom:calc(46px + 118px + env(safe-area-inset-bottom))}
+}
+@media(max-width:359px){
+  .p-art{height:40px}.p-art svg{width:82px;height:40px}
+  .p-body h3{font-size:13.5px}
+  .p-price{font-size:16px}
+}
