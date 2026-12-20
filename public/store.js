@@ -226,6 +226,15 @@ function renderSummary(){
 function renderSticky(){
   const bar=$('stickyBar'); const t=totals();
   bar.hidden=!cart.size;
+  document.body.classList.toggle('has-cart',!!cart.size);
+  /* Bottom-nav cart badge (distinct items) + live total. */
+  const badge=$('navCartBadge');
+  if(badge){ badge.hidden=!cart.size; badge.textContent=cart.size||''; }
+  const navTotal=$('navCartTotal');
+  if(navTotal) navTotal.textContent=cart.size?fmt(t.total)+' ر.س':'';
+  const navCart=$('navCart');
+  if(navCart) navCart.setAttribute('aria-label',cart.size
+    ?`السلة: ${cart.size} صنف، الإجمالي ${fmt(t.total)} ريال — إتمام الطلب`:'السلة، فارغة');
   if(!cart.size) return;
   $('stickyTotal').textContent=fmt(t.total)+' ر.س';
   $('stickyMeta').textContent=`${cart.size} صنف · أصناف ${fmt(t.sub)} ر.س · توصيل ${t.q.fee===0?'مجاني':fmt(t.q.fee)+' ر.س'}`;
@@ -250,6 +259,7 @@ function renderHero(){
   $('heroInfo').innerHTML=chips.join('');
   if(catalog.whatsapp_number){ const wa=$('waBtn'); wa.hidden=false;
     wa.href=`https://wa.me/${String(catalog.whatsapp_number).replace(/\D/g,'')}?text=${encodeURIComponent('مرحباً درة العنب، أستفسر عن طلب')}`;
+    const navWa=$('navWa'); if(navWa){ navWa.hidden=false; navWa.href=wa.href; }
     const call=$('callBtn'); call.hidden=false;
     call.href='tel:+'+String(catalog.whatsapp_number).replace(/\D/g,''); }
   $('footNote').textContent=(catalog.note||'')+' '+(catalog.payment||'');
@@ -513,6 +523,40 @@ $('installBtn').onclick=async()=>{
     return; }
   showInstallSheet();
 };
+/* ---------- bottom navigation: smooth scroll + active section ---------- */
+function setActiveNav(key){
+  document.querySelectorAll('.bottom-nav-item[data-nav]').forEach(el=>{
+    const on=el.dataset.nav===key;
+    el.classList.toggle('on',on);
+    if(on) el.setAttribute('aria-current','page'); else el.removeAttribute('aria-current');
+  });
+}
+function goNavSection(key){
+  let targetId={products:'catalogSection',boxes:'featuredSection',cart:'checkoutSection',
+    track:'trackSection',account:'accountSection'}[key];
+  if(key==='boxes'&&$('featuredSection').hidden){
+    /* No featured boxes for this restaurant: filter the catalog instead. */
+    const cat=(catalog.categories||[]).find(c=>/بوكس/.test(c));
+    if(cat){ $('stCategory').value=cat; renderChips(); renderCatalog(); }
+    targetId='catalogSection';
+  }
+  if(key==='account') $('accountSection').open=true;
+  const el=$(targetId); if(!el) return;
+  setActiveNav(key);
+  el.scrollIntoView({behavior:'smooth',block:'start'});
+  try{ history.replaceState(null,'','#'+targetId); }catch(e){ /* file:// etc. */ }
+}
+document.querySelectorAll('.bottom-nav-item[data-target]').forEach(el=>
+  el.addEventListener('click',()=>goNavSection(el.dataset.nav)));
+if('IntersectionObserver' in window){
+  const sectionNav={catalogSection:'products',featuredSection:'boxes',
+    checkoutSection:'cart',accountSection:'account',trackSection:'track'};
+  const navObserver=new IntersectionObserver(entries=>{
+    for(const e of entries) if(e.isIntersecting&&sectionNav[e.target.id])
+      setActiveNav(sectionNav[e.target.id]);
+  },{rootMargin:'-30% 0px -55% 0px'});
+  for(const id of Object.keys(sectionNav)){ const el=$(id); if(el) navObserver.observe(el); }
+}
 load().catch(e=>{ $('catalog').textContent='تعذر تحميل الكتالوج: '+e.message; });
 if('serviceWorker' in navigator){
   const hadController=!!navigator.serviceWorker.controller;

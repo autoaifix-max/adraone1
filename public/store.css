@@ -211,3 +211,61 @@ section.card{scroll-margin-top:12px}
   .hero-art{display:none}
   .map-box{height:70dvh}
 }
+
+/* ---- Bottom navigation (2026-12-20) ----
+   Fixed thumb-reach bar: products, boxes, cart (badge + total),
+   tracking, account/loyalty, WhatsApp. The sticky cart bar floats
+   ABOVE it (never underneath), body bottom padding reserves room for
+   both, and safe-area keeps everything clear of the iPhone home
+   indicator. On desktop it becomes a centred floating pill. */
+.store-body{--nav-h:64px;padding-bottom:calc(var(--nav-h) + 22px + env(safe-area-inset-bottom))}
+.store-body.has-cart{padding-bottom:calc(var(--nav-h) + 112px + env(safe-area-inset-bottom))}
+.bottom-nav{position:fixed;bottom:0;left:0;right:0;z-index:70;display:flex;align-items:stretch;
+  background:rgba(255,255,255,.96);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+  border-top:1.5px solid #e7e0cf;box-shadow:0 -8px 26px rgba(60,45,10,.14);
+  padding-bottom:env(safe-area-inset-bottom);
+  padding-inline-start:env(safe-area-inset-left);padding-inline-end:env(safe-area-inset-right)}
+.bottom-nav-item{position:relative;flex:1 1 0;min-width:0;min-height:var(--nav-h);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
+  background:transparent!important;color:#57534e;border-radius:0;padding:6px 2px;
+  font-size:12.5px;font-weight:800;line-height:1.15;text-decoration:none;cursor:pointer;
+  -webkit-tap-highlight-color:transparent;touch-action:manipulation}
+.bottom-nav-item[hidden]{display:none}
+.bottom-nav-item svg{width:25px;height:25px;flex:0 0 auto;fill:none;stroke:currentColor;
+  stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.bottom-nav-item span{white-space:nowrap}
+.bottom-nav-item.on{color:#15803d}
+.bottom-nav-item.on::before{content:"";position:absolute;top:0;inset-inline:20%;height:3.5px;
+  border-radius:0 0 999px 999px;background:#15803d}
+.bottom-nav-item:active{background:#f0fdf4!important}
+.nav-badge{position:absolute;top:5px;inset-inline-end:calc(50% - 24px);min-width:22px;height:22px;
+  padding:0 5px;border-radius:999px;background:#dc2626;color:#fff;font-size:12px;font-weight:900;
+  display:grid;place-items:center;border:2px solid #fff}
+.nav-badge[hidden]{display:none}
+.nav-total{font-size:11px;font-weight:900;color:#166534;line-height:1;min-height:0}
+.nav-total:empty{display:none}
+/* Sticky cart CTA sits above the nav, safe-area counted once (in nav). */
+.sticky-bar{bottom:calc(var(--nav-h) + env(safe-area-inset-bottom));padding-bottom:12px;z-index:65}
+section.card,details.card{scroll-margin-top:12px;scroll-margin-bottom:calc(var(--nav-h) + 96px)}
+@media(min-width:900px){
+  .bottom-nav{left:50%;right:auto;transform:translateX(-50%);bottom:16px;
+    width:min(780px,calc(100% - 32px));border:1.5px solid #e7e0cf;border-radius:22px;
+    padding-bottom:0;box-shadow:0 14px 38px rgba(60,45,10,.22);overflow:hidden}
+  .bottom-nav-item{font-size:13.5px}
+  .bottom-nav-item svg{width:26px;height:26px}
+  .sticky-bar{left:50%;right:auto;transform:translateX(-50%);
+    bottom:calc(var(--nav-h) + 28px);width:min(980px,calc(100% - 32px));border-radius:18px}
+  .store-body{padding-bottom:calc(var(--nav-h) + 48px)}
+  .store-body.has-cart{padding-bottom:calc(var(--nav-h) + 140px)}
+}
+@media(max-width:380px){
+  .bottom-nav-item{font-size:11.5px;padding:6px 1px}
+  .bottom-nav-item svg{width:23px;height:23px}
+  .nav-total{font-size:10.5px}
+}
+@media(orientation:landscape) and (max-height:500px){
+  .store-body{--nav-h:54px}
+  .bottom-nav-item{font-size:11.5px;padding:4px 2px}
+  .bottom-nav-item svg{width:21px;height:21px}
+  .nav-badge{top:2px}
+}
