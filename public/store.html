@@ -1,55 +1,150 @@
 <!doctype html>
 <html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#0284c7">
-<title>متجر درة العنب — عنيزة</title><link rel="manifest" href="manifest.webmanifest"><link rel="stylesheet" href="style.css"></head>
-<body>
-<header><h1>درة العنب</h1><p>ورق عنب · ملفوف · محاشي · كبة · فتة — عنيزة: الفاخرية والقادسية</p></header>
-<main>
-<section class="card"><h2>المنتجات</h2><p id="storeNote" class="hint"></p>
-<div class="row wrap"><label>بحث<input id="stSearch" type="search" placeholder="ابحث عن منتج…"></label>
-<label>التصنيف<select id="stCategory"><option value="">كل التصنيفات</option></select></label></div>
-<div id="catalog" class="grid"></div></section>
-<section class="card"><h2>سلة الطلب</h2><div id="cart"></div>
-<label>طريقة الاستلام<select id="stFulfil"><option value="delivery">توصيل</option><option value="pickup">استلام من الفرع</option></select></label>
-<label>قربك من الفرع المنفذ<select id="stZone"></select></label>
-<p id="deliveryNote" class="hint"></p>
-<label>فرع التنفيذ<select id="stBranch"></select></label>
-<p id="branchSuggest" class="hint"></p>
-<label>فتحة الاستلام/التوصيل (اختياري)<select id="stSlot"><option value="">أقرب وقت ممكن</option></select></label>
-<label>الاسم<input id="stName" autocomplete="name"></label>
-<label>رقم الجوال<input id="stPhone" inputmode="tel" autocomplete="tel"></label>
-<label>الحي<input id="stNeighborhood" placeholder="مثال: القادسية"></label>
-<label>العنوان (للتوصيل)<input id="stAddr" autocomplete="street-address"></label>
-<div class="row wrap"><button type="button" id="stLocBtn">إرفاق موقعي الحالي للتوصيل (اختياري)</button>
-<p id="stLocOut" class="hint">لا يُرفق موقعك إلا بضغط الزر وسماح المتصفح.</p></div>
-<div class="row wrap"><label>كوبون خصم<input id="stCoupon" placeholder="اختياري"></label>
-<button id="couponBtn" type="button">تحقق من الكوبون</button></div>
-<p id="couponOut" class="hint"></p>
-<label>استبدال نقاط ولاء (نقطة = 1 ر.س، حد 20% من الأصناف)<input id="stPoints" type="number" min="0" value="0" inputmode="numeric"></label>
-<label>ملاحظة<input id="stNote"></label>
-<label>طريقة الدفع<select id="stPayment"><option value="cash_on_delivery">عند الاستلام/التسليم</option><option value="mada">مدى (إن فُعّلت)</option><option value="apple_pay">Apple Pay (إن فُعّلت)</option></select></label>
-<label><input id="stConsent" type="checkbox"> أوافق على تذكيري بسلتي وعروض شخصية عبر واتساب (اختياري)</label>
-<div class="row wrap"><button id="stOrder" class="big">إرسال الطلب</button>
-<button id="stSaveCart" type="button">حفظ سلة للتذكير بموافقتي</button></div>
-<p id="stOut" class="hint"></p></section>
-<section class="card"><h2>طلباتي: إعادة طلب وعناوين ونقاط</h2>
-<p class="hint">التعريف برقم الجوال + رمز تتبع طلب سابق (لا كلمة مرور). حدّ هذا التحقق: من يملك رابط تتبع قديماً يرى العناوين والنقاط؛ رمز تحقق جوال ينتظر ربط واتساب الرسمي.</p>
-<div class="row wrap"><label>رقم الجوال<input id="pfPhone" inputmode="tel"></label>
-<label>رمز تتبع طلب سابق<input id="pfToken"></label>
-<button id="pfBtn" type="button">عرض حسابي</button></div>
-<div id="pfOut"></div></section>
-<section class="card"><h2>تقييم طلب بعد التسليم</h2>
-<div class="row wrap"><label>رقم الطلب<input id="fbCode" placeholder="AD-XXXXXX"></label>
-<label>رمز التقييم<input id="fbToken"></label>
-<label>التقييم<select id="fbRating"><option value="">—</option><option>5</option><option>4</option><option>3</option><option>2</option><option>1</option></select></label></div>
-<label>شكوى أو ملاحظة (اختياري)<input id="fbComplaint"></label>
-<button id="fbBtn" type="button">إرسال التقييم/الشكوى</button>
-<p id="fbOut" class="hint"></p></section>
-<section class="card"><h2>تتبع طلبك</h2>
-<div class="row wrap"><label>رقم الطلب<input id="trCode" placeholder="AD-XXXXXX"></label>
-<label>رمز التتبع<input id="trToken"></label><button id="trBtn">تتبع</button></div>
-<div id="trOut"></div><div id="trackMap" class="map-box" hidden></div>
-<p class="hint">عند خروج الطلب للتوصيل وتفعيل الإدارة، يظهر موقع المندوب هنا لطلبك فقط. © OpenStreetMap contributors.</p></section>
+<meta name="theme-color" content="#14532d">
+<meta name="description" content="متجر درة العنب في عنيزة: ورق عنب وملفوف ومحاشي وكبة وفتة وبوكسات، توصيل واستلام من فرعي الفاخرية والقادسية.">
+<title>متجر درة العنب — عنيزة</title>
+<link rel="manifest" href="store-manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css"><link rel="stylesheet" href="store.css"></head>
+<body class="store-body">
+<a class="skip-link" href="#catalogSection">تخطَّ إلى المنتجات</a>
+<header class="store-hero">
+  <div class="hero-art" aria-hidden="true">
+    <svg viewBox="0 0 320 150" role="img"><defs><linearGradient id="hg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#22c55e"/><stop offset="1" stop-color="#14532d"/></linearGradient></defs>
+    <circle cx="252" cy="34" r="58" fill="#ffffff22"/><circle cx="42" cy="128" r="46" fill="#ffffff18"/>
+    <g fill="url(#hg)" stroke="#dcfce7" stroke-width="2">
+      <path d="M70 96c-24-26-14-62 18-78 8 30-2 62-18 78Z"/><path d="M112 104c-30-18-30-56-4-80 16 26 14 58 4 80Z"/>
+      <path d="M156 108c-34-10-42-46-22-76 22 20 28 52 22 76Z"/><path d="M202 104c-34-2-50-34-38-68 26 14 40 42 38 68Z"/>
+    </g><g fill="#facc15"><circle cx="96" cy="52" r="7"/><circle cx="140" cy="42" r="7"/><circle cx="184" cy="48" r="7"/></g>
+    <ellipse cx="150" cy="122" rx="104" ry="16" fill="#052e16" opacity=".45"/></svg>
+  </div>
+  <div class="hero-text">
+    <p class="hero-kicker">عنيزة · الفاخرية والقادسية</p>
+    <h1 id="storeTitle">درة العنب</h1>
+    <p class="hero-sub">ورق عنب · ملفوف · محاشي · كبة · فتة · بوكسات للعائلة والجمعات</p>
+    <div id="heroInfo" class="hero-chips" aria-live="polite"></div>
+    <div class="hero-actions">
+      <a class="hero-btn primary" href="#catalogSection">اطلب الآن</a>
+      <a class="hero-btn" href="#trackSection">تتبع طلبي</a>
+      <button class="hero-btn" id="installBtn" type="button" hidden>ثبّت المتجر على جوالك</button>
+      <a class="hero-btn wa" id="waBtn" target="_blank" rel="noopener" hidden>واتساب المتجر</a>
+    </div>
+  </div>
+</header>
+<main class="store-main">
+<section class="card store-card" id="featuredSection" hidden>
+  <div class="section-head"><h2>⭐ بوكسات العائلة والجمعات</h2><p class="hint">الأبرز للمناسبات — بالأسعار المعتمدة</p></div>
+  <div id="featured" class="featured-grid"></div>
+</section>
+
+<section class="card store-card" id="catalogSection">
+  <div class="section-head"><h2>المنتجات</h2><p id="storeNote" class="hint"></p></div>
+  <div class="toolbar" role="search">
+    <label class="search-box"><span aria-hidden="true">🔎</span>
+      <input id="stSearch" type="search" placeholder="ابحث: ورق عنب، كبة، بوكس…" aria-label="بحث عن منتج"></label>
+    <label class="sort-box">ترتيب
+      <select id="stSort" aria-label="ترتيب المنتجات">
+        <option value="default">الأقسام كما هي</option>
+        <option value="price-asc">السعر: من الأقل</option>
+        <option value="price-desc">السعر: من الأعلى</option>
+        <option value="name">الاسم</option>
+      </select></label>
+    <label class="check-chip"><input id="stOnlyAvail" type="checkbox"> المتوفر المؤكد فقط</label>
+  </div>
+  <div id="catChips" class="cat-chips" role="tablist" aria-label="تصنيفات المنتجات"></div>
+  <select id="stCategory" class="visually-hidden" aria-hidden="true" tabindex="-1"><option value="">كل التصنيفات</option></select>
+  <p id="catalogCount" class="hint" aria-live="polite"></p>
+  <div id="catalog" class="product-grid" aria-live="polite"><p class="hint">جارٍ تحميل المنتجات…</p></div>
+  <p class="hint art-note">الرسوم على البطاقات توضيحية أصلية وليست صوراً للمنتج الفعلي.</p>
+</section>
+
+<section class="card store-card" id="checkoutSection">
+  <div class="section-head"><h2>إتمام الطلب</h2>
+  <ol class="steps" aria-label="خطوات الطلب"><li class="on">١ السلة</li><li>٢ الاستلام والبيانات</li><li>٣ التأكيد</li></ol></div>
+
+  <h3>١) سلتك</h3>
+  <div id="cart"></div>
+  <div id="freeProgress"></div>
+
+  <h3>٢) الاستلام وبياناتك</h3>
+  <div class="seg" role="radiogroup" aria-label="طريقة الاستلام">
+    <button type="button" id="segDelivery" class="seg-btn on" aria-pressed="true">🚚 توصيل</button>
+    <button type="button" id="segPickup" class="seg-btn" aria-pressed="false">🏪 استلام من الفرع</button>
+  </div>
+  <select id="stFulfil" class="visually-hidden" aria-hidden="true" tabindex="-1">
+    <option value="delivery">توصيل</option><option value="pickup">استلام من الفرع</option></select>
+  <div class="form-grid">
+    <label>فرع التنفيذ<select id="stBranch"></select></label>
+    <label id="zoneLabel">قربك من الفرع المنفذ<select id="stZone"></select></label>
+    <label>الاسم<input id="stName" autocomplete="name" placeholder="اسمك"></label>
+    <label>رقم الجوال<input id="stPhone" inputmode="tel" autocomplete="tel" placeholder="05xxxxxxxx"></label>
+    <label id="hoodLabel">الحي<input id="stNeighborhood" placeholder="مثال: القادسية"></label>
+    <label id="addrLabel">العنوان (للتوصيل)<input id="stAddr" autocomplete="street-address" placeholder="الشارع وأقرب معلم"></label>
+  </div>
+  <p id="branchSuggest" class="hint"></p>
+  <p id="deliveryNote" class="hint"></p>
+
+  <details class="optional-box">
+    <summary>خيارات إضافية: وقت محدد، موقعي، كوبون، نقاط ولاء، ملاحظة</summary>
+    <div class="form-grid">
+      <label>فتحة الاستلام/التوصيل (اختياري)<select id="stSlot"><option value="">أقرب وقت ممكن</option></select></label>
+      <label>ملاحظة للطلب (اختياري)<input id="stNote" placeholder="مثال: سبايسي أقل"></label>
+    </div>
+    <div class="row wrap"><button type="button" id="stLocBtn">📍 إرفاق موقعي الحالي للتوصيل (اختياري)</button>
+    <p id="stLocOut" class="hint">لا يُرفق موقعك إلا بضغط الزر وسماح المتصفح، ويفيد في حساب قربك من الفرع.</p></div>
+    <div class="row wrap"><label>كوبون خصم<input id="stCoupon" placeholder="اختياري"></label>
+    <button id="couponBtn" type="button">تحقق من الكوبون</button></div>
+    <p id="couponOut" class="hint" aria-live="polite"></p>
+    <label>استبدال نقاط ولاء <span id="loyaltyHint" class="hint">(نقطة = 1 ر.س)</span>
+      <input id="stPoints" type="number" min="0" value="0" inputmode="numeric"></label>
+    <label class="check-line"><input id="stConsent" type="checkbox"> أوافق على تذكيري بسلتي وعروض شخصية عبر واتساب (اختياري)</label>
+    <button id="stSaveCart" type="button" class="ghost-btn">حفظ سلة للتذكير بموافقتي</button>
+  </details>
+
+  <h3>٣) التأكيد</h3>
+  <div id="summaryBox" class="summary-box" aria-live="polite"></div>
+  <label>طريقة الدفع<select id="stPayment">
+    <option value="cash_on_delivery">عند الاستلام/التسليم</option>
+    <option value="mada">مدى (إن فُعّلت)</option>
+    <option value="apple_pay">Apple Pay (إن فُعّلت)</option></select></label>
+  <button id="stOrder" class="big order-btn">إرسال الطلب</button>
+  <div id="stOut" class="order-result" aria-live="polite"></div>
+</section>
+
+<details class="card store-card">
+  <summary class="details-title">طلباتي: إعادة طلب وعناوين ونقاط ولاء</summary>
+  <p class="hint">التعريف برقم الجوال + رمز تتبع طلب سابق (لا كلمة مرور). حدّ هذا التحقق: من يملك رابط تتبع قديماً يرى العناوين والنقاط؛ رمز تحقق جوال ينتظر ربط واتساب الرسمي.</p>
+  <div class="row wrap"><label>رقم الجوال<input id="pfPhone" inputmode="tel"></label>
+  <label>رمز تتبع طلب سابق<input id="pfToken"></label>
+  <button id="pfBtn" type="button">عرض حسابي</button></div>
+  <div id="pfOut" aria-live="polite"></div>
+</details>
+
+<section class="card store-card" id="trackSection">
+  <div class="section-head"><h2>تتبع طلبك</h2><p class="hint">تتحدث الحالة تلقائياً كل ٣٠ ثانية أثناء التتبع.</p></div>
+  <div class="row wrap"><label>رقم الطلب<input id="trCode" placeholder="AD-XXXXXX"></label>
+  <label>رمز التتبع<input id="trToken"></label><button id="trBtn" type="button">تتبع</button></div>
+  <div id="trOut" aria-live="polite"></div><div id="trackMap" class="map-box" hidden></div>
+  <p class="hint">عند خروج الطلب للتوصيل وتفعيل الإدارة، يظهر موقع المندوب هنا لطلبك فقط. © OpenStreetMap contributors.</p>
+  <details class="optional-box" id="feedbackBox">
+    <summary>قيّم طلبك بعد التسليم</summary>
+    <div class="row wrap"><label>رقم الطلب<input id="fbCode" placeholder="AD-XXXXXX"></label>
+    <label>رمز التقييم<input id="fbToken"></label>
+    <label>التقييم<select id="fbRating"><option value="">—</option><option>5</option><option>4</option><option>3</option><option>2</option><option>1</option></select></label></div>
+    <div class="stars" role="radiogroup" aria-label="تقييم بالنجوم">
+      <button type="button" data-star="1" aria-label="نجمة واحدة">★</button><button type="button" data-star="2" aria-label="نجمتان">★</button><button type="button" data-star="3" aria-label="ثلاث نجوم">★</button><button type="button" data-star="4" aria-label="أربع نجوم">★</button><button type="button" data-star="5" aria-label="خمس نجوم">★</button>
+    </div>
+    <label>شكوى أو ملاحظة (اختياري)<input id="fbComplaint"></label>
+    <button id="fbBtn" type="button">إرسال التقييم/الشكوى</button>
+    <p id="fbOut" class="hint" aria-live="polite"></p>
+  </details>
+</section>
+<footer class="store-foot"><p id="footNote" class="hint"></p></footer>
 </main>
+
+<div id="stickyBar" class="sticky-bar" hidden>
+  <div class="sticky-info"><b id="stickyTotal">٠ ر.س</b><small id="stickyMeta"></small></div>
+  <button id="stickyGo" type="button">إتمام الطلب ←</button>
+</div>
 <script src="ui.js"></script><script src="store.js"></script></body></html>

@@ -119,7 +119,11 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
       /* ---- public customer store + WhatsApp webhook (no login) ---- */
       if (url.pathname === '/api/store/catalog' && req.method === 'GET') {
         if (!q.restaurant) await ensureCatalog(db).catch(()=>{});
-        return send(res, 200, await ops.storeCatalog(db, q.restaurant||null), undefined, {}, env);
+        // Public catalog (no personal data): short edge cache cuts the
+        // Frankfurt DB round-trips; prices/availability are re-validated
+        // server-side at order time, so 30s staleness cannot mis-sell.
+        return send(res, 200, await ops.storeCatalog(db, q.restaurant||null), undefined,
+          { 'Cache-Control': 'public, max-age=30, stale-while-revalidate=120' }, env);
       }
       if (url.pathname === '/api/store/orders' && req.method === 'POST') {
         const key = `${clientIp(req, env)}|store-order`;

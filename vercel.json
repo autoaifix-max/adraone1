@@ -17,6 +17,24 @@
         }
       ],
       "source": "/(.*)"
+    },
+    {
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=3600, stale-while-revalidate=86400"
+        }
+      ],
+      "source": "/(.*)\\.(js|css|svg|webmanifest)"
+    },
+    {
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=30, stale-while-revalidate=120"
+        }
+      ],
+      "source": "/api/store/catalog"
     }
   ],
   "rewrites": [

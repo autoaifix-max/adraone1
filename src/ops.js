@@ -374,6 +374,9 @@ async function storeCatalog(db,slug=null) {
     db.prepare('SELECT id,name,unit,category,reference_price,notes,min_qty FROM products WHERE org_id=? AND active=1 ORDER BY sort_order,id').all(oid)]);
   const products=productRows
     .map(p=>({...p,price:p.reference_price,price_known:p.reference_price!==null,
+      // Featured = family/gathering boxes the owner already priced; the
+      // store highlights them, it never invents an offer or a discount.
+      featured:/بوكس/.test(p.category||'')&&p.reference_price!==null&&p.reference_price>=50,
       min_qty:p.min_qty??(/حد أدنى 5/.test(p.notes||'')?5:1)}));
   const availability={};
   await Promise.all(branches.map(async b=>{ availability[b.id]=await branchAvailability(db,oid,b.id); }));
@@ -388,7 +391,15 @@ async function storeCatalog(db,slug=null) {
     customer_location_tracking_enabled:settings.customer_location_tracking_enabled==='1',
     delivery:growth.deliveryConfig(settings), slots:growth.slotConfig(settings),
     slot_times:growth.slotTimes(settings),
-    payment:'الدفع عند الاستلام/التسليم — لا دفع إلكتروني مفعّل بعد',
+    loyalty:{points_per_10sar:Number(settings.loyalty_points_per_10sar||1),
+      max_discount_pct:Number(settings.loyalty_max_discount_pct||20),
+      note:'نقطة = 1 ر.س عند الاستبدال'},
+    payment_methods:{cash_on_delivery:true,
+      electronic_enabled:settings.payment_enabled==='1',
+      electronic:['mada','apple_pay']},
+    payment:settings.payment_enabled==='1'
+      ?'الدفع عند الاستلام/التسليم، أو مدى وApple Pay إن أكملت الدفع الإلكتروني'
+      :'الدفع عند الاستلام/التسليم — لا دفع إلكتروني مفعّل بعد',
     restaurant:{name:settings.business_name||org.name,slug:org.slug,city:settings.business_city||''},
     note:'الأسعار المعروضة من قائمة المطعم المعتمدة؛ الأصناف بلا سعر يُؤكد سعرها عند تأكيد الطلب.' };
 }
@@ -597,7 +608,21 @@ async function trackOrder(db,code,token) {
   const raw=await db.prepare('SELECT delivery_code,rating_token FROM orders WHERE id=?').get(o.id);
   const settings=await getSettings(db,full.org_id);
   const courierLocation=await delivery.customerCourierLocation(db,full,settings);
+  // Honest ETA label: scheduled slot is a commitment, everything else is
+  // labelled an estimate from the kitchen target — never a promise.
+  const prepMin=Number(settings.kds_target_minutes||20);
+  const etaLabel=full.status==='delivered'?'تم التسليم — بالعافية'
+    :full.status==='cancelled'?'الطلب ملغي'
+    :full.scheduled_slot?`موعدك المجدول: ${full.scheduled_slot.replace('T',' ')}`
+    :full.status==='out_for_delivery'
+      ?(full.delivery_eta_minutes?`المندوب في الطريق — نحو ${Math.round(full.delivery_eta_minutes)} دقيقة قيادة تقديرية من الفرع`
+        :'المندوب في الطريق إليك')
+    :full.status==='ready'?(full.fulfillment==='delivery'?'طلبك جاهز وبانتظار المندوب':'طلبك جاهز للاستلام من الفرع')
+    :full.status==='preparing'?`طلبك يُجهّز الآن — التجهيز المستهدف نحو ${prepMin} دقيقة تقديرياً`
+    :`استلمنا طلبك — التجهيز المستهدف نحو ${prepMin} دقيقة تقديرياً بعد التأكيد`;
   return { code:full.code,status:full.status,status_ar:full.status_ar,branch:full.branch,items:full.items,
+    created_at:full.created_at,updated_at:full.updated_at,eta_label:etaLabel,
+    whatsapp_link:waLink(settings.whatsapp_number,`مرحباً، أستفسر عن طلبي ${full.code}`),
     total_sar:full.total_sar,total_complete:full.total_complete,payment_status:full.payment_status,
     delivery_code:raw.delivery_code,fulfillment:full.fulfillment,delivery_zone:full.delivery_zone,
     delivery_fee:full.delivery_fee,delivery_fee_reason:full.delivery_fee_reason||null,delivery_near:full.delivery_near,delivery_distance_km:full.delivery_distance_km,delivery_eta_minutes:full.delivery_eta_minutes,delivery_needs_confirmation:full.delivery_needs_confirmation,subtotal_sar:full.subtotal_sar,discount_sar:full.discount_sar,
