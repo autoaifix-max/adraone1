@@ -148,6 +148,26 @@ async function ensureDeliveryPolicy(db, orgId) {
       ON CONFLICT(org_id,key) DO UPDATE SET value=excluded.value`).run(orgId,k,v);
   return true;
 }
+/** Owner-approved Durat Alenab work hours (2026-12-20): both branches
+ * (Al Fakhriyah + Al Qadisiyah) daily 09:00-01:00 after midnight.
+ * Applied ONCE (work_hours_policy_applied marker) so later admin edits
+ * win. enforce=false is only for deterministic tests that create orders
+ * at any wall-clock hour; production/dev seeding enforces rejection of
+ * orders outside work hours (store, WhatsApp and admin order paths all
+ * pass through ops.createOrder/assertWorkHours). */
+const WORK_HOURS_POLICY = {
+  open_time:'09:00', close_time:'01:00', close_time_slots:'01:00',
+  work_hours_approved:'1', work_hours_enforced:'1', work_hours_policy_applied:'1',
+};
+async function ensureWorkHoursPolicy(db, orgId, { enforce=true }={}) {
+  const row = await db.prepare("SELECT value FROM settings WHERE org_id=? AND key='work_hours_policy_applied'").get(orgId);
+  if (row && row.value==='1') return false;
+  for (const [k,v] of Object.entries(WORK_HOURS_POLICY))
+    await db.prepare(`INSERT INTO settings(org_id,key,value) VALUES(?,?,?)
+      ON CONFLICT(org_id,key) DO UPDATE SET value=excluded.value`)
+      .run(orgId,k,k==='work_hours_enforced'&&!enforce?'0':v);
+  return true;
+}
 async function userCount(db, orgId) {
   const r = await db.prepare('SELECT COUNT(*) AS c FROM users WHERE org_id=?').get(orgId);
   return Number(r.c);
@@ -191,11 +211,12 @@ async function completeSetup(db, passwords, opts = {}) {
   await link.run(mgrF, bySlug['al-fakhriyah']); await link.run(mgrQ, bySlug['al-qadisiyah']);
   return { orgId, users: { owner, mgrF, mgrQ } };
 }
-async function seed(db, env = process.env) {
+async function seed(db, env = process.env, { enforceWorkHours=true }={}) {
   const { orgId, created } = await ensureOrg(db);
   await seedCatalog(db, orgId);
   await ensureBranchLocations(db, orgId);
   await ensureDeliveryPolicy(db, orgId);
+  await ensureWorkHoursPolicy(db, orgId, { enforce:enforceWorkHours });
   if ((await userCount(db, orgId)) > 0) {
     resolveSeedPasswords(env, { creating: false }); // reject weak/default env values in prod
     return { orgId, created: false, needsSetup: false };
@@ -214,4 +235,4 @@ if (require.main === module) {
     try { console.log(await seed(db)); } finally { await db.close(); }
   })().catch(e => { console.error(e.message); process.exit(1); });
 }
-module.exports = { seed, resolveSeedPasswords, needsSetup, completeSetup, ensureCatalog, ensureBranchLocations, BRANCH_LOCATIONS, ensureDeliveryPolicy, DELIVERY_POLICY, CATALOG };
+module.exports = { seed, resolveSeedPasswords, needsSetup, completeSetup, ensureCatalog, ensureBranchLocations, BRANCH_LOCATIONS, ensureDeliveryPolicy, DELIVERY_POLICY, ensureWorkHoursPolicy, WORK_HOURS_POLICY, CATALOG };

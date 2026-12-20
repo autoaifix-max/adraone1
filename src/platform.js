@@ -114,7 +114,9 @@ async function readiness(db,user,env=process.env){
          :`معتمدة: رسم ${settings.delivery_fee_default}، حد أدنى ${settings.delivery_min_order}، مجاني لطلب ${settings.delivery_free_over} ر.س فأكثر`)
        :`الحالية افتراضية غير معتمدة: رسم ${settings.delivery_fee_default}، حد أدنى ${settings.delivery_min_order}، مجاني فوق ${settings.delivery_free_over} ر.س`,'settings'),
    item('work_hours_approved','اعتماد أوقات العمل وتفعيل منع الطلب خارجها',settings.work_hours_approved==='1'&&settings.work_hours_enforced==='1',
-     `الأوقات الحالية ${settings.open_time}–${settings.close_time_slots}؛ الاعتماد ${settings.work_hours_approved==='1'?'تم':'لم يتم'} والمنع ${settings.work_hours_enforced==='1'?'مفعل':'غير مفعل'}`,'settings'),
+     settings.work_hours_approved==='1'
+       ?`معتمدة: يومياً ${settings.open_time}–${settings.close_time_slots}${settings.close_time_slots<=settings.open_time?' بعد منتصف الليل':''} لفروع ${branches.map(b=>b.name_ar).join(' و')}؛ منع الطلب خارجها ${settings.work_hours_enforced==='1'?'مفعل':'غير مفعل'}`
+       :`الحالية افتراضية غير معتمدة: ${settings.open_time}–${settings.close_time_slots}؛ الاعتماد لم يتم والمنع ${settings.work_hours_enforced==='1'?'مفعل':'غير مفعل'}`,'settings'),
    item('branch_coordinates','إحداثيات الفروع على الخريطة',coords.length&&coords.every(x=>x.configured),
      coords.map(x=>`${x.branch}: ${x.configured?'مضبوطة':'غير مدخلة'}`).join(' · '),'settings'),
    item('courier_accounts','حسابات دخول المناديب وربط ملفاتهم',profiles.length>0&&profiles.every(p=>p.user_id),

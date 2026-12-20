@@ -6,7 +6,7 @@ const { createHandler }=require('../src/server'); const http=require('node:http'
 const { parseVoiceEntry }=require('../public/voice-parse.js');
 
 async function fixture(){
-  const db=openDb(':memory:'); await seed(db);
+  const db=openDb(':memory:'); await seed(db, process.env, { enforceWorkHours:false });
   const owner=(await login(db,'admin@durat.local','adra-admin-change-me')).user;
   const mgrF=(await login(db,'fakhriyah@durat.local','adra-fakhriyah-change-me')).user;
   const branches=owner.branches; const products=await mv.listProducts(db,owner);
@@ -18,7 +18,7 @@ test('alerts: late close + escalation + waste limit, deduped and ackable',async(
   const b=branches[0], today=mv.today();
   await mv.saveReceiving(db,owner,b.id,today,[{product_id:byName('كبة').id,received:100}]);
   await mv.saveClosingDraft(db,owner,b.id,today,[{product_id:byName('كبة').id,closing_remaining:80,waste_damaged:20}]);
-  await ops.setSettings(db,owner,{close_time:'00:01',escalation_minutes:'1',waste_limit_pct:'5'});
+  await ops.setSettings(db,owner,{open_time:'00:00',close_time:'00:01',close_time_slots:'00:01',escalation_minutes:'1',waste_limit_pct:'5'});
   const rows=await ops.listAlerts(db,owner,{status:'open'});
   assert.ok(rows.some(a=>a.kind==='late_close'&&a.level===2),'escalated late close');
   assert.ok(rows.some(a=>a.kind==='waste_limit'),'waste 20% > 5% limit');
@@ -121,7 +121,7 @@ test('voice parser fills for review; scan lookup product/transfer/order',async()
   await db.close();
 });
 test('HTTP: public store + courier isolation guard',async()=>{
-  const db=openDb(':memory:'); await seed(db);
+  const db=openDb(':memory:'); await seed(db, process.env, { enforceWorkHours:false });
   const owner=(await login(db,'admin@durat.local','adra-admin-change-me')).user;
   await ops.createCourier(db,owner,{name:'مندوب',email:'c2@test.local',password:'courier-pass-123',branch_ids:[owner.branches[0].id]});
   const courierToken=(await login(db,'c2@test.local','courier-pass-123')).token;

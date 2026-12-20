@@ -132,30 +132,46 @@ function quoteDelivery(settings, { fulfillment='pickup', zone=null, subtotal=0,
 }
 
 /* ---------- 2) scheduled slots + branch suggestion ---------- */
-function slotConfig(settings={}) {
-  return { open: settings.open_time||'12:00', close: settings.close_time_slots||settings.close_time||'23:00',
-    minutes: Math.max(15, Number(settings.slot_minutes||60)),
-    capacity: Math.max(1, Number(settings.slot_capacity_per_branch||10)),
-    defaults_label:'أوقات افتراضية قابلة للتعديل من الإعدادات — بانتظار أوقات عمل أبو مانع الفعلية' };
-}
 const toMin = t => { const [h,m]=String(t).split(':').map(Number); return h*60+(m||0); };
 const toTime = m => `${String(Math.floor(m/60)).padStart(2,'0')}:${String(m%60).padStart(2,'0')}`;
+function slotConfig(settings={}) {
+  const open = settings.open_time||'12:00';
+  const close = settings.close_time_slots||settings.close_time||'23:00';
+  const approved = settings.work_hours_approved==='1';
+  const overnight = toMin(close)<=toMin(open);
+  const label = approved
+    ? `أوقات عمل معتمدة: يومياً ${open}–${close}${overnight?' (بعد منتصف الليل)':''}`
+    : 'أوقات افتراضية قابلة للتعديل من الإعدادات — ليست أوقات عمل معتمدة بعد';
+  return { open, close, approved, overnight,
+    enforced: settings.work_hours_enforced==='1',
+    minutes: Math.max(15, Number(settings.slot_minutes||60)),
+    capacity: Math.max(1, Number(settings.slot_capacity_per_branch||10)),
+    policy_label:label, defaults_label:label };
+}
 function slotTimes(settings) {
   const c = slotConfig(settings); const out=[];
-  for (let m=toMin(c.open); m+ c.minutes<=toMin(c.close); m+=c.minutes) out.push(toTime(m));
+  // Overnight close (09:00-01:00): end rolls past midnight; last slot
+  // 00:00-01:00. Times wrap modulo 24h, order stays business-day order.
+  let end = toMin(c.close); if (end<=toMin(c.open)) end+=1440;
+  for (let m=toMin(c.open); m+c.minutes<=end; m+=c.minutes) out.push(toTime(m%1440));
   return out;
 }
+const addDaysStr=(date,n)=>{const d=new Date(date+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);};
 /** Slots for a date with booked counts per branch (cancelled excluded). */
 async function listSlots(db, orgId, settings, date=mv.today()) {
   const c = slotConfig(settings);
   const branches = await db.prepare('SELECT id,name_ar FROM branches WHERE org_id=? ORDER BY id').all(orgId);
+  // Overnight slots after midnight carry the NEXT calendar date so a
+  // 00:00 slot picked at 23:30 is tomorrow 00:00, not today 00:00 (past).
+  const slotDate = t => (c.overnight && toMin(t)<toMin(c.open)) ? addDaysStr(date,1) : date;
   const booked = await db.prepare(`SELECT branch_id,scheduled_slot,COUNT(*) n FROM orders
-    WHERE org_id=? AND scheduled_slot LIKE ? AND status!='cancelled' GROUP BY branch_id,scheduled_slot`)
-    .all(orgId, date+'T%');
+    WHERE org_id=? AND (scheduled_slot LIKE ? OR scheduled_slot LIKE ?) AND status!='cancelled' GROUP BY branch_id,scheduled_slot`)
+    .all(orgId, date+'T%', addDaysStr(date,1)+'T%');
   const count = (b,slot)=>Number(booked.find(r=>r.branch_id===b&&r.scheduled_slot===slot)?.n||0);
   return { date, ...c, branches:branches.map(b=>({ branch_id:b.id, branch:b.name_ar,
-    slots: slotTimes(settings).map(t=>{ const slot=`${date}T${t}`; const n=count(b.id,slot);
-      return { slot, time:t, booked:n, capacity:c.capacity, remaining:Math.max(0,c.capacity-n), full:n>=c.capacity }; }) })) };
+    slots: slotTimes(settings).map(t=>{ const slot=`${slotDate(t)}T${t}`; const n=count(b.id,slot);
+      return { slot, time:t, date:slotDate(t), after_midnight:slotDate(t)!==date,
+        booked:n, capacity:c.capacity, remaining:Math.max(0,c.capacity-n), full:n>=c.capacity }; }) })) };
 }
 async function validateSlot(db, orgId, settings, branchId, slot) {
   if (!slot) return null;

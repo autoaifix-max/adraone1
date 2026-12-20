@@ -6,7 +6,7 @@ const ops=require('../src/ops'); const growth=require('../src/growth');
 const { createHandler }=require('../src/server'); const http=require('node:http');
 
 async function fixture(){
-  const db=openDb(':memory:'); await seed(db);
+  const db=openDb(':memory:'); await seed(db, process.env, { enforceWorkHours:false });
   const owner=(await login(db,'admin@durat.local','adra-admin-change-me')).user;
   const mgrF=(await login(db,'fakhriyah@durat.local','adra-fakhriyah-change-me')).user;
   const products=await mv.listProducts(db,owner);
@@ -231,7 +231,7 @@ test('10 whatsapp official: setup checklist only, not live, no secrets',async()=
 });
 
 test('HTTP growth: slots, coupon validate, feedback, profile, export download, role guards',async()=>{
-  const db=openDb(':memory:'); await seed(db);
+  const db=openDb(':memory:'); await seed(db, process.env, { enforceWorkHours:false });
   const owner=(await login(db,'admin@durat.local','adra-admin-change-me')).user;
   const ownerToken=(await login(db,'admin@durat.local','adra-admin-change-me')).token;
   await growth.createStaff(db,owner,{name:'محاسب',email:'acc2@test.local',password:'accountant-pass',role:'accountant_readonly'});

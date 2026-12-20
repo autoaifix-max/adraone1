@@ -13,7 +13,7 @@ const {backupDb,verifyBackup,restoreDb}=require('../src/backup');
 let db,owner,mgrF,mgrQ,F,Q,grape;
 const D1='2026-12-18', D2='2026-12-19', D3='2026-12-20';
 before(async()=>{
-  db=openDb(':memory:'); await seed(db);
+  db=openDb(':memory:'); await seed(db, process.env, { enforceWorkHours:false });
   owner=(await login(db,'admin@durat.local','adra-admin-change-me')).user;
   mgrF=(await login(db,'fakhriyah@durat.local','adra-fakhriyah-change-me')).user;
   mgrQ=(await login(db,'qadisiyah@durat.local','adra-qadisiyah-change-me')).user;

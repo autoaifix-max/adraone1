@@ -26,7 +26,7 @@ test('speed: catalog seeding runs once per process, not per catalog request',asy
 });
 
 test('speed: courier can be assigned to a brand-new delivery order',async()=>{
-  const db=openDb(':memory:'); await seed(db);
+  const db=openDb(':memory:'); await seed(db, process.env, { enforceWorkHours:false });
   const owner=(await login(db,'admin@durat.local','adra-admin-change-me')).user;
   const products=await mv.listProducts(db,owner);
   const kubba=products.find(p=>p.name==='كبة');

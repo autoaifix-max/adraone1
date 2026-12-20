@@ -45,7 +45,7 @@ const DEFAULT_SETTINGS = { close_time:'23:00', escalation_minutes:'60', waste_li
   ai_max_transfer_qty:'50', ai_max_prep_qty:'500',
   // Platform batch (2026-12-20): explicit owner approvals, never inferred
   // from defaults. Empty/0 = not approved/not entered.
-  delivery_approved:'0', work_hours_approved:'0', trial_day_completed_at:'',
+  delivery_approved:'0', work_hours_approved:'0', work_hours_policy_applied:'0', trial_day_completed_at:'',
   store_public_enabled:'0', payment_enabled:'0', payment_provider:'',
   whatsapp_monthly_limit:'100', whatsapp_cost_per_message_sar:'',
   owner_report_enabled:'0', owner_report_time:'07:00',
@@ -136,18 +136,39 @@ async function checkAlerts(db, user, at=new Date()) {
   const minutesNow = riyadh.getHours()*60+riyadh.getMinutes();
   const [ch,cm] = settings.close_time.split(':').map(Number);
   const closeMinutes = ch*60+cm, esc = Number(settings.escalation_minutes||60);
+  const [oh,om] = String(settings.open_time||'12:00').split(':').map(Number);
+  const openMinutes = oh*60+(om||0);
+  // Overnight hours (e.g. 09:00-01:00): late-close applies to YESTERDAY's
+  // business day only between close and next opening; still-open after
+  // midnight and daytime before close must not alert.
+  const overnight = closeMinutes<=openMinutes;
+  const lateDate = overnight
+    ? (minutesNow>=closeMinutes && minutesNow<openMinutes ? addDays(today,-1) : null)
+    : (minutesNow>=closeMinutes ? today : null);
+  const minutesLate = lateDate===null ? 0
+    : (overnight ? minutesNow-closeMinutes : minutesNow-closeMinutes);
   const created=[];
   for (const branchId of await allowedBranchIds(db,user)) {
     const branch = await db.prepare('SELECT * FROM branches WHERE id=?').get(branchId);
     for (const date of [today]) {
       const day = await db.prepare('SELECT * FROM branch_days WHERE branch_id=? AND date=?').get(branchId,date);
       const closed = day && day.status==='closed';
-      if (!closed && minutesNow>=closeMinutes) {
-        const level = minutesNow>=closeMinutes+esc ? 2 : 1;
+      if (lateDate===date && !closed) {
+        const level = minutesLate>=esc ? 2 : 1;
         if (await raiseAlert(db,{orgId:user.org_id,branchId,kind:'late_close',level,
           title:`${level===2?'تصعيد: ':''}إغلاق متأخر — ${branch.name_ar} ${date}`,
           details:{date,status:day?day.status:'not_started',close_time:settings.close_time},
           dedupe:`late_close:${branchId}:${date}:L${level}`})) created.push('late_close');
+      }
+      if (lateDate && lateDate!==today) {
+        const yday = await db.prepare('SELECT * FROM branch_days WHERE branch_id=? AND date=?').get(branchId,lateDate);
+        if (!(yday && yday.status==='closed')) {
+          const level = minutesLate>=esc ? 2 : 1;
+          if (await raiseAlert(db,{orgId:user.org_id,branchId,kind:'late_close',level,
+            title:`${level===2?'تصعيد: ':''}إغلاق متأخر — ${branch.name_ar} ${lateDate}`,
+            details:{date:lateDate,status:yday?yday.status:'not_started',close_time:settings.close_time},
+            dedupe:`late_close:${branchId}:${lateDate}:L${level}`})) created.push('late_close');
+        }
       }
       if (day) { // waste limits from the day's current lines
         const view = await mv.dayView(db,user,branchId,date);
@@ -372,7 +393,7 @@ async function storeCatalog(db,slug=null) {
     note:'الأسعار المعروضة من قائمة المطعم المعتمدة؛ الأصناف بلا سعر يُؤكد سعرها عند تأكيد الطلب.' };
 }
 async function createOrder(db,{branch_id,customer_name,customer_phone,customer_address=null,note=null,items=[],channel='store',created_by=null,org_id=null,
-    fulfillment=null,delivery_zone=null,delivery_near=null,scheduled_slot=null,coupon_code=null,loyalty_redeem_points=0,address_label=null,customer_neighborhood=null,customer_lat=null,customer_lng=null}={}) {
+    fulfillment=null,delivery_zone=null,delivery_near=null,scheduled_slot=null,coupon_code=null,loyalty_redeem_points=0,address_label=null,customer_neighborhood=null,customer_lat=null,customer_lng=null,at=null}={}) {
   const branchRow=await db.prepare('SELECT * FROM branches WHERE id=?').get(branch_id);
   const oid=org_id||branchRow?.org_id||await orgId(db); if(!oid) throw err('المتجر غير مهيأ بعد','NOT_FOUND');
   const branch=branchRow&&branchRow.org_id===oid?branchRow:null;
@@ -398,7 +419,7 @@ async function createOrder(db,{branch_id,customer_name,customer_phone,customer_a
     : fulfillment==='pickup' ? 'pickup' : (customer_address ? 'delivery' : 'pickup');
   if (fulfil==='delivery' && !String(customer_address||'').trim()) throw err('عنوان التوصيل مطلوب لطلبات التوصيل');
   await growth.validateSlot(db,oid,settings,branch_id,scheduled_slot||null);
-  assertWorkHours(settings,branch_id,scheduled_slot||null);
+  assertWorkHours(settings,branch_id,scheduled_slot||null,at?new Date(at):new Date());
   const orderDate=scheduled_slot?scheduled_slot.slice(0,10):mv.today();
   if (orderDate<=mv.today()) {
     const avail=await branchAvailability(db,oid,branch_id,orderDate);

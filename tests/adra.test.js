@@ -12,7 +12,7 @@ const tools = require('../src/tools');
 
 let db, owner, mgrF;
 before(async () => {
-  db = openDb(':memory:'); await seed(db);
+  db = openDb(':memory:'); await seed(db, process.env, { enforceWorkHours:false });
   owner = (await login(db, 'admin@durat.local', 'adra-admin-change-me')).user;
   mgrF = (await login(db, 'fakhriyah@durat.local', 'adra-fakhriyah-change-me')).user;
 });

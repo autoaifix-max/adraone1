@@ -10,7 +10,7 @@ const {toXlsxRows}=require('../src/exporter');
 const {createHandler}=require('../src/server');
 
 async function fixture(){
-  const db=openDb(':memory:');await seed(db);
+  const db=openDb(':memory:');await seed(db, process.env, { enforceWorkHours:false });
   const owner=(await login(db,'admin@durat.local','adra-admin-change-me')).user;
   const mgr=(await login(db,'fakhriyah@durat.local','adra-fakhriyah-change-me')).user;
   return {db,owner,mgr};

@@ -49,7 +49,7 @@ async function loadSlots(){
     const branchId=Number($('stBranch').value);
     const b=d.branches.find(x=>x.branch_id===branchId)||d.branches[0];
     $('stSlot').innerHTML='<option value="">أقرب وقت ممكن</option>'+(b?b.slots.map(s=>
-      `<option value="${s.slot}" ${s.full?'disabled':''}>اليوم ${s.time}${s.full?' (ممتلئة)':` (متبقٍ ${s.remaining})`}</option>`).join(''):'');
+      `<option value="${s.slot}" ${s.full?'disabled':''}>${s.after_midnight?'بعد منتصف الليل':'اليوم'} ${s.time}${s.full?' (ممتلئة)':` (متبقٍ ${s.remaining})`}</option>`).join(''):'');
     if(d.suggestion?.suggested_branch)
       $('branchSuggest').textContent=`اقتراح الفرع الأقل ازدحاماً الآن: ${d.suggestion.suggested_branch} (${d.suggestion.basis})`;
   }catch(e){ /* slots optional */ }

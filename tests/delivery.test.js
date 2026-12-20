@@ -6,7 +6,7 @@ const ops=require('../src/ops'); const delivery=require('../src/delivery');
 const { createHandler }=require('../src/server'); const http=require('node:http');
 
 async function fixture(){
-  const db=openDb(':memory:'); await seed(db);
+  const db=openDb(':memory:'); await seed(db, process.env, { enforceWorkHours:false });
   const owner=(await login(db,'admin@durat.local','adra-admin-change-me')).user;
   const mgrF=(await login(db,'fakhriyah@durat.local','adra-fakhriyah-change-me')).user;
   const branches=owner.branches; const products=await mv.listProducts(db,owner);
@@ -150,7 +150,7 @@ test('location: explicit consent, shift only, stop deletes, map isolation, custo
 });
 
 test('HTTP delivery routes + courier isolation + store neighborhood/location',async()=>{
-  const db=openDb(':memory:'); await seed(db);
+  const db=openDb(':memory:'); await seed(db, process.env, { enforceWorkHours:false });
   const ownerLogin=await login(db,'admin@durat.local','adra-admin-change-me');
   const owner=ownerLogin.user;
   const {user}=await courier(db,owner,owner.branches[0],'http7@test.local');

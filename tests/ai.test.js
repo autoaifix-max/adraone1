@@ -7,7 +7,7 @@ const { login }=require('../src/auth'); const mv=require('../src/movement');
 const ops=require('../src/ops'); const smart=require('../src/smart'); const ai=require('../src/ai');
 
 async function fixture(){
-  const db=openDb(':memory:'); await seed(db);
+  const db=openDb(':memory:'); await seed(db, process.env, { enforceWorkHours:false });
   const owner=(await login(db,'admin@durat.local','adra-admin-change-me')).user;
   const mgrF=(await login(db,'fakhriyah@durat.local','adra-fakhriyah-change-me')).user;
   const products=await mv.listProducts(db,owner);

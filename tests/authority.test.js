@@ -6,7 +6,7 @@ const ops=require('../src/ops'); const delivery=require('../src/delivery');
 const authority=require('../src/authority');
 
 async function fixture(){
-  const db=openDb(':memory:'); await seed(db);
+  const db=openDb(':memory:'); await seed(db, process.env, { enforceWorkHours:false });
   const owner=(await login(db,'admin@durat.local','adra-admin-change-me')).user;
   const products=await mv.listProducts(db,owner);
   return {db,owner,branches:owner.branches,byName:n=>products.find(p=>p.name===n)};

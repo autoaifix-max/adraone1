@@ -7,7 +7,7 @@ const ops=require('../src/ops'); const apps=require('../src/apps');
 const { createHandler }=require('../src/server'); const http=require('node:http');
 
 async function fixture(){
-  const db=openDb(':memory:'); await seed(db);
+  const db=openDb(':memory:'); await seed(db, process.env, { enforceWorkHours:false });
   const owner=(await login(db,'admin@durat.local','adra-admin-change-me')).user;
   const mgrF=(await login(db,'fakhriyah@durat.local','adra-fakhriyah-change-me')).user;
   const mgrQ=(await login(db,'qadisiyah@durat.local','adra-qadisiyah-change-me')).user;

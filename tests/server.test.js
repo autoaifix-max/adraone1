@@ -13,7 +13,7 @@ const { createLoginLimiter } = require('../src/ratelimit');
 
 let server, base, db;
 before(async () => {
-  db = openDb(':memory:'); await seed(db);
+  db = openDb(':memory:'); await seed(db, process.env, { enforceWorkHours:false });
   server = http.createServer(createHandler({ db, limiter: createLoginLimiter({ max: 3 }) }));
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;

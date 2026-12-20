@@ -95,7 +95,7 @@ async function transcribeAudio(audioBase64,mime,env,fetchImpl){
   return clean(data.text,2000);
 }
 async function conversationTurn(db,{restaurant_slug=null,channel='whatsapp',phone,name=null,text='',
-    transcript=null,audio_base64=null,audio_mime=null,branch_id=null,simulate=true}={},
+    transcript=null,audio_base64=null,audio_mime=null,branch_id=null,simulate=true,at=null}={},
     {env=process.env,fetchImpl=globalThis.fetch}={}){
   const org=await conversationOrg(db,restaurant_slug);
   const settings=await ops.getSettings(db,org.id);
@@ -155,17 +155,22 @@ async function conversationTurn(db,{restaurant_slug=null,channel='whatsapp',phon
       else if(fulfillment==='delivery'&&!address)
         reply=cartSummary(cart,settings,fulfillment,deliveryNear)+'\nأرسل عنوان التوصيل بصيغة: العنوان: الحي والشارع، ثم «تأكيد». أو اكتب «استلام».';
       else{
-        const created=await ops.createOrder(db,{branch_id:branchId,customer_name:customerName,
+        let created;
+        try{ created=await ops.createOrder(db,{branch_id:branchId,customer_name:customerName,
           customer_phone:ph,customer_address:fulfillment==='delivery'?address:null,
           note:`طلب ${channel==='phone'?'وكيل هاتف':'محادثة واتساب'}${simulate?' (محاكاة/قناة غير رسمية)':''}`,
           items:cart.map(i=>({product_id:i.product_id,qty:i.qty})),
-          channel:channel==='phone'?'phone_agent':'whatsapp',org_id:org.id,fulfillment,delivery_near:deliveryNear});
+          channel:channel==='phone'?'phone_agent':'whatsapp',org_id:org.id,fulfillment,delivery_near:deliveryNear,at});
         order={id:created.id,code:created.code,total_sar:created.total_sar,branch:created.branch,
           tracking_token:created.tracking_token,delivery_code:created.delivery_code};
         state='ordered';
         await db.prepare('UPDATE conversation_sessions SET order_id=? WHERE id=?').run(created.id,s.id);
         reply=`تم تأكيد طلبك ${created.code} في ${created.branch}. الإجمالي ${created.total_sar} ر.س${fulfillment==='delivery'?(created.delivery_fee?` شامل توصيل ${created.delivery_fee} ر.س`:' والتوصيل مجاني')+(created.delivery_fee_reason?' — '+created.delivery_fee_reason:''):''}، الدفع عند ${fulfillment==='delivery'?'التسليم':'الاستلام'}. رمز التسليم ${created.delivery_code}.`;
         cart=[];
+        }catch(e){
+          if(!/خارج أوقات عمل/.test(e.message)) throw e;
+          reply=`عذراً، نحن خارج أوقات العمل الآن (${settings.open_time}–${settings.close_time_slots} يومياً). سلتك محفوظة؛ اكتب «تأكيد» بعد الفتح لإرسال الطلب.`;
+        }
       }
     }else if(/(سله|سلتي|المجموع)/.test(t)){
       reply=cartSummary(cart,settings,fulfillment,deliveryNear)+`\nالفرع: ${branches.find(b=>b.id===branchId)?.name_ar||'—'} · ${fulfillment==='delivery'?'توصيل':'استلام'}. اكتب «تأكيد» للإرسال.`;
