@@ -36,7 +36,10 @@ const DEFAULT_SETTINGS = { close_time:'23:00', escalation_minutes:'60', waste_li
   ai_monthly_budget_sar:'20', ai_price_in_per_1m_sar:'', ai_price_out_per_1m_sar:'',
   ai_daily_request_limit:'0', ai_share_customer_data:'0',
   work_hours_enforced:'0', order_late_minutes:'60',
-  customer_location_tracking_enabled:'0', courier_location_stale_minutes:'5',expose_courier_whatsapp_to_customer:'0' };
+  customer_location_tracking_enabled:'0', courier_location_stale_minutes:'5',expose_courier_whatsapp_to_customer:'0',
+  ai_authority_level:'proposals', ai_emergency_stop:'0',
+  ai_max_discount_percent:'10', ai_max_coupon_uses:'20',
+  ai_max_transfer_qty:'50', ai_max_prep_qty:'500' };
 async function getSettings(db, orgId) {
   const rows = await db.prepare('SELECT key,value FROM settings WHERE org_id=?').all(orgId);
   const settings = { ...DEFAULT_SETTINGS, ...Object.fromEntries(rows.map(r=>[r.key,r.value])) };
@@ -68,6 +71,9 @@ async function setSettings(db, user, patch={}) {
     if (k==='theme_default' && v && !['dark','light'].includes(v)) throw err('المظهر الافتراضي: dark أو light');
     if (k==='alerts_enabled' && v && !['0','1'].includes(v)) throw err('تفعيل التنبيهات: 0 أو 1');
     if (['ai_enabled','ai_share_customer_data','work_hours_enforced','customer_location_tracking_enabled'].includes(k) && v && !['0','1'].includes(v)) throw err('قيمة تفعيل الذكاء: 0 أو 1');
+    if (k==='ai_authority_level' && v==='max_auto') throw err('أقصى تنفيذ يُفعّل من قسم صلاحيات الذكاء بتأكيد صريح فقط');
+    if (k==='ai_authority_level' && v && !['read_only','proposals','limited_auto'].includes(v)) throw err('مستوى صلاحية ذكاء غير صالح');
+    if (['ai_max_discount_percent','ai_max_coupon_uses','ai_max_transfer_qty','ai_max_prep_qty'].includes(k) && (!Number.isFinite(Number(v))||Number(v)<0)) throw err('حد صلاحية ذكاء غير صالح');
     if (k==='courier_location_stale_minutes' && (!Number.isInteger(Number(v))||Number(v)<1)) throw err('حد قدم موقع المندوب دقائق صحيحة موجبة');
     if (k==='order_late_minutes' && (!Number.isInteger(Number(v))||Number(v)<1)) throw err('حد تأخر الطلب دقائق صحيحة موجبة');
     if (k==='ai_daily_request_limit' && (!Number.isInteger(Number(v))||Number(v)<0)) throw err('حد طلبات الذكاء اليومي عدد صحيح غير سالب (0 = بلا حد داخلي)');

@@ -319,7 +319,16 @@ window.ordTransition7=async(id,status)=>{ try{
 }catch(e){ alert(e.message); } };
 
 /* settings additions */
-async function loadSettings7(){ try{
+async function loadAuthority7(){ try{
+  const a=await api('/api/ai/authority');
+  if($7('setAiAuthority')) $7('setAiAuthority').value=a.level;
+  if($7('setAiMaxDiscount')) $7('setAiMaxDiscount').value=a.limits.max_discount_percent;
+  if($7('setAiMaxUses')) $7('setAiMaxUses').value=a.limits.max_coupon_uses;
+  if($7('setAiMaxTransfer')) $7('setAiMaxTransfer').value=a.limits.max_transfer_qty;
+  if($7('setAiMaxPrep')) $7('setAiMaxPrep').value=a.limits.max_prep_qty;
+  if($7('aiAuthorityOut')) $7('aiAuthorityOut').textContent=a.note+(a.emergency_stop?' · الإيقاف الطارئ مفعّل الآن':'');
+}catch(e){} }
+async function loadSettings7(){ loadAuthority7(); try{
   const s=await api('/api/settings');
   if($7('setCustLoc')) $7('setCustLoc').value=s.customer_location_tracking_enabled||'0';
   if($7('setCourierWa')) $7('setCourierWa').value=s.expose_courier_whatsapp_to_customer||'0';
@@ -338,6 +347,23 @@ if($7('setSave')) $7('setSave').onclick=async()=>{
   }catch(e){ alert(e.message); }
 };
 
+if($7('aiAuthoritySave')) $7('aiAuthoritySave').onclick=async()=>{ try{
+  const level=$7('setAiAuthority').value; let confirm=null;
+  if(level==='max_auto'){ confirm=prompt('تأكيد صريح: اكتب «أفعّل أقصى تنفيذ» لتفعيل أقصى تنفيذ تلقائي ضمن الحدود الصلبة');
+    if(confirm!=='أفعّل أقصى تنفيذ') return alert('لم يُفعّل أقصى تنفيذ؛ التأكيد غير مطابق'); }
+  const a=await api('/api/ai/authority',{method:'PUT',body:JSON.stringify({level,confirm,limits:{
+    max_discount_percent:Number($7('setAiMaxDiscount').value),max_coupon_uses:Number($7('setAiMaxUses').value),
+    max_transfer_qty:Number($7('setAiMaxTransfer').value),max_prep_qty:Number($7('setAiMaxPrep').value)}})});
+  alert('صلاحية الذكاء الآن: '+a.level_ar); loadAuthority7();
+}catch(e){ alert(e.message); } };
+if($7('aiEmergencyStop')) $7('aiEmergencyStop').onclick=async()=>{ try{
+  await api('/api/ai/authority/emergency-stop',{method:'POST',body:JSON.stringify({stop:true})});
+  alert('توقف تنفيذ الذكاء فوراً'); loadAuthority7();
+}catch(e){ alert(e.message); } };
+if($7('aiEmergencyResume')) $7('aiEmergencyResume').onclick=async()=>{ try{
+  await api('/api/ai/authority/emergency-stop',{method:'POST',body:JSON.stringify({stop:false})});
+  alert('أُلغي الإيقاف الطارئ'); loadAuthority7();
+}catch(e){ alert(e.message); } };
 /* wire tabs + polling for new orders while orders tab is open */
 document.querySelectorAll('#tabs button').forEach(b=>b.addEventListener('click',()=>{
   injectOpsUi(); bindCourierOps();

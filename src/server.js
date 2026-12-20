@@ -19,6 +19,7 @@ const smart = require('./smart');
 const apps = require('./apps');
 const ai = require('./ai');
 const delivery = require('./delivery');
+const authority = require('./authority');
 const { toCsv, toXlsx, toCsvRows, toXlsxRows } = require('./exporter');
 const { backupDb, verifyBackup, POSTGRES_BACKUP_MSG } = require('./backup');
 const { createLoginLimiter } = require('./ratelimit');
@@ -333,6 +334,21 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
         const notifM = url.pathname.match(/^\/api\/notifications\/(\d+)\/ack$/);
         if (notifM && req.method === 'POST')
           return send(res, 200, await delivery.ackNotification(db,user,Number(notifM[1])), undefined, {}, env);
+        if (url.pathname === '/api/ai/authority' && req.method === 'GET')
+          return send(res, 200, await authority.authorityState(db,user), undefined, {}, env);
+        if (url.pathname === '/api/ai/authority' && req.method === 'PUT')
+          return send(res, 200, await authority.setAuthority(db,user,await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/ai/authority/emergency-stop' && req.method === 'POST') {
+          const body=await json(req);
+          return send(res, 200, await authority.emergencyStop(db,user,body.stop!==false), undefined, {}, env);
+        }
+        if (url.pathname === '/api/ai/actions' && req.method === 'POST')
+          return send(res, 200, await authority.executeAiAction(db,user,await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/ai/executions' && req.method === 'GET')
+          return send(res, 200, {rows:await authority.listExecutions(db,user)}, undefined, {}, env);
+        const aiRbM = url.pathname.match(/^\/api\/ai\/executions\/(\d+)\/rollback$/);
+        if (aiRbM && req.method === 'POST')
+          return send(res, 200, await authority.rollbackExecution(db,user,Number(aiRbM[1])), undefined, {}, env);
         if (url.pathname === '/api/courier-profiles' && req.method === 'GET')
           return send(res, 200, await delivery.profileRows(db,user), undefined, {}, env);
         if (url.pathname === '/api/courier-profiles' && req.method === 'POST')

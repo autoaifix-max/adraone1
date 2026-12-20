@@ -362,6 +362,21 @@
     <p class="hint" id="aiGroqHelp">إعداد Groq المجاني: نموذج qwen/qwen3.8-27b عبر https://api.groq.com/openai/v1، أسعار صفرية ضمن الخطة المجانية فقط، وحد داخلي 90 طلباً/يوم. حدود Groq المنشورة: 10 طلبات/دقيقة، 100/يوم، 8 آلاف توكن/دقيقة، 200 ألف/يوم، وقد تختلف حدود منظمتك. لتفعيل المفتاح: 1) أنشئ مفتاحاً مجانياً من Groq Console ← API Keys. 2) ضعه بنفسك في Vercel ← مشروع adraone ← Settings ← Environment Variables باسم ADRA_AI_API_KEY في Production، دون إرساله في المحادثة أو إدخاله هنا. 3) أعد النشر Redeploy ثم اضغط اختبار اتصال الذكاء.</p>
     <p class="hint">بلا مفتاح يعمل المساعد الحتمي موسوماً «وضع بلا نموذج لغوي». الإجراءات مقترحات معلقة باعتماد الإدارة، ولا وصول مباشر من النموذج لقاعدة البيانات.</p>
     <h4>المناديب والطلبات والخريطة</h4>
+    <h4>صلاحيات الذكاء الاصطناعي</h4>
+    <p class="hint">الافتراضي الآمن: مقترحات باعتماد الإدارة. أقصى تنفيذ لا يعمل إلا إذا فعّله أبو مانع بنفسه هنا بتأكيد صريح، ويبقى ضمن حدود صلبة: لا كلمات مرور أو صلاحيات، لا حذف، لا تعديل إغلاق معتمد، لا تغيير أسعار أساسية، لا دفع، لا حملة جماعية، ولا تجاوز حدود الخصم/التحويل/التجهيز أدناه. كل تنفيذ تلقائي بسجل تدقيق وتنبيه إدارة وتراجع حيث أمكن.</p>
+    <label>مستوى صلاحية الذكاء<select id="setAiAuthority">
+      <option value="read_only">قراءة فقط</option>
+      <option value="proposals" selected>مقترحات باعتماد الإدارة (الافتراضي)</option>
+      <option value="limited_auto">تنفيذ تلقائي محدود (إسناد/تنبيه/تقرير)</option>
+      <option value="max_auto">أقصى تنفيذ تلقائي ضمن الحدود</option></select></label>
+    <label>حد خصم كوبون الذكاء %<input id="setAiMaxDiscount" type="number" min="0" value="10"></label>
+    <label>حد استخدام كوبون الذكاء<input id="setAiMaxUses" type="number" min="0" value="20"></label>
+    <label>حد كمية تحويل الذكاء<input id="setAiMaxTransfer" type="number" min="0" value="50"></label>
+    <label>حد كمية تجهيز/طلب معمل الذكاء<input id="setAiMaxPrep" type="number" min="0" value="500"></label>
+    <div class="row wrap"><button type="button" id="aiAuthoritySave">حفظ صلاحيات الذكاء</button>
+    <button type="button" id="aiEmergencyStop">إيقاف طارئ لتنفيذ الذكاء</button>
+    <button type="button" id="aiEmergencyResume">إلغاء الإيقاف الطارئ</button></div>
+    <p id="aiAuthorityOut" class="hint"></p>
     <label>إظهار واتساب المندوب للعميل عند خروج طلبه فقط<select id="setCourierWa"><option value="0">موقوف — الافتراضي</option><option value="1">مفعل بقرار الإدارة</option></select></label>
     <label>إظهار موقع المندوب للعميل عند خروج طلبه<select id="setCustLoc"><option value="0">موقوف — الافتراضي</option><option value="1">مفعل بقرار الإدارة</option></select></label>
     <label>اعتبار موقع المندوب قديماً بعد (دقائق)<input id="setLocStale" type="number" min="1" value="5"></label>
