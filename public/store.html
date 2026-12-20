@@ -28,7 +28,10 @@
 <p id="couponOut" class="hint"></p>
 <label>استبدال نقاط ولاء (نقطة = 1 ر.س، حد 20% من الأصناف)<input id="stPoints" type="number" min="0" value="0" inputmode="numeric"></label>
 <label>ملاحظة<input id="stNote"></label>
-<button id="stOrder" class="big">إرسال الطلب</button>
+<label>طريقة الدفع<select id="stPayment"><option value="cash_on_delivery">عند الاستلام/التسليم</option><option value="mada">مدى (إن فُعّلت)</option><option value="apple_pay">Apple Pay (إن فُعّلت)</option></select></label>
+<label><input id="stConsent" type="checkbox"> أوافق على تذكيري بسلتي وعروض شخصية عبر واتساب (اختياري)</label>
+<div class="row wrap"><button id="stOrder" class="big">إرسال الطلب</button>
+<button id="stSaveCart" type="button">حفظ سلة للتذكير بموافقتي</button></div>
 <p id="stOut" class="hint"></p></section>
 <section class="card"><h2>طلباتي: إعادة طلب وعناوين ونقاط</h2>
 <p class="hint">التعريف برقم الجوال + رمز تتبع طلب سابق (لا كلمة مرور). حدّ هذا التحقق: من يملك رابط تتبع قديماً يرى العناوين والنقاط؛ رمز تحقق جوال ينتظر ربط واتساب الرسمي.</p>

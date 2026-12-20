@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0284c7"><title>أدرى — تطبيق العميل الموحد</title>
+<link rel="stylesheet" href="style.css"></head>
+<body>
+<header><h1>مطاعم أدرى</h1><p>رابط واحد للمتاجر المفعلة: بحث وطلب وتتبع وولاء ومراجعات</p></header>
+<main>
+<section class="card"><h2>ابحث عن مطعم أو منتج</h2>
+<div class="row wrap"><label>بحث<input id="cuSearch" type="search" placeholder="ورق عنب، برجر، عنيزة…"></label>
+<button id="cuSearchBtn" type="button">بحث</button></div>
+<p id="cuNote" class="hint"></p><div id="cuRestaurants" class="grid"></div></section>
+<section class="card"><h2>تتبع طلب</h2>
+<div class="row wrap"><label>رقم الطلب<input id="cuCode" placeholder="AD-XXXXXX"></label>
+<label>رمز التتبع<input id="cuToken"></label><button id="cuTrackBtn" type="button">تتبع</button></div>
+<div id="cuTrackOut"></div></section>
+<section class="card"><h2>حسابي الموحد والولاء والموافقات</h2>
+<p class="hint">التعريف برقم الجوال + رمز تتبع طلب سابق. لا عروض شخصية أو تذكير سلة دون موافقتك الصريحة.</p>
+<div class="row wrap"><label>المطعم<select id="cuOrg"></select></label>
+<label>رقم الجوال<input id="cuPhone" inputmode="tel"></label>
+<label>رمز تتبع سابق<input id="cuProfileToken"></label>
+<button id="cuProfileBtn" type="button">عرض حسابي</button></div>
+<label><input id="cuMarketing" type="checkbox"> أوافق على عروض شخصية</label>
+<label><input id="cuWhatsappConsent" type="checkbox"> أوافق على رسائل واتساب وتذكير السلة</label>
+<button id="cuConsentBtn" type="button">حفظ الموافقات</button>
+<div id="cuProfileOut"></div></section>
+<section class="card"><h2>مراجعات طلبات مسلمة</h2><div id="cuReviews"></div></section>
+</main><script src="customer.js"></script></body></html>

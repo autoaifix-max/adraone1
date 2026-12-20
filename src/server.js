@@ -22,6 +22,8 @@ const delivery = require('./delivery');
 const courierApp = require('./courier-app');
 const authority = require('./authority');
 const restaurant = require('./restaurant');
+const platform = require('./platform');
+const modern = require('./modern');
 const { toCsv, toXlsx, toCsvRows, toXlsxRows } = require('./exporter');
 const { backupDb, verifyBackup, POSTGRES_BACKUP_MSG } = require('./backup');
 const { createLoginLimiter } = require('./ratelimit');
@@ -50,7 +52,7 @@ function readBody(req) {
     let d = '';
     req.on('data', c => {
       d += c;
-      if (d.length > 8e6) { const e = new Error('حجم الطلب كبير جداً'); e.code = 'TOO_LARGE'; reject(e); req.destroy(); }
+      if (d.length > 12e6) { const e = new Error('حجم الطلب كبير جداً'); e.code = 'TOO_LARGE'; reject(e); req.destroy(); }
     });
     req.on('end', () => resolve(d));
     req.on('error', reject);
@@ -173,6 +175,77 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
         limiter.recordSuccess(key);
         return send(res, 201, r, undefined, {}, env);
       }
+
+      /* ---- platform + modern public surfaces ---- */
+      if (url.pathname === '/api/platform/plans' && req.method === 'GET')
+        return send(res, 200, platform.publicPlans(), undefined, {}, env);
+      if (url.pathname === '/api/customer/restaurants' && req.method === 'GET')
+        return send(res, 200, await platform.publicRestaurants(db, { q:q.q||'' }), undefined, {}, env);
+      if (url.pathname === '/api/customer/reviews' && req.method === 'GET') {
+        const org = await ops.orgBySlug(db, q.restaurant||null);
+        if (!org) return send(res, 404, { error:'مطعم غير موجود' }, undefined, {}, env);
+        return send(res, 200, await modern.publicReviews(db, org.id), undefined, {}, env);
+      }
+      if (url.pathname === '/api/customer/profile/unified' && req.method === 'POST') {
+        const body = await json(req);
+        const org = await ops.orgBySlug(db, body.restaurant_slug||null);
+        if (!org) return send(res, 404, { error:'مطعم غير موجود' }, undefined, {}, env);
+        return send(res, 200, await modern.unifiedCustomer(db, org.id, body.phone, body.token), undefined, {}, env);
+      }
+      if (url.pathname === '/api/customer/consent' && req.method === 'POST') {
+        const body = await json(req);
+        const org = await ops.orgBySlug(db, body.restaurant_slug||null);
+        if (!org) return send(res, 404, { error:'مطعم غير موجود' }, undefined, {}, env);
+        return send(res, 200, await modern.updateCustomerConsent(db, org.id, body), undefined, {}, env);
+      }
+      if (url.pathname === '/api/customer/abandoned-cart' && req.method === 'POST') {
+        const key = `${clientIp(req, env)}|abandoned-cart`;
+        const gate = limiter.check(key);
+        if (!gate.allowed) return send(res, 429, { error:'طلبات كثيرة؛ انتظر ثم حاول مجدداً' }, undefined, {}, env);
+        const body = await json(req);
+        const org = await ops.orgBySlug(db, body.restaurant_slug||null);
+        if (!org) return send(res, 404, { error:'مطعم غير موجود' }, undefined, {}, env);
+        const r = await modern.saveAbandonedCart(db, org.id, body);
+        limiter.recordSuccess(key);
+        return send(res, 201, r, undefined, {}, env);
+      }
+      if (url.pathname === '/api/store/payment' && req.method === 'POST') {
+        const body = await json(req);
+        const orderOrg = body.restaurant_slug ? await ops.orgBySlug(db, body.restaurant_slug) : null;
+        const settings = await ops.getSettings(db, orderOrg?.id || (await ops.orgBySlug(db,null))?.id);
+        return send(res, 200, await platform.createPayment(db, body, settings, env), undefined, {}, env);
+      }
+      if (url.pathname === '/api/payment/webhook' && req.method === 'POST')
+        return send(res, 200, await platform.paymentWebhook(db, await json(req),
+          req.headers['x-adra-payment-secret'], env), undefined, {}, env);
+      if (url.pathname === '/api/phone/webhook' && req.method === 'POST')
+        return send(res, 200, await modern.phoneWebhook(db, await json(req),
+          req.headers['x-adra-phone-secret'], { env }), undefined, {}, env);
+      if (url.pathname === '/api/agent/openapi.json' && req.method === 'GET')
+        return send(res, 200, modern.agentOpenApi(), undefined, {}, env);
+      if (url.pathname === '/api/agent/menu' && req.method === 'GET')
+        return send(res, 200, await modern.agentMenu(db,
+          req.headers['x-adra-api-key'] || requestToken(req), q.restaurant||null), undefined, {}, env);
+      if (url.pathname === '/api/agent/orders' && req.method === 'POST') {
+        const key = `${clientIp(req, env)}|agent-order`;
+        const gate = limiter.check(key);
+        if (!gate.allowed) return send(res, 429, { error:'طلبات وكلاء كثيرة؛ انتظر ثم حاول مجدداً' }, undefined, {}, env);
+        const r = await modern.agentCreateOrder(db,
+          req.headers['x-adra-api-key'] || requestToken(req), await json(req));
+        limiter.recordSuccess(key);
+        return send(res, 201, r, undefined, {}, env);
+      }
+      if (url.pathname === '/api/agent/orders' && req.method === 'GET') {
+        await modern.authenticateApiKey(db, req.headers['x-adra-api-key'] || requestToken(req), 'orders:read');
+        return send(res, 200, await ops.trackOrder(db, q.code, q.token), undefined, {}, env);
+      }
+      const intM = url.pathname.match(/^\/api\/integrations\/([a-z_]+)\/orders\/webhook$/);
+      if (intM && req.method === 'POST') {
+        const body = await json(req);
+        return send(res, 201, await modern.integrationOrderWebhook(db, {
+          provider:intM[1], org_slug:body.restaurant_slug || q.restaurant, payload:body,
+          secret:req.headers['x-adra-integration-secret'] }, env), undefined, {}, env);
+      }
       if (url.pathname === '/api/whatsapp/status' && req.method === 'GET')
         return send(res, 200, ops.whatsappStatus(env), undefined, {}, env);
       if (url.pathname === '/api/whatsapp/webhook' && req.method === 'GET') {
@@ -184,7 +257,7 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
       if (url.pathname === '/api/whatsapp/webhook' && req.method === 'POST') {
         if (!env.WHATSAPP_VERIFY_TOKEN) return send(res, 501,
           { error: 'واتساب الرسمي غير مفعّل بعد؛ روابط wa.me تعمل دون ربط' }, undefined, {}, env);
-        return send(res, 200, await ops.whatsappWebhookReceive(db, await json(req)), undefined, {}, env);
+        return send(res, 200, await modern.whatsappWebhook(db, await json(req), { env }), undefined, {}, env);
       }
       if (url.pathname.startsWith('/api/')) {
         const user = await authed(req); if (!user) return send(res, 401, { error: 'يلزم تسجيل الدخول' }, undefined, {}, env);
@@ -201,7 +274,7 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
             && !['/api/me','/api/logout','/api/orders','/api/couriers','/api/alerts','/api/settings',
                  '/api/scan','/api/feedback','/api/stockout','/api/products','/api/smart/overview',
                  '/api/home','/api/pos/sales','/api/warehouse','/api/factory-orders',
-                 '/api/smart/assignment','/api/smart/proposals','/api/smart/churn','/api/smart/route','/api/chat','/api/ai/status','/api/ai/summary','/api/ai/search','/api/notifications','/api/couriers/map','/api/couriers/performance'].includes(url.pathname)
+                 '/api/smart/assignment','/api/smart/proposals','/api/smart/churn','/api/smart/route','/api/chat','/api/ai/status','/api/ai/summary','/api/ai/search','/api/notifications','/api/couriers/map','/api/couriers/performance','/api/modern/kds','/api/modern/kds/action','/api/modern/conversation/simulate','/api/modern/phone/simulate','/api/modern/conversations','/api/modern/attendance'].includes(url.pathname)
             && !/^\/api\/orders\/\d+\/(transition|assign|assignment-suggestion|fail-delivery|print)$/.test(url.pathname)
             && !/^\/api\/couriers\/\d+$/.test(url.pathname)
             && !/^\/api\/notifications\/\d+\/ack$/.test(url.pathname)
@@ -419,8 +492,13 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
           return send(res, 201, await ops.createOrder(db, { ...body, channel: body.channel==='whatsapp'?'whatsapp':'admin', created_by: user.id, org_id: user.org_id }), undefined, {}, env);
         }
         const ordM = url.pathname.match(/^\/api\/orders\/(\d+)\/transition$/);
-        if (ordM && req.method === 'POST')
-          return send(res, 200, await ops.transitionOrder(db, user, Number(ordM[1]), await json(req)), undefined, {}, env);
+        if (ordM && req.method === 'POST') {
+          const updated = await ops.transitionOrder(db, user, Number(ordM[1]), await json(req));
+          if (['preparing','ready','delivered'].includes(updated.status))
+            updated.inventory_deduction = await modern.deductForOrder(db, updated.id, user.id)
+              .catch(e => ({ deducted:false, error:e.message }));
+          return send(res, 200, updated, undefined, {}, env);
+        }
         if (url.pathname === '/api/scan' && req.method === 'POST')
           return send(res, 200, await ops.scanLookup(db, user, (await json(req)).code), undefined, {}, env);
         if (url.pathname === '/api/report/day') {
@@ -483,6 +561,139 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
             { 'Content-Disposition': `attachment; filename="adra-weekly-${data.from}-${data.to}.csv"` }, env);
         }
 
+
+        /* ---- platform batch: readiness/subscriptions/templates/import/payment/WhatsApp/owner/reports/jobs ---- */
+        if (url.pathname === '/api/platform/readiness' && req.method === 'GET')
+          return send(res, 200, await platform.readiness(db, user, env), undefined, {}, env);
+        if (url.pathname === '/api/platform/readiness/trial-day' && req.method === 'POST')
+          return send(res, 200, await platform.markTrialDay(db, user), undefined, {}, env);
+        if (url.pathname === '/api/platform/owner' && req.method === 'GET')
+          return send(res, 200, await platform.ownerDashboard(db, user), undefined, {}, env);
+        if (url.pathname === '/api/platform/subscription' && req.method === 'POST')
+          return send(res, 200, await platform.updateSubscription(db, user, await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/platform/invoice' && req.method === 'POST')
+          return send(res, 201, await platform.createInvoice(db, user, await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/platform/templates' && req.method === 'GET')
+          return send(res, 200, platform.activityTemplates(), undefined, {}, env);
+        if (url.pathname === '/api/platform/templates/draft' && req.method === 'POST')
+          return send(res, 201, await platform.createTemplateDraft(db, user, await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/platform/menu-import' && req.method === 'POST')
+          return send(res, 201, await platform.importMenu(db, user, await json(req), { env }), undefined, {}, env);
+        if (url.pathname === '/api/platform/menu-import/apply' && req.method === 'POST')
+          return send(res, 200, await platform.applyMenuImport(db, user, await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/platform/payment/status' && req.method === 'GET') {
+          if (user.role !== 'owner') return send(res, 403, { error:'الدفع الإلكتروني للإدارة العليا' }, undefined, {}, env);
+          return send(res, 200, platform.paymentStatus(await ops.getSettings(db,user.org_id), env), undefined, {}, env);
+        }
+        if (url.pathname === '/api/platform/whatsapp/templates' && req.method === 'GET')
+          return send(res, 200, await platform.whatsappTemplates(db, user, env), undefined, {}, env);
+        if (url.pathname === '/api/platform/whatsapp/templates' && req.method === 'POST')
+          return send(res, 200, await platform.upsertWhatsappTemplate(db, user, await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/platform/whatsapp/send-template' && req.method === 'POST')
+          return send(res, 200, await platform.sendWhatsappTemplate(db, user, await json(req), env), undefined, {}, env);
+        if (url.pathname === '/api/platform/owner-report' && req.method === 'POST')
+          return send(res, 200, await platform.morningReport(db, user, await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/platform/owner-reports' && req.method === 'GET')
+          return send(res, 200, await platform.listOwnerReports(db, user), undefined, {}, env);
+        if (url.pathname === '/api/platform/health' && req.method === 'GET') {
+          if (user.role !== 'owner') return send(res, 403, { error:'مراقبة المنصة للإدارة العليا' }, undefined, {}, env);
+          return send(res, 200, await platform.healthCheck(db, { orgSlug:user.org_slug, measureCatalog:true }), undefined, {}, env);
+        }
+        if (url.pathname === '/api/platform/monitor' && req.method === 'POST')
+          return send(res, 200, await platform.monitorRun(db, user, env), undefined, {}, env);
+        if (url.pathname === '/api/platform/backup' && req.method === 'POST')
+          return send(res, 200, await platform.backupRun(db, user), undefined, {}, env);
+        if (url.pathname === '/api/platform/restore/verify' && req.method === 'POST') {
+          if (user.role !== 'owner') return send(res, 403, { error:'الاستعادة للإدارة العليا' }, undefined, {}, env);
+          const body = await json(req);
+          return send(res, 200, platform.verifySnapshot(body.snapshot || body), undefined, {}, env);
+        }
+        if (url.pathname === '/api/platform/restore' && req.method === 'POST')
+          return send(res, 200, await platform.restoreSnapshot(db, user, await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/platform/export/run' && req.method === 'POST')
+          return send(res, 200, await platform.scheduledExportRun(db, user, await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/platform/jobs' && req.method === 'GET')
+          return send(res, 200, await platform.listJobs(db, user), undefined, {}, env);
+        if (url.pathname === '/api/platform/jobs/run-due' && req.method === 'POST')
+          return send(res, 200, await platform.runDueJobs(db, user, env), undefined, {}, env);
+        const jobDlM = url.pathname.match(/^\/api\/platform\/jobs\/(\d+)\/download$/);
+        if (jobDlM && req.method === 'GET') {
+          const dl = await platform.jobDownload(db, user, Number(jobDlM[1]));
+          return send(res, 200, dl.body, dl.type,
+            { 'Content-Disposition': `attachment; filename="${dl.filename}"` }, env);
+        }
+        /* ---- modern-domain batch ---- */
+        if (url.pathname === '/api/modern/conversation/simulate' && req.method === 'POST') {
+          const body = await json(req);
+          return send(res, 200, await modern.conversationTurn(db,
+            { ...body, restaurant_slug:body.restaurant_slug || user.org_slug, channel:'whatsapp', simulate:true }, { env }), undefined, {}, env);
+        }
+        if (url.pathname === '/api/modern/conversations' && req.method === 'GET')
+          return send(res, 200, await modern.conversationSessions(db, user), undefined, {}, env);
+        if (url.pathname === '/api/modern/phone/status' && req.method === 'GET')
+          return send(res, 200, modern.phoneAgentStatus(await ops.getSettings(db,user.org_id), env), undefined, {}, env);
+        if (url.pathname === '/api/modern/phone/simulate' && req.method === 'POST')
+          return send(res, 200, await modern.phoneSimulate(db, user, await json(req), { env }), undefined, {}, env);
+        if (url.pathname === '/api/modern/kds' && req.method === 'GET')
+          return send(res, 200, await modern.kdsBoard(db, user), undefined, {}, env);
+        if (url.pathname === '/api/modern/kds/action' && req.method === 'POST')
+          return send(res, 200, await modern.kdsAction(db, user, await json(req), { env }), undefined, {}, env);
+        if (url.pathname === '/api/modern/inventory' && req.method === 'GET')
+          return send(res, 200, await modern.inventoryBoard(db, user), undefined, {}, env);
+        if (url.pathname === '/api/modern/ingredients' && req.method === 'POST')
+          return send(res, 201, await modern.upsertIngredient(db, user, await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/modern/recipe' && req.method === 'POST')
+          return send(res, 200, await modern.setRecipe(db, user, await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/modern/stock/adjust' && req.method === 'POST')
+          return send(res, 200, await modern.adjustStock(db, user, await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/modern/purchase/propose' && req.method === 'POST')
+          return send(res, 201, await modern.proposePurchase(db, user, await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/modern/purchase/decide' && req.method === 'POST')
+          return send(res, 200, await modern.decidePurchase(db, user, await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/modern/supplier-invoice' && req.method === 'POST')
+          return send(res, 201, await modern.importSupplierInvoice(db, user, await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/modern/supplier-invoice/apply' && req.method === 'POST')
+          return send(res, 200, await modern.applySupplierInvoice(db, user, await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/modern/labor/forecast' && req.method === 'GET')
+          return send(res, 200, await modern.laborForecast(db, user,
+            { branch_id:Number(q.branch_id || user.branches[0]?.id), date:q.date || mv.today() }), undefined, {}, env);
+        if (url.pathname === '/api/modern/labor/draft' && req.method === 'POST')
+          return send(res, 201, await modern.generateLaborDraft(db, user, await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/modern/labor' && req.method === 'GET')
+          return send(res, 200, await modern.laborBoard(db, user,
+            { branch_id:q.branch_id?Number(q.branch_id):null, date:q.date || mv.today() }), undefined, {}, env);
+        if (url.pathname === '/api/modern/labor/decide' && req.method === 'POST')
+          return send(res, 200, await modern.decideLaborShift(db, user, await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/modern/attendance' && req.method === 'POST')
+          return send(res, 201, await modern.attendanceClock(db, user, await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/modern/api-keys' && req.method === 'GET')
+          return send(res, 200, await modern.listApiKeys(db, user), undefined, {}, env);
+        if (url.pathname === '/api/modern/api-keys' && req.method === 'POST')
+          return send(res, 201, await modern.createApiKey(db, user, await json(req)), undefined, {}, env);
+        const keyM = url.pathname.match(/^\/api\/modern\/api-keys\/(\d+)$/);
+        if (keyM && req.method === 'DELETE')
+          return send(res, 200, await modern.revokeApiKey(db, user, Number(keyM[1])), undefined, {}, env);
+        if (url.pathname === '/api/modern/dynamic-offers' && req.method === 'GET')
+          return send(res, 200, await modern.dynamicOffers(db, user), undefined, {}, env);
+        if (url.pathname === '/api/modern/dynamic-offers/propose' && req.method === 'POST')
+          return send(res, 201, await modern.proposeDynamicOffers(db, user), undefined, {}, env);
+        if (url.pathname === '/api/modern/dynamic-offers/decide' && req.method === 'POST')
+          return send(res, 200, await modern.decideDynamicOffer(db, user, await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/modern/abandoned-carts' && req.method === 'GET')
+          return send(res, 200, await modern.abandonedCarts(db, user), undefined, {}, env);
+        const cartM = url.pathname.match(/^\/api\/modern\/abandoned-carts\/(\d+)\/remind$/);
+        if (cartM && req.method === 'POST')
+          return send(res, 200, await modern.remindAbandonedCart(db, user, Number(cartM[1]), { env }), undefined, {}, env);
+        if (url.pathname === '/api/modern/realtime' && req.method === 'GET')
+          return send(res, 200, await modern.realtimeOps(db, user, { date:q.date || mv.today() }), undefined, {}, env);
+        if (url.pathname === '/api/modern/integrations' && req.method === 'GET')
+          return send(res, 200, await modern.integrationsBoard(db, user, env), undefined, {}, env);
+        if (url.pathname === '/api/modern/integrations' && req.method === 'POST')
+          return send(res, 200, await modern.configureIntegration(db, user, await json(req), env), undefined, {}, env);
+        if (url.pathname === '/api/modern/accounting-export' && req.method === 'GET')
+          return send(res, 200, await modern.accountingExport(db, user,
+            { provider:q.provider||'qoyod', from:q.from||null, to:q.to||null }), undefined, {}, env);
+
         /* ---- smart decision layer: proposals execute only after owner approval ---- */
         if (url.pathname === '/api/smart/overview') return send(res, 200, await smart.overview(db, user), undefined, {}, env);
         if (url.pathname === '/api/smart/anomalies') return send(res, 200, await smart.anomalies(db, user), undefined, {}, env);
@@ -541,8 +752,14 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
         if (url.pathname === '/api/pos/sales' && req.method === 'GET')
           return send(res, 200, await apps.listPosSales(db, user,
             { date: q.date || null, branch_id: q.branch_id ? Number(q.branch_id) : null }), undefined, {}, env);
-        if (url.pathname === '/api/pos/sales' && req.method === 'POST')
-          return send(res, 201, await apps.createPosSale(db, user, await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/pos/sales' && req.method === 'POST') {
+          const sale = await apps.createPosSale(db, user, await json(req));
+          sale.inventory_deduction = await modern.deductForPos(db, sale.id, user.id)
+            .catch(e => ({ deducted:false, error:e.message }));
+          sale.customer_link = await modern.linkPosCustomer(db, sale.id)
+            .catch(e => ({ linked:false, error:e.message }));
+          return send(res, 201, sale, undefined, {}, env);
+        }
         if (url.pathname === '/api/warehouse' && req.method === 'GET')
           return send(res, 200, await apps.warehouse(db, user, { date: q.date || null }), undefined, {}, env);
         if (url.pathname === '/api/factory-orders' && req.method === 'GET')
@@ -585,7 +802,7 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
       }
       // Static files (local dev; on Vercel public/ is served by the platform).
       const file = url.pathname === '/' ? 'index.html' : (url.pathname === '/store' || /^\/store\/[a-z0-9-]+$/.test(url.pathname)) ? 'store.html'
-        : url.pathname === '/courier' ? 'courier.html' : decodeURIComponent(url.pathname.slice(1));
+        : url.pathname === '/courier' ? 'courier.html' : url.pathname === '/landing' ? 'landing.html' : url.pathname === '/customer' ? 'customer.html' : decodeURIComponent(url.pathname.slice(1));
       const fp = path.join(PUB, file);
       if (!(fp === PUB || fp.startsWith(PUB + path.sep)) || !fs.existsSync(fp) || fs.statSync(fp).isDirectory())
         return send(res, 404, 'غير موجود', 'text/plain; charset=utf-8', {}, env);
@@ -593,7 +810,7 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
     } catch (e) {
       const code = e.code === 'FORBIDDEN' ? 403 : e.code === 'NOT_FOUND' ? 404
         : e.code === 'VALIDATION' || e.code === 'CLOSED' ? 422
-        : e.code === 'TOO_LARGE' ? 413 : e.code === 'BACKUP_POSTGRES' ? 501 : 500;
+        : e.code === 'TOO_LARGE' ? 413 : ['BACKUP_POSTGRES','PAYMENT_NOT_CONFIGURED','PHONE_NOT_CONFIGURED','INTEGRATION_NOT_CONFIGURED'].includes(e.code) ? 501 : ['PAYMENT_PROVIDER','AI_PROVIDER','STT_PROVIDER'].includes(e.code) ? 502 : 500;
       if (code === 500) console.error('ADRA handler error:', e);
       if (!res.headersSent) return send(res, code, { error: e.message }, undefined, {}, env);
       res.end();

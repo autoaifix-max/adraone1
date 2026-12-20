@@ -29,6 +29,14 @@
       "destination": "/store.html"
     },
     {
+      "source": "/landing",
+      "destination": "/landing.html"
+    },
+    {
+      "source": "/customer",
+      "destination": "/customer.html"
+    },
+    {
       "source": "/courier",
       "destination": "/courier.html"
     },

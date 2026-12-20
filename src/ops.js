@@ -39,7 +39,25 @@ const DEFAULT_SETTINGS = { close_time:'23:00', escalation_minutes:'60', waste_li
   customer_location_tracking_enabled:'0', courier_location_stale_minutes:'5',expose_courier_whatsapp_to_customer:'0',
   ai_authority_level:'proposals', ai_emergency_stop:'0',
   ai_max_discount_percent:'10', ai_max_coupon_uses:'20',
-  ai_max_transfer_qty:'50', ai_max_prep_qty:'500' };
+  ai_max_transfer_qty:'50', ai_max_prep_qty:'500',
+  // Platform batch (2026-12-20): explicit owner approvals, never inferred
+  // from defaults. Empty/0 = not approved/not entered.
+  delivery_approved:'0', work_hours_approved:'0', trial_day_completed_at:'',
+  store_public_enabled:'0', payment_enabled:'0', payment_provider:'',
+  whatsapp_monthly_limit:'100', whatsapp_cost_per_message_sar:'',
+  owner_report_enabled:'0', owner_report_time:'07:00',
+  backup_schedule_enabled:'0', backup_schedule_day:'saturday', backup_schedule_time:'03:00',
+  export_schedule_format:'csv', health_slow_catalog_ms:'1500',
+  ai_vision_enabled:'0',
+  // Modern-domain batch (2026-12-20): inactive/proposed until owner setup.
+  whatsapp_order_enabled:'0', phone_agent_enabled:'0', phone_agent_provider:'',
+  kds_enabled:'1', kds_station_map_json:'', kds_target_minutes:'20',
+  inventory_deduct_enabled:'1', labor_target_pct:'', labor_orders_per_staff_hour:'6',
+  labor_default_hourly_cost:'', agent_api_enabled:'0',
+  dynamic_pricing_enabled:'0', dynamic_max_discount_pct:'20', dynamic_min_margin_pct:'15',
+  customer_marketing_enabled:'0', abandoned_cart_reminder_enabled:'0',
+  realtime_sales_deviation_pct:'20', realtime_waste_deviation_pct:'50',
+  integrations_enabled:'0' };
 async function getSettings(db, orgId) {
   const rows = await db.prepare('SELECT key,value FROM settings WHERE org_id=?').all(orgId);
   const settings = { ...DEFAULT_SETTINGS, ...Object.fromEntries(rows.map(r=>[r.key,r.value])) };
@@ -55,7 +73,7 @@ async function setSettings(db, user, patch={}) {
     const v = String(patch[k]).trim();
     if (k==='close_time' && !/^\d{2}:\d{2}$/.test(v)) throw err('وقت الإغلاق بصيغة HH:MM');
     if (k==='whatsapp_number' && v && !/^\d{9,15}$/.test(v.replace(/[+\s-]/g,''))) throw err('رقم واتساب غير صالح');
-    if (['open_time','close_time_slots','export_schedule_time'].includes(k) && v && !/^\d{2}:\d{2}$/.test(v)) throw err('الوقت بصيغة HH:MM');
+    if (['open_time','close_time_slots','export_schedule_time','owner_report_time','backup_schedule_time'].includes(k) && v && !/^\d{2}:\d{2}$/.test(v)) throw err('الوقت بصيغة HH:MM');
     if (['delivery_fee_default','delivery_min_order','delivery_free_over','slot_minutes','slot_capacity_per_branch',
       'stockout_threshold_hours','loyalty_points_per_10sar','loyalty_max_discount_pct','churn_days','anomaly_threshold_pct'].includes(k)
       && (!Number.isFinite(Number(v))||Number(v)<0)) throw err(`قيمة رقمية غير صالحة: ${k}`);
@@ -70,12 +88,21 @@ async function setSettings(db, user, patch={}) {
     if (k==='receipt_paper_size' && v && !['80mm','a4'].includes(v)) throw err('حجم ورق الإيصال: 80mm أو a4');
     if (k==='theme_default' && v && !['dark','light'].includes(v)) throw err('المظهر الافتراضي: dark أو light');
     if (k==='alerts_enabled' && v && !['0','1'].includes(v)) throw err('تفعيل التنبيهات: 0 أو 1');
-    if (['ai_enabled','ai_share_customer_data','work_hours_enforced','customer_location_tracking_enabled'].includes(k) && v && !['0','1'].includes(v)) throw err('قيمة تفعيل الذكاء: 0 أو 1');
+    if (['ai_enabled','ai_share_customer_data','work_hours_enforced','customer_location_tracking_enabled','delivery_approved','work_hours_approved','store_public_enabled','payment_enabled','owner_report_enabled','backup_schedule_enabled','ai_vision_enabled','export_schedule_enabled','whatsapp_order_enabled','phone_agent_enabled','kds_enabled','inventory_deduct_enabled','agent_api_enabled','dynamic_pricing_enabled','customer_marketing_enabled','abandoned_cart_reminder_enabled','integrations_enabled'].includes(k) && v && !['0','1'].includes(v)) throw err('قيمة تفعيل الذكاء: 0 أو 1');
     if (k==='ai_authority_level' && v==='max_auto') throw err('أقصى تنفيذ يُفعّل من قسم صلاحيات الذكاء بتأكيد صريح فقط');
     if (k==='ai_authority_level' && v && !['read_only','proposals','limited_auto'].includes(v)) throw err('مستوى صلاحية ذكاء غير صالح');
     if (['ai_max_discount_percent','ai_max_coupon_uses','ai_max_transfer_qty','ai_max_prep_qty'].includes(k) && (!Number.isFinite(Number(v))||Number(v)<0)) throw err('حد صلاحية ذكاء غير صالح');
     if (k==='courier_location_stale_minutes' && (!Number.isInteger(Number(v))||Number(v)<1)) throw err('حد قدم موقع المندوب دقائق صحيحة موجبة');
     if (k==='order_late_minutes' && (!Number.isInteger(Number(v))||Number(v)<1)) throw err('حد تأخر الطلب دقائق صحيحة موجبة');
+    if (['whatsapp_monthly_limit','health_slow_catalog_ms'].includes(k) && (!Number.isInteger(Number(v))||Number(v)<0)) throw err('قيمة عددية غير صالحة: '+k);
+    if (k==='whatsapp_cost_per_message_sar' && v!=='' && (!Number.isFinite(Number(v))||Number(v)<0)) throw err('تكلفة رسالة واتساب رقم غير سالب أو فارغ');
+    if (k==='payment_provider' && v && !/^[a-z0-9-]{2,40}$/i.test(v)) throw err('اسم مزود الدفع غير صالح');
+    if (['export_schedule_day','backup_schedule_day'].includes(k) && v && !['saturday','sunday','monday','tuesday','wednesday','thursday','friday'].includes(v)) throw err('يوم الجدولة غير صالح');
+    if (k==='export_schedule_format' && v && !['csv','xlsx'].includes(v)) throw err('صيغة التصدير csv أو xlsx');
+    if (['kds_target_minutes','labor_orders_per_staff_hour'].includes(k) && (!Number.isFinite(Number(v))||Number(v)<=0)) throw err('قيمة تشغيل موجبة مطلوبة: '+k);
+    if (['labor_target_pct','labor_default_hourly_cost','dynamic_max_discount_pct','dynamic_min_margin_pct','realtime_sales_deviation_pct','realtime_waste_deviation_pct'].includes(k) && v!=='' && (!Number.isFinite(Number(v))||Number(v)<0)) throw err('قيمة رقمية غير صالحة: '+k);
+    if (k==='phone_agent_provider' && v && !/^[a-z0-9-]{2,40}$/i.test(v)) throw err('اسم مزود الهاتف غير صالح');
+    if (k==='kds_station_map_json' && v) { try { const z=JSON.parse(v); if(typeof z!=='object'||Array.isArray(z)) throw 0; } catch(e){ throw err('خريطة محطات KDS JSON غير صالحة'); } }
     if (k==='ai_daily_request_limit' && (!Number.isInteger(Number(v))||Number(v)<0)) throw err('حد طلبات الذكاء اليومي عدد صحيح غير سالب (0 = بلا حد داخلي)');
     if (k==='ai_monthly_budget_sar' && (!Number.isFinite(Number(v))||Number(v)<0)) throw err('حد إنفاق الذكاء رقم غير سالب');
     if (['ai_price_in_per_1m_sar','ai_price_out_per_1m_sar'].includes(k) && v!=='' && (!Number.isFinite(Number(v))||Number(v)<0)) throw err('سعر التوكن رقم غير سالب أو فارغ');

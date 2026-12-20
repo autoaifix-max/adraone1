@@ -107,15 +107,33 @@ $('stOrder').onclick=async()=>{
       scheduled_slot:$('stSlot').value||null,coupon_code:$('stCoupon').value.trim()||null,
       loyalty_redeem_points:Number($('stPoints').value||0),
       items:[...cart.entries()].map(([product_id,qty])=>({product_id,qty}))});
+    const paymentMethod=$('stPayment')?.value||'cash_on_delivery';
+    let paymentNote='';
+    if(paymentMethod!=='cash_on_delivery'){
+      try{const pay=await post('/api/store/payment',{restaurant_slug:STORE_SLUG,code:r.code,
+        token:r.tracking_token,method:paymentMethod});
+        paymentNote=pay.created?` دفع إلكتروني: ${pay.status}${pay.checkout_url?' — أكمل من رابط المزود':''}`
+          :` الدفع الإلكتروني غير مفعّل بعد؛ يبقى الدفع عند التسليم. ${pay.note||''}`;
+        if(pay.checkout_url)paymentNote+=` <a href="${esc(pay.checkout_url)}">إكمال الدفع</a>`;
+      }catch(e){paymentNote=' تعذر بدء الدفع الإلكتروني: '+e.message+' — يبقى الدفع عند التسليم.';}
+    }
     cart.clear(); persist.clear(cartKey); renderCart();
     $('stOut').innerHTML=`تم استلام طلبك <b>${esc(r.code)}</b> في ${esc(r.branch)}${r.scheduled_slot?' لفتحة '+esc(r.scheduled_slot.replace('T',' ')):''}.
       الإجمالي <b>${r.total_sar} ر.س</b>${r.discount_sar?' (خصم '+r.discount_sar+')':''}${r.delivery_fee?' شامل توصيل '+r.delivery_fee:''}.
       رمز تأكيد التسليم: <b>${esc(r.delivery_code)}</b> (أعطه المندوب، أو يصوّر التسليم). نقاطك الآن: ${r.points_balance}.<br>
       تتبع: <a href="/store?code=${encodeURIComponent(r.code)}&token=${encodeURIComponent(r.tracking_token)}">رابط التتبع</a>
       · بعد التسليم قيّم من <a href="${esc(r.rating_link)}">رابط التقييم</a>
-      ${r.whatsapp_link?` · <a href="${r.whatsapp_link}" target="_blank" rel="noopener">إرسال ملخص الطلب واتساب</a>`:''}`;
+      ${r.whatsapp_link?` · <a href="${r.whatsapp_link}" target="_blank" rel="noopener">إرسال ملخص الطلب واتساب</a>`:''}${paymentNote}`;
   }catch(e){ alert(e.message); }
 };
+$('stSaveCart').onclick=async()=>{try{
+  if(!cart.size)return alert('السلة فارغة');
+  if(!$('stConsent').checked)return alert('فعّل موافقة التذكير أولاً');
+  const r=await post('/api/customer/abandoned-cart',{restaurant_slug:STORE_SLUG,
+    branch_id:Number($('stBranch').value),phone:$('stPhone').value,customer_name:$('stName').value,
+    source:'store',consent:true,items:[...cart.entries()].map(([product_id,qty])=>({product_id,qty}))});
+  $('stOut').textContent=r.note+' إجمالي السلة '+(r.total_sar??'غير مكتمل')+' ر.س.';
+}catch(e){alert(e.message);}};
 $('pfBtn').onclick=async()=>{ try{
   const p=await post('/api/store/profile',{restaurant_slug:STORE_SLUG,phone:$('pfPhone').value,token:$('pfToken').value});
   $('pfOut').innerHTML=`<p class="status">${esc(p.name||'')} — نقاط الولاء: ${p.points_balance}</p>
