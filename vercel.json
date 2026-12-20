@@ -35,6 +35,15 @@
         }
       ],
       "source": "/api/store/catalog"
+    },
+    {
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache"
+        }
+      ],
+      "source": "/(sw.js|store.html|store-manifest.webmanifest)"
     }
   ],
   "rewrites": [

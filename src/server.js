@@ -27,10 +27,11 @@ const modern = require('./modern');
 const { toCsv, toXlsx, toCsvRows, toXlsxRows } = require('./exporter');
 const { backupDb, verifyBackup, POSTGRES_BACKUP_MSG } = require('./backup');
 const { createLoginLimiter } = require('./ratelimit');
+const { storeIconPng, storeSplashPng, ICON_SIZES, SPLASH_SIZES } = require('./store-icons');
 
 const PUB = path.join(__dirname, '..', 'public');
 const MIME = { '.html':'text/html; charset=utf-8', '.js':'text/javascript', '.css':'text/css',
-  '.json':'application/json', '.webmanifest':'application/manifest+json', '.svg':'image/svg+xml' };
+  '.json':'application/json', '.webmanifest':'application/manifest+json', '.svg':'image/svg+xml', '.png':'image/png' };
 
 function securityHeaders(env = process.env) {
   const h = {
@@ -78,6 +79,17 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
     try {
       const url = new URL(req.url, 'http://localhost');
       const q = Object.fromEntries(url.searchParams);
+      /* Store PWA PNG icons + iOS splash (generated, immutable cache).
+         iOS ignores SVG home-screen icons; see src/store-icons.js. */
+      const iconM = url.pathname.match(/^\/api\/store\/icon\/(\d+)(?:-(maskable))?\.png$/);
+      if (iconM && req.method === 'GET' && ICON_SIZES.includes(Number(iconM[1])))
+        return send(res, 200, storeIconPng(Number(iconM[1]), !!iconM[2]), 'image/png',
+          { 'Cache-Control': 'public, max-age=31536000, immutable' }, env);
+      const splashM = url.pathname.match(/^\/api\/store\/splash\/(\d+)x(\d+)\.png$/);
+      if (splashM && req.method === 'GET'
+          && SPLASH_SIZES.some(([w, h]) => w === Number(splashM[1]) && h === Number(splashM[2])))
+        return send(res, 200, storeSplashPng(Number(splashM[1]), Number(splashM[2])), 'image/png',
+          { 'Cache-Control': 'public, max-age=31536000, immutable' }, env);
       if (url.pathname === '/api/setup/status' && req.method === 'GET')
         return send(res, 200, { needsSetup: await needsSetup(db) }, undefined, {}, env);
       if (url.pathname === '/api/setup' && req.method === 'POST') {

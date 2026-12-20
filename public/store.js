@@ -112,7 +112,7 @@ function stepperHtml(p){
     ?`<div class="quick-row">${[10,20].map(n=>`<button type="button" onclick="addQty(${p.id},${n})" aria-label="أضف ${n} من ${esc(p.name)}">+${n}</button>`).join('')}</div>`:'';
   return `<div class="stepper">
     <button type="button" class="minus" onclick="stepQty(${p.id},-1)" aria-label="إنقاص ${esc(p.name)}">−</button>
-    <input type="number" min="0" step="any" inputmode="decimal" id="qty${p.id}" value="${qty}"
+    <input type="number" min="0" step="any" inputmode="decimal" enterkeyhint="done" dir="ltr" id="qty${p.id}" value="${qty}"
       aria-label="كمية ${esc(p.name)}" onchange="setQty(${p.id},this.value)">
     <button type="button" onclick="stepQty(${p.id},1)" aria-label="زيادة ${esc(p.name)}">+</button></div>${quick}`;
 }
@@ -182,7 +182,7 @@ function renderCart(){ saveStoreCart();
       <small>${fmt(qty)} ${esc(p.unit)}${p.price_known?' × '+fmt(p.price)+' ر.س = '+fmt(qty*p.price)+' ر.س':' · السعر يُؤكد'}</small>
       <button type="button" class="remove-btn" onclick="removeFromCart(${id})">حذف من السلة</button></div>
       <div class="stepper"><button type="button" class="minus" onclick="stepQty(${id},-1)" aria-label="إنقاص ${esc(p.name)}">−</button>
-      <input type="number" min="0" step="any" inputmode="decimal" value="${qty}" aria-label="كمية ${esc(p.name)}" onchange="setQty(${id},this.value)">
+      <input type="number" min="0" step="any" inputmode="decimal" enterkeyhint="done" dir="ltr" value="${qty}" aria-label="كمية ${esc(p.name)}" onchange="setQty(${id},this.value)">
       <button type="button" onclick="stepQty(${id},1)" aria-label="زيادة ${esc(p.name)}">+</button></div></div>`; }).join('');
   $('cart').innerHTML=rows||'<p class="hint">سلتك فارغة — أضف منتجات من الأعلى بضغطة واحدة.</p>';
   renderSummary(); renderSticky();
@@ -249,7 +249,9 @@ function renderHero(){
   chips.push('<span class="hero-chip">💵 الدفع عند الاستلام</span>');
   $('heroInfo').innerHTML=chips.join('');
   if(catalog.whatsapp_number){ const wa=$('waBtn'); wa.hidden=false;
-    wa.href=`https://wa.me/${String(catalog.whatsapp_number).replace(/\D/g,'')}?text=${encodeURIComponent('مرحباً درة العنب، أستفسر عن طلب')}`; }
+    wa.href=`https://wa.me/${String(catalog.whatsapp_number).replace(/\D/g,'')}?text=${encodeURIComponent('مرحباً درة العنب، أستفسر عن طلب')}`;
+    const call=$('callBtn'); call.hidden=false;
+    call.href='tel:+'+String(catalog.whatsapp_number).replace(/\D/g,''); }
   $('footNote').textContent=(catalog.note||'')+' '+(catalog.payment||'');
 }
 async function loadSlots(){
@@ -316,13 +318,19 @@ $('stBranch').onchange=()=>{ loadSlots(); renderCatalog(); renderCart(); };
 $('stickyGo').onclick=()=>$('checkoutSection').scrollIntoView({behavior:'smooth'});
 $('stLocBtn').onclick=()=>{
   if(!navigator.geolocation) return alert('المتصفح لا يدعم تحديد الموقع؛ اكتب الحي والعنوان يدوياً.');
-  $('stLocOut').textContent='جارٍ طلب إذن الموقع…';
+  const btn=$('stLocBtn'); btn.disabled=true;
+  $('stLocOut').textContent='جارٍ طلب إذن الموقع… اسمح للمتصفح عند ظهور السؤال.';
   navigator.geolocation.getCurrentPosition(pos=>{
+    btn.disabled=false;
     customerLocation={lat:pos.coords.latitude,lng:pos.coords.longitude};
     $('stLocOut').textContent=`أُرفق موقعك الحالي للتوصيل · دقة تقريبية ${Math.round(pos.coords.accuracy||0)}م. حُسب قربك من الفرع في ملخص الطلب.`;
     renderCart();
-  },e=>{ $('stLocOut').textContent='تعذر الموقع: '+e.message+' — اكتب الحي والعنوان يدوياً.'; },
-  {enableHighAccuracy:true,timeout:20000});
+  },e=>{ btn.disabled=false;
+    const why=e.code===1?'رفضت إذن الموقع — فعّله من إعدادات المتصفح لهذا الموقع أو اكتب الحي والعنوان يدوياً'
+      :e.code===2?'تعذر تحديد موقعك الآن — اكتب الحي والعنوان يدوياً'
+      :'انتهت مهلة تحديد الموقع — حاول مجدداً أو اكتب الحي والعنوان يدوياً';
+    $('stLocOut').textContent=why+'.'; },
+  {enableHighAccuracy:true,timeout:20000,maximumAge:60000});
 };
 $('couponBtn').onclick=async()=>{ try{
   const v=await post('/api/store/coupon/validate',{restaurant_slug:STORE_SLUG,code:$('stCoupon').value,subtotal:cartSubtotal(),phone:$('stPhone').value});
@@ -425,6 +433,10 @@ async function track(silent=false){
       <p>رمز تأكيد التسليم: <span class="delivery-code">${esc(r.delivery_code)}</span></p>
       ${r.delivery_fee_reason?`<p class="hint">${esc(r.delivery_fee_reason)}</p>`:''}
       <p class="row wrap">${r.whatsapp_link?`<a class="hero-btn wa" href="${r.whatsapp_link}" target="_blank" rel="noopener">واتساب المتجر عن طلبي</a>`:''}
+      ${catalog.whatsapp_number?`<a class="hero-btn" href="tel:+${String(catalog.whatsapp_number).replace(/\D/g,'')}">📞 اتصال بالمتجر</a>`:''}
+      ${r.courier_location?`<a class="hero-btn" target="_blank" rel="noopener" href="${isIOSDevice()
+        ?`https://maps.apple.com/?q=${r.courier_location.lat},${r.courier_location.lng}`
+        :`https://www.google.com/maps/search/?api=1&query=${r.courier_location.lat},${r.courier_location.lng}`}">🗺 موقع المندوب في الخرائط</a>`:''}
       ${r.courier_whatsapp_link?`<a class="hero-btn wa" href="${r.courier_whatsapp_link}" target="_blank" rel="noopener">واتساب المندوب</a>`:''}
       ${r.rating_link?`<a class="hero-btn primary" href="${esc(r.rating_link)}">⭐ قيّم طلبك</a>`:''}</p>
       <p class="hint">${r.events.map(e=>esc(e.status_ar)+' '+esc(e.created_at)).join(' ← ')}</p>
@@ -434,7 +446,7 @@ async function track(silent=false){
     const mapEl=$('trackMap');
     if(r.courier_location){ await ensureLeaflet().catch(()=>null); }
     if(r.courier_location&&window.L){ mapEl.hidden=false;
-      if(!trackMap){ trackMap=L.map('trackMap').setView([r.courier_location.lat,r.courier_location.lng],15);
+      if(!trackMap){ trackMap=L.map('trackMap',{scrollWheelZoom:false}).setView([r.courier_location.lat,r.courier_location.lng],15);
         L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'}).addTo(trackMap); }
       if(window._trackMarker) window._trackMarker.remove();
       window._trackMarker=L.marker([r.courier_location.lat,r.courier_location.lng],
@@ -442,6 +454,9 @@ async function track(silent=false){
         .addTo(trackMap).bindPopup('مندوب طلبك '+esc(r.code));
       trackMap.setView([r.courier_location.lat,r.courier_location.lng],15);
       setTimeout(()=>trackMap.invalidateSize(),80);
+      if(!window._trackResize){ window._trackResize=true;
+        addEventListener('resize',()=>trackMap&&trackMap.invalidateSize());
+        addEventListener('orientationchange',()=>setTimeout(()=>trackMap&&trackMap.invalidateSize(),250)); }
     } else if(mapEl) mapEl.hidden=true;
     clearInterval(trackTimer);
     if(!['delivered','cancelled'].includes(r.status))
@@ -463,10 +478,48 @@ const CUSTOMER_FIELDS=['stName','stPhone','stAddr','stNeighborhood','stNote'];
   $('segPickup').addEventListener('click',saveFulfil);
 })();
 let installPrompt=null;
-window.addEventListener('beforeinstallprompt',e=>{ e.preventDefault(); installPrompt=e;
-  $('installBtn').hidden=false; });
-$('installBtn').onclick=async()=>{ if(!installPrompt) return;
-  installPrompt.prompt(); await installPrompt.userChoice.catch(()=>{});
-  installPrompt=null; $('installBtn').hidden=true; };
+const isIOSDevice=()=>/iPhone|iPad|iPod/.test(navigator.userAgent)
+  ||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+const isStandalone=()=>window.matchMedia('(display-mode: standalone)').matches
+  ||navigator.standalone===true;
+window.addEventListener('beforeinstallprompt',e=>{ e.preventDefault(); installPrompt=e; });
+function showInstallSheet(){
+  const ua=navigator.userAgent;
+  const inApp=/WhatsApp|Instagram|FBAN|FBAV|Twitter|Snapchat|TikTok/.test(ua);
+  let steps;
+  if(inApp) steps='<li>افتح هذا الرابط في متصفح '+(isIOSDevice()?'Safari':'Chrome')
+    +' من قائمة النقاط الثلاث أعلى الشاشة (فتح في المتصفح).</li>'
+    +'<li>ثم اضغط زر «ثبّت المتجر على جوالك» هناك.</li>';
+  else if(isIOSDevice()) steps='<li>اضغط زر المشاركة <b>⬆</b> أسفل شاشة Safari.</li>'
+    +'<li>مرّر واختر <b>«إضافة إلى الشاشة الرئيسية»</b>.</li>'
+    +'<li>اضغط <b>«إضافة»</b> — ستظهر أيقونة «درة العنب» على شاشتك.</li>';
+  else steps='<li>اضغط قائمة النقاط الثلاث <b>⋮</b> في المتصفح.</li>'
+    +'<li>اختر <b>«تثبيت التطبيق»</b> أو «الإضافة إلى الشاشة الرئيسية».</li>'
+    +'<li>أكّد التثبيت — ستظهر أيقونة «درة العنب» على شاشتك.</li>';
+  $('installSteps').innerHTML='<ol>'+steps+'</ol>'
+    +'<p class="hint">بعد التثبيت يفتح المتجر كتطبيق بأيقونته، وسلتك وبياناتك محفوظة.</p>';
+  $('installSheet').hidden=false;
+  $('installClose').focus();
+}
+$('installClose').onclick=()=>{ $('installSheet').hidden=true; };
+$('installSheet').addEventListener('click',e=>{
+  if(e.target===$('installSheet')) $('installSheet').hidden=true; });
+if(isStandalone()) $('installBtn').hidden=true;
+$('installBtn').onclick=async()=>{
+  if(installPrompt){ installPrompt.prompt();
+    const choice=await installPrompt.userChoice.catch(()=>null);
+    installPrompt=null;
+    if(choice?.outcome==='accepted') $('installBtn').hidden=true;
+    return; }
+  showInstallSheet();
+};
 load().catch(e=>{ $('catalog').textContent='تعذر تحميل الكتالوج: '+e.message; });
-if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
+if('serviceWorker' in navigator){
+  const hadController=!!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js')
+    .then(reg=>reg.update().catch(()=>{})).catch(()=>{});
+  navigator.serviceWorker.addEventListener('controllerchange',()=>{
+    if(hadController&&!sessionStorage.getItem('adra_sw_reloaded')){
+      sessionStorage.setItem('adra_sw_reloaded','1'); location.reload(); }
+  });
+}

@@ -2,11 +2,27 @@
 <html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#14532d">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="درة العنب">
+<meta name="format-detection" content="telephone=no">
 <meta name="description" content="متجر درة العنب في عنيزة: ورق عنب وملفوف ومحاشي وكبة وفتة وبوكسات، توصيل واستلام من فرعي الفاخرية والقادسية.">
 <title>متجر درة العنب — عنيزة</title>
 <link rel="manifest" href="store-manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="style.css"><link rel="stylesheet" href="store.css"></head>
+<link rel="icon" href="/api/store/icon/192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="/api/store/icon/180.png" sizes="180x180">
+<link rel="apple-touch-startup-image" media="(device-width:430px) and (device-height:932px) and (-webkit-device-pixel-ratio:3) and (orientation:portrait)" href="/api/store/splash/1290x2796.png">
+<link rel="apple-touch-startup-image" media="(device-width:393px) and (device-height:852px) and (-webkit-device-pixel-ratio:3) and (orientation:portrait)" href="/api/store/splash/1179x2556.png">
+<link rel="apple-touch-startup-image" media="(device-width:390px) and (device-height:844px) and (-webkit-device-pixel-ratio:3) and (orientation:portrait)" href="/api/store/splash/1170x2532.png">
+<link rel="apple-touch-startup-image" media="(device-width:428px) and (device-height:926px) and (-webkit-device-pixel-ratio:3) and (orientation:portrait)" href="/api/store/splash/1284x2778.png">
+<link rel="apple-touch-startup-image" media="(device-width:375px) and (device-height:812px) and (-webkit-device-pixel-ratio:3) and (orientation:portrait)" href="/api/store/splash/1125x2436.png">
+<link rel="apple-touch-startup-image" media="(device-width:414px) and (device-height:896px) and (-webkit-device-pixel-ratio:3) and (orientation:portrait)" href="/api/store/splash/1242x2688.png">
+<link rel="apple-touch-startup-image" media="(device-width:414px) and (device-height:896px) and (-webkit-device-pixel-ratio:2) and (orientation:portrait)" href="/api/store/splash/828x1792.png">
+<link rel="apple-touch-startup-image" media="(device-width:414px) and (device-height:736px) and (-webkit-device-pixel-ratio:3) and (orientation:portrait)" href="/api/store/splash/1242x2208.png">
+<link rel="apple-touch-startup-image" media="(device-width:375px) and (device-height:667px) and (-webkit-device-pixel-ratio:2) and (orientation:portrait)" href="/api/store/splash/750x1334.png">
+<link rel="stylesheet" href="style.css"><link rel="stylesheet" href="store.css?v=ios1"></head>
 <body class="store-body">
 <a class="skip-link" href="#catalogSection">تخطَّ إلى المنتجات</a>
 <header class="store-hero">
@@ -27,11 +43,19 @@
     <div class="hero-actions">
       <a class="hero-btn primary" href="#catalogSection">اطلب الآن</a>
       <a class="hero-btn" href="#trackSection">تتبع طلبي</a>
-      <button class="hero-btn" id="installBtn" type="button" hidden>ثبّت المتجر على جوالك</button>
+      <button class="hero-btn" id="installBtn" type="button">📲 ثبّت المتجر على جوالك</button>
+      <a class="hero-btn" id="callBtn" hidden>📞 اتصال بالمتجر</a>
       <a class="hero-btn wa" id="waBtn" target="_blank" rel="noopener" hidden>واتساب المتجر</a>
     </div>
   </div>
 </header>
+<div id="installSheet" class="install-sheet" hidden role="dialog" aria-modal="true" aria-labelledby="installTitle">
+  <div class="install-card">
+    <h2 id="installTitle">تثبيت متجر درة العنب على جوالك</h2>
+    <div id="installSteps"></div>
+    <button type="button" id="installClose" class="big">فهمت، إغلاق</button>
+  </div>
+</div>
 <main class="store-main">
 <section class="card store-card" id="featuredSection" hidden>
   <div class="section-head"><h2>⭐ بوكسات العائلة والجمعات</h2><p class="hint">الأبرز للمناسبات — بالأسعار المعتمدة</p></div>
@@ -42,7 +66,7 @@
   <div class="section-head"><h2>المنتجات</h2><p id="storeNote" class="hint"></p></div>
   <div class="toolbar" role="search">
     <label class="search-box"><span aria-hidden="true">🔎</span>
-      <input id="stSearch" type="search" placeholder="ابحث: ورق عنب، كبة، بوكس…" aria-label="بحث عن منتج"></label>
+      <input id="stSearch" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ابحث: ورق عنب، كبة، بوكس…" aria-label="بحث عن منتج"></label>
     <label class="sort-box">ترتيب
       <select id="stSort" aria-label="ترتيب المنتجات">
         <option value="default">الأقسام كما هي</option>
@@ -77,10 +101,10 @@
   <div class="form-grid">
     <label>فرع التنفيذ<select id="stBranch"></select></label>
     <label id="zoneLabel">قربك من الفرع المنفذ<select id="stZone"></select></label>
-    <label>الاسم<input id="stName" autocomplete="name" placeholder="اسمك"></label>
-    <label>رقم الجوال<input id="stPhone" inputmode="tel" autocomplete="tel" placeholder="05xxxxxxxx"></label>
-    <label id="hoodLabel">الحي<input id="stNeighborhood" placeholder="مثال: القادسية"></label>
-    <label id="addrLabel">العنوان (للتوصيل)<input id="stAddr" autocomplete="street-address" placeholder="الشارع وأقرب معلم"></label>
+    <label>الاسم<input id="stName" type="text" autocomplete="name" autocapitalize="words" enterkeyhint="next" placeholder="اسمك"></label>
+    <label>رقم الجوال<input id="stPhone" type="tel" inputmode="tel" autocomplete="tel" enterkeyhint="next" dir="ltr" class="ltr-input" placeholder="05xxxxxxxx"></label>
+    <label id="hoodLabel">الحي<input id="stNeighborhood" type="text" autocomplete="address-level3" autocapitalize="words" enterkeyhint="next" placeholder="مثال: القادسية"></label>
+    <label id="addrLabel">العنوان (للتوصيل)<input id="stAddr" type="text" autocomplete="street-address" enterkeyhint="done" placeholder="الشارع وأقرب معلم"></label>
   </div>
   <p id="branchSuggest" class="hint"></p>
   <p id="deliveryNote" class="hint"></p>
@@ -89,15 +113,15 @@
     <summary>خيارات إضافية: وقت محدد، موقعي، كوبون، نقاط ولاء، ملاحظة</summary>
     <div class="form-grid">
       <label>فتحة الاستلام/التوصيل (اختياري)<select id="stSlot"><option value="">أقرب وقت ممكن</option></select></label>
-      <label>ملاحظة للطلب (اختياري)<input id="stNote" placeholder="مثال: سبايسي أقل"></label>
+      <label>ملاحظة للطلب (اختياري)<input id="stNote" type="text" enterkeyhint="done" placeholder="مثال: سبايسي أقل"></label>
     </div>
     <div class="row wrap"><button type="button" id="stLocBtn">📍 إرفاق موقعي الحالي للتوصيل (اختياري)</button>
     <p id="stLocOut" class="hint">لا يُرفق موقعك إلا بضغط الزر وسماح المتصفح، ويفيد في حساب قربك من الفرع.</p></div>
-    <div class="row wrap"><label>كوبون خصم<input id="stCoupon" placeholder="اختياري"></label>
+    <div class="row wrap"><label>كوبون خصم<input id="stCoupon" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="done" dir="ltr" class="ltr-input" placeholder="اختياري"></label>
     <button id="couponBtn" type="button">تحقق من الكوبون</button></div>
     <p id="couponOut" class="hint" aria-live="polite"></p>
     <label>استبدال نقاط ولاء <span id="loyaltyHint" class="hint">(نقطة = 1 ر.س)</span>
-      <input id="stPoints" type="number" min="0" value="0" inputmode="numeric"></label>
+      <input id="stPoints" type="number" min="0" value="0" inputmode="numeric" enterkeyhint="done" dir="ltr" class="ltr-input"></label>
     <label class="check-line"><input id="stConsent" type="checkbox"> أوافق على تذكيري بسلتي وعروض شخصية عبر واتساب (اختياري)</label>
     <button id="stSaveCart" type="button" class="ghost-btn">حفظ سلة للتذكير بموافقتي</button>
   </details>
@@ -115,27 +139,27 @@
 <details class="card store-card">
   <summary class="details-title">طلباتي: إعادة طلب وعناوين ونقاط ولاء</summary>
   <p class="hint">التعريف برقم الجوال + رمز تتبع طلب سابق (لا كلمة مرور). حدّ هذا التحقق: من يملك رابط تتبع قديماً يرى العناوين والنقاط؛ رمز تحقق جوال ينتظر ربط واتساب الرسمي.</p>
-  <div class="row wrap"><label>رقم الجوال<input id="pfPhone" inputmode="tel"></label>
-  <label>رمز تتبع طلب سابق<input id="pfToken"></label>
+  <div class="row wrap"><label>رقم الجوال<input id="pfPhone" type="tel" inputmode="tel" autocomplete="tel" dir="ltr" class="ltr-input"></label>
+  <label>رمز تتبع طلب سابق<input id="pfToken" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" dir="ltr" class="ltr-input"></label>
   <button id="pfBtn" type="button">عرض حسابي</button></div>
   <div id="pfOut" aria-live="polite"></div>
 </details>
 
 <section class="card store-card" id="trackSection">
   <div class="section-head"><h2>تتبع طلبك</h2><p class="hint">تتحدث الحالة تلقائياً كل ٣٠ ثانية أثناء التتبع.</p></div>
-  <div class="row wrap"><label>رقم الطلب<input id="trCode" placeholder="AD-XXXXXX"></label>
-  <label>رمز التتبع<input id="trToken"></label><button id="trBtn" type="button">تتبع</button></div>
+  <div class="row wrap"><label>رقم الطلب<input id="trCode" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="next" dir="ltr" class="ltr-input" placeholder="AD-XXXXXX"></label>
+  <label>رمز التتبع<input id="trToken" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" dir="ltr" class="ltr-input"></label><button id="trBtn" type="button">تتبع</button></div>
   <div id="trOut" aria-live="polite"></div><div id="trackMap" class="map-box" hidden></div>
   <p class="hint">عند خروج الطلب للتوصيل وتفعيل الإدارة، يظهر موقع المندوب هنا لطلبك فقط. © OpenStreetMap contributors.</p>
   <details class="optional-box" id="feedbackBox">
     <summary>قيّم طلبك بعد التسليم</summary>
-    <div class="row wrap"><label>رقم الطلب<input id="fbCode" placeholder="AD-XXXXXX"></label>
-    <label>رمز التقييم<input id="fbToken"></label>
+    <div class="row wrap"><label>رقم الطلب<input id="fbCode" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" dir="ltr" class="ltr-input" placeholder="AD-XXXXXX"></label>
+    <label>رمز التقييم<input id="fbToken" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" dir="ltr" class="ltr-input"></label>
     <label>التقييم<select id="fbRating"><option value="">—</option><option>5</option><option>4</option><option>3</option><option>2</option><option>1</option></select></label></div>
     <div class="stars" role="radiogroup" aria-label="تقييم بالنجوم">
       <button type="button" data-star="1" aria-label="نجمة واحدة">★</button><button type="button" data-star="2" aria-label="نجمتان">★</button><button type="button" data-star="3" aria-label="ثلاث نجوم">★</button><button type="button" data-star="4" aria-label="أربع نجوم">★</button><button type="button" data-star="5" aria-label="خمس نجوم">★</button>
     </div>
-    <label>شكوى أو ملاحظة (اختياري)<input id="fbComplaint"></label>
+    <label>شكوى أو ملاحظة (اختياري)<input id="fbComplaint" type="text" enterkeyhint="done"></label>
     <button id="fbBtn" type="button">إرسال التقييم/الشكوى</button>
     <p id="fbOut" class="hint" aria-live="polite"></p>
   </details>
@@ -147,4 +171,4 @@
   <div class="sticky-info"><b id="stickyTotal">٠ ر.س</b><small id="stickyMeta"></small></div>
   <button id="stickyGo" type="button">إتمام الطلب ←</button>
 </div>
-<script src="ui.js"></script><script src="store.js"></script></body></html>
+<script src="ui.js"></script><script src="store.js?v=ios1"></script></body></html>
