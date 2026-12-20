@@ -6,6 +6,7 @@ const money = n => (Math.round(Number(n||0)*100)/100).toLocaleString('ar-SA');
 
 function showTab(name){
   if(name==='store'){ window.open('/store','_blank','noopener'); return; }
+  if(name==='courier-app'){ window.open('/courier','_blank','noopener'); return; }
   const btn=document.querySelector(`#tabs button[data-tab="${name}"]`);
   if(btn){ btn.click(); return; }
   document.querySelectorAll('.tab').forEach(t=>t.hidden=t.id!=='tab-'+name);

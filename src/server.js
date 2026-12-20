@@ -19,6 +19,7 @@ const smart = require('./smart');
 const apps = require('./apps');
 const ai = require('./ai');
 const delivery = require('./delivery');
+const courierApp = require('./courier-app');
 const authority = require('./authority');
 const { toCsv, toXlsx, toCsvRows, toXlsxRows } = require('./exporter');
 const { backupDb, verifyBackup, POSTGRES_BACKUP_MSG } = require('./backup');
@@ -34,7 +35,7 @@ function securityHeaders(env = process.env) {
     'X-Frame-Options': 'DENY',
     'Referrer-Policy': 'no-referrer',
     'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
-    'Permissions-Policy': 'camera=(self), geolocation=(), payment=()',
+    'Permissions-Policy': 'camera=(self), geolocation=(self), payment=()',
   };
   if (isProduction(env)) h['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains';
   return h;
@@ -184,7 +185,7 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
       if (url.pathname.startsWith('/api/')) {
         const user = await authed(req); if (!user) return send(res, 401, { error: 'يلزم تسجيل الدخول' }, undefined, {}, env);
         // Courier isolation: own assigned orders only.
-        if (user.role === 'courier' && !['/api/me','/api/logout','/api/orders','/api/scan','/api/courier/board','/api/smart/route','/api/notifications','/api/courier/status','/api/courier/location','/api/couriers/performance'].includes(url.pathname)
+        if (user.role === 'courier' && !['/api/me','/api/logout','/api/orders','/api/scan','/api/courier/board','/api/smart/route','/api/notifications','/api/courier/status','/api/courier/location','/api/couriers/performance','/api/courier-app/today','/api/courier-app/shift/start','/api/courier-app/shift/end','/api/courier-app/action'].includes(url.pathname)
             && !/^\/api\/orders\/\d+\/(transition|fail-delivery|print)$/.test(url.pathname)
             && !/^\/api\/notifications\/\d+\/ack$/.test(url.pathname))
           return send(res, 403, { error: 'حساب المندوب يصل إلى طلباته المسندة فقط' }, undefined, {}, env);
@@ -326,6 +327,15 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
         }
         if (url.pathname === '/api/courier/location' && req.method === 'POST')
           return send(res, 200, await delivery.updateCourierLocation(db, user, await json(req)), undefined, {}, env);
+        /* ---- separate courier web app (/courier), same orders/database ---- */
+        if (url.pathname === '/api/courier-app/today' && req.method === 'GET')
+          return send(res, 200, await courierApp.today(db, user, await ops.getSettings(db, user.org_id)), undefined, {}, env);
+        if (url.pathname === '/api/courier-app/shift/start' && req.method === 'POST')
+          return send(res, 200, await courierApp.startShift(db, user), undefined, {}, env);
+        if (url.pathname === '/api/courier-app/shift/end' && req.method === 'POST')
+          return send(res, 200, await courierApp.endShift(db, user, await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/courier-app/action' && req.method === 'POST')
+          return send(res, 200, await courierApp.action(db, user, await json(req)), undefined, {}, env);
         if (url.pathname === '/api/notifications' && req.method === 'GET') {
           const settings=await ops.getSettings(db,user.org_id);
           await delivery.checkLateOrders(db,user,{lateMinutes:Number(settings.order_late_minutes||60)});
@@ -545,7 +555,8 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
         return send(res, 404, { error: 'غير موجود' }, undefined, {}, env);
       }
       // Static files (local dev; on Vercel public/ is served by the platform).
-      const file = url.pathname === '/' ? 'index.html' : url.pathname === '/store' ? 'store.html' : decodeURIComponent(url.pathname.slice(1));
+      const file = url.pathname === '/' ? 'index.html' : url.pathname === '/store' ? 'store.html'
+        : url.pathname === '/courier' ? 'courier.html' : decodeURIComponent(url.pathname.slice(1));
       const fp = path.join(PUB, file);
       if (!(fp === PUB || fp.startsWith(PUB + path.sep)) || !fs.existsSync(fp) || fs.statSync(fp).isDirectory())
         return send(res, 404, 'غير موجود', 'text/plain; charset=utf-8', {}, env);

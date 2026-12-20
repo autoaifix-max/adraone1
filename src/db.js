@@ -152,6 +152,8 @@ const SQLITE_SCHEMA = `
   CREATE TABLE IF NOT EXISTS courier_profiles(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,user_id INTEGER REFERENCES users(id),name TEXT NOT NULL,phone TEXT NOT NULL,zone TEXT,branch_ids_json TEXT NOT NULL DEFAULT '[]',active INTEGER NOT NULL DEFAULT 1,status TEXT NOT NULL DEFAULT 'available',max_active INTEGER NOT NULL DEFAULT 5,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,UNIQUE(org_id,phone));
   CREATE TABLE IF NOT EXISTS ai_executions(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,kind TEXT NOT NULL,payload_json TEXT,result_json TEXT,rollback_json TEXT,status TEXT NOT NULL DEFAULT 'executed',reason TEXT,source TEXT,created_by INTEGER,created_at TEXT NOT NULL,rolled_back_at TEXT);
   CREATE TABLE IF NOT EXISTS notifications(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,user_id INTEGER,branch_id INTEGER,order_id INTEGER,kind TEXT NOT NULL,title TEXT NOT NULL,body TEXT,status TEXT NOT NULL DEFAULT 'open',dedupe_key TEXT UNIQUE,created_at TEXT NOT NULL,acked_at TEXT);
+  CREATE TABLE IF NOT EXISTS courier_shifts(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,courier_id INTEGER NOT NULL REFERENCES users(id),started_at TEXT NOT NULL,ended_at TEXT,start_status TEXT,end_note TEXT);
+  CREATE TABLE IF NOT EXISTS courier_actions(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,courier_id INTEGER NOT NULL,client_key TEXT NOT NULL,kind TEXT NOT NULL,order_id INTEGER,result_json TEXT,created_at TEXT NOT NULL,UNIQUE(courier_id,client_key));
 `;
 
 function migrateSqlite(raw) {
@@ -281,6 +283,8 @@ const POSTGRES_SCHEMA = `
   CREATE TABLE IF NOT EXISTS courier_profiles(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,user_id BIGINT REFERENCES users(id),name TEXT NOT NULL,phone TEXT NOT NULL,zone TEXT,branch_ids_json TEXT NOT NULL DEFAULT '[]',active BIGINT NOT NULL DEFAULT 1,status TEXT NOT NULL DEFAULT 'available',max_active BIGINT NOT NULL DEFAULT 5,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,UNIQUE(org_id,phone));
   CREATE TABLE IF NOT EXISTS ai_executions(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,kind TEXT NOT NULL,payload_json TEXT,result_json TEXT,rollback_json TEXT,status TEXT NOT NULL DEFAULT 'executed',reason TEXT,source TEXT,created_by BIGINT,created_at TEXT NOT NULL,rolled_back_at TEXT);
   CREATE TABLE IF NOT EXISTS notifications(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,user_id BIGINT,branch_id BIGINT,order_id BIGINT,kind TEXT NOT NULL,title TEXT NOT NULL,body TEXT,status TEXT NOT NULL DEFAULT 'open',dedupe_key TEXT UNIQUE,created_at TEXT NOT NULL,acked_at TEXT);
+  CREATE TABLE IF NOT EXISTS courier_shifts(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,courier_id BIGINT NOT NULL REFERENCES users(id),started_at TEXT NOT NULL,ended_at TEXT,start_status TEXT,end_note TEXT);
+  CREATE TABLE IF NOT EXISTS courier_actions(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,courier_id BIGINT NOT NULL,client_key TEXT NOT NULL,kind TEXT NOT NULL,order_id BIGINT,result_json TEXT,created_at TEXT NOT NULL,UNIQUE(courier_id,client_key));
 
   ALTER TABLE orders ADD COLUMN IF NOT EXISTS fulfillment TEXT NOT NULL DEFAULT 'pickup';
   ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_zone TEXT;

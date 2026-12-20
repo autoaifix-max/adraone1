@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f766e">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="مناديب درة العنب">
+<title>مناديب درة العنب — تطبيق المندوب</title>
+<link rel="manifest" href="courier-manifest.webmanifest">
+<link rel="icon" href="courier-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="courier-icon.svg">
+<link rel="stylesheet" href="courier.css"></head>
+<body>
+<header class="top">
+  <div class="brand"><span class="brand-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="5.5" cy="17" r="3.5"/><circle cx="18.5" cy="17" r="3.5"/><path d="M5.5 17L9 9h4l2 5h3.5M9 9H6.5M13 9l1.5-3H17"/></svg></span>
+  <div><h1>مناديب درة العنب</h1><p id="who">تطبيق المندوب</p></div></div>
+  <div class="top-actions">
+    <span id="netBadge" class="badge ok">متصل</span>
+    <button id="installBtn" type="button" hidden>تثبيت التطبيق</button>
+    <button id="logoutBtn" type="button" hidden>خروج</button>
+  </div>
+</header>
+
+<main>
+  <section id="loginBox" class="card">
+    <h2>دخول المندوب</h2>
+    <p class="hint">بحسابك من إدارة أدرى. ترى طلباتك المسندة فقط.</p>
+    <label>البريد<input id="email" type="email" autocomplete="username" inputmode="email" placeholder="name@durat.local"></label>
+    <label>كلمة المرور<input id="password" type="password" autocomplete="current-password"></label>
+    <button id="loginBtn" class="big primary" type="button">دخول</button>
+    <p id="loginErr" class="error" role="alert"></p>
+    <p class="hint">لا حساب بعد؟ تطلب الإدارة إنشاءه من نظام أدرى الرئيسي؛ لا تُنشأ كلمات مرور هنا.</p>
+  </section>
+
+  <div id="appBox" hidden>
+    <section class="card shift-card">
+      <div class="row between"><h2>ورديتي وحالتي</h2><span id="shiftState" class="badge">لا وردية</span></div>
+      <div class="status-grid" role="group" aria-label="حالة التوفر">
+        <button type="button" data-status="available">🟢 متاح</button>
+        <button type="button" data-status="busy">🟠 مشغول</button>
+        <button type="button" data-status="unavailable">⚪ غير متاح</button>
+      </div>
+      <div class="row">
+        <button id="shiftStart" class="big primary" type="button">بدء الوردية</button>
+        <button id="shiftEnd" class="big danger-outline" type="button">إنهاء الوردية</button>
+      </div>
+      <div class="row between wrap">
+        <label class="check"><input type="checkbox" id="soundToggle"> صوت تنبيه عند إسناد جديد</label>
+        <span id="queueState" class="hint"></span>
+      </div>
+      <p id="offlineNote" class="hint" hidden>أنت دون اتصال: تعرض آخر بيانات محفوظة، وإجراءاتك تُحفظ وتُزامن عند عودة الشبكة دون تكرار.</p>
+    </section>
+
+    <nav class="tabs" aria-label="أقسام تطبيق المندوب">
+      <button type="button" data-tab="today" class="active">📦 طلبات اليوم <span id="ordersBadge" class="badge" hidden></span></button>
+      <button type="button" data-tab="map">🗺️ الخريطة والمسار</button>
+      <button type="button" data-tab="perf">📊 أدائي</button>
+      <button type="button" data-tab="notifs">🔔 الإشعارات <span id="notifBadge" class="badge" hidden></span></button>
+    </nav>
+
+    <section id="tab-today" class="tab-panel">
+      <div class="row between"><h2>طلباتي المسندة</h2><button id="refreshBtn" type="button">تحديث</button></div>
+      <div id="orders"></div>
+    </section>
+
+    <section id="tab-map" class="tab-panel" hidden>
+      <div class="card">
+        <h2>موقعي والمسار</h2>
+        <p class="hint">المشاركة بإذنك الصريح أثناء الوردية فقط. الإيقاف يحذف الإحداثيات المحفوظة. الدقة تعتمد على GPS وإذن المتصفح وبقاء الصفحة مفتوحة.</p>
+        <div class="row">
+          <button id="locStart" class="big primary" type="button">مشاركة موقعي أثناء الوردية</button>
+          <button id="locStop" class="big danger-outline" type="button">إيقاف المشاركة</button>
+        </div>
+        <p id="locState" class="hint">لا تشارك موقعك الآن.</p>
+        <div id="map" class="map-box" aria-label="خريطة طلباتي"></div>
+        <p class="hint">© OpenStreetMap contributors</p>
+        <h3>مسار الطلبات مرتباً</h3>
+        <ol id="routeList" class="route"></ol>
+      </div>
+    </section>
+
+    <section id="tab-perf" class="tab-panel" hidden>
+      <div class="card"><h2>أداء اليوم</h2><div id="perf" class="perf-grid"></div>
+      <p class="hint">متوسط الزمن من الاستلام من الفرع أو الإسناد إلى التسليم المسجل.</p></div>
+      <div class="card"><h2>ملفي</h2><div id="profile"></div></div>
+    </section>
+
+    <section id="tab-notifs" class="tab-panel" hidden>
+      <div class="card"><h2>إشعاراتي</h2><div id="notifs"></div></div>
+    </section>
+  </div>
+</main>
+
+<div id="orderModal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="orderTitle">
+  <div class="modal-card">
+    <div class="row between"><h2 id="orderTitle">طلب</h2><button id="modalClose" type="button" aria-label="إغلاق">✕</button></div>
+    <div id="orderDetail"></div>
+  </div>
+</div>
+<div id="toast" class="toast" hidden role="status"></div>
+
+<script src="courier.js"></script>
+</body></html>
