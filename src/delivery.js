@@ -477,7 +477,7 @@ async function courierMap(db,user,settings={}) {
     .map(b=>{const cfg=branchSettings[b.id]||branchSettings[String(b.id)]||{};
       return {...b,lat:validLatLng(cfg.lat,cfg.lng)?Number(cfg.lat):null,
         lng:validLatLng(cfg.lat,cfg.lng)?Number(cfg.lng):null,
-        location_note:validLatLng(cfg.lat,cfg.lng)?'إحداثيات مضبوطة من الإدارة':'إحداثيات الفرع غير مضبوطة بعد'};});
+        maps_url:cfg.maps_url||null,location_note:validLatLng(cfg.lat,cfg.lng)?'إحداثيات مضبوطة من الإدارة':'إحداثيات الفرع غير مضبوطة بعد'};});
   return { stale_minutes:staleMinutes,
     couriers:visible.map(c=>({...c,location:locById[c.id]||null,
       location_status:locById[c.id]?(locById[c.id].stale?'موقع قديم':'يشارك موقعه'):'لا يشارك موقعه'})),

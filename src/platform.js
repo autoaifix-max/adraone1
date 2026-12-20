@@ -101,7 +101,7 @@ async function readiness(db,user,env=process.env){
   let branchCfg={}; try{branchCfg=JSON.parse(settings.branch_settings_json||'{}');}catch(e){}
   const coords=branches.map(b=>{const c=branchCfg[b.id]||branchCfg[String(b.id)]||{};
     const ok=Number.isFinite(Number(c.lat))&&Number.isFinite(Number(c.lng))&&c.lat!==undefined&&c.lng!==undefined;
-    return {branch_id:b.id,branch:b.name_ar,configured:ok,lat:ok?Number(c.lat):null,lng:ok?Number(c.lng):null};});
+    return {branch_id:b.id,branch:b.name_ar,configured:ok,lat:ok?Number(c.lat):null,lng:ok?Number(c.lng):null,maps_url:c.maps_url||null};});
   const profiles=await db.prepare('SELECT * FROM courier_profiles WHERE org_id=? AND active=1 ORDER BY id').all(user.org_id);
   const courierUsers=await db.prepare("SELECT id,name,email,phone,active FROM users WHERE org_id=? AND role='courier' ORDER BY id").all(user.org_id);
   const ai=require('./ai'); const aiStatus=await ai.aiStatus(db,user,env).catch(e=>({ready:false,mode_ar:e.message,has_key:false,model:null}));

@@ -86,7 +86,7 @@ async function today(db,user,settings={}) {
   const branches = profile.branches.map(b=>{
     const cfg=branchCfg[b.id]||branchCfg[String(b.id)]||{};
     return { ...b, lat:delivery.validLatLng(cfg.lat,cfg.lng)?Number(cfg.lat):null,
-      lng:delivery.validLatLng(cfg.lat,cfg.lng)?Number(cfg.lng):null };
+      lng:delivery.validLatLng(cfg.lat,cfg.lng)?Number(cfg.lng):null, maps_url:cfg.maps_url||null };
   });
   const route = orders.filter(o=>['ready','out_for_delivery'].includes(o.status))
     .map((o,i)=>({ stop:i+1, order_id:o.id, code:o.code, status:o.status,

@@ -100,6 +100,36 @@ async function ensureOrg(db) {
   await seedCatalog(db, orgId);
   return { orgId, created: true };
 }
+/** Branch locations sent by the owner as Google Maps links on 2026-12-20.
+ * Coordinates are from the matching public place records for the two
+ * Unaizah branches (Qadisiyah record carries the store WhatsApp number);
+ * maps_url keeps the owner's exact link for navigation. Fill only missing
+ * values so an admin correction in branch settings always wins. */
+const BRANCH_LOCATIONS = {
+  'al-fakhriyah': { lat: 26.07635, lng: 43.97828,
+    maps_url: 'https://maps.app.goo.gl/e6b5EmjNt8aGouA26' },
+  'al-qadisiyah': { lat: 26.1059745, lng: 44.0030316,
+    maps_url: 'https://maps.app.goo.gl/6hafqk9mXS4Dvuqe9?g_st=AC' },
+};
+async function ensureBranchLocations(db, orgId) {
+  const branches = await db.prepare('SELECT id,slug FROM branches WHERE org_id=?').all(orgId);
+  const row = await db.prepare("SELECT value FROM settings WHERE org_id=? AND key='branch_settings_json'").get(orgId);
+  let cfg = {}; try { cfg = JSON.parse(row?.value || '{}'); } catch (e) { cfg = {}; }
+  if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) cfg = {};
+  let changed = false;
+  for (const b of branches) {
+    const loc = BRANCH_LOCATIONS[b.slug]; if (!loc) continue;
+    const cur = (cfg[b.id] && typeof cfg[b.id] === 'object') ? cfg[b.id] : {};
+    const next = { ...cur };
+    if (next.lat === undefined || next.lng === undefined) { next.lat = loc.lat; next.lng = loc.lng; }
+    if (!next.maps_url) next.maps_url = loc.maps_url;
+    if (JSON.stringify(next) !== JSON.stringify(cur)) { cfg[b.id] = next; changed = true; }
+  }
+  if (changed)
+    await db.prepare(`INSERT INTO settings(org_id,key,value) VALUES(?,'branch_settings_json',?)
+      ON CONFLICT(org_id,key) DO UPDATE SET value=excluded.value`).run(orgId, JSON.stringify(cfg));
+  return changed;
+}
 async function userCount(db, orgId) {
   const r = await db.prepare('SELECT COUNT(*) AS c FROM users WHERE org_id=?').get(orgId);
   return Number(r.c);
@@ -146,6 +176,7 @@ async function completeSetup(db, passwords, opts = {}) {
 async function seed(db, env = process.env) {
   const { orgId, created } = await ensureOrg(db);
   await seedCatalog(db, orgId);
+  await ensureBranchLocations(db, orgId);
   if ((await userCount(db, orgId)) > 0) {
     resolveSeedPasswords(env, { creating: false }); // reject weak/default env values in prod
     return { orgId, created: false, needsSetup: false };
@@ -164,4 +195,4 @@ if (require.main === module) {
     try { console.log(await seed(db)); } finally { await db.close(); }
   })().catch(e => { console.error(e.message); process.exit(1); });
 }
-module.exports = { seed, resolveSeedPasswords, needsSetup, completeSetup, ensureCatalog, CATALOG };
+module.exports = { seed, resolveSeedPasswords, needsSetup, completeSetup, ensureCatalog, ensureBranchLocations, BRANCH_LOCATIONS, CATALOG };
