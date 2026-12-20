@@ -154,6 +154,7 @@ const SQLITE_SCHEMA = `
   CREATE TABLE IF NOT EXISTS notifications(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,user_id INTEGER,branch_id INTEGER,order_id INTEGER,kind TEXT NOT NULL,title TEXT NOT NULL,body TEXT,status TEXT NOT NULL DEFAULT 'open',dedupe_key TEXT UNIQUE,created_at TEXT NOT NULL,acked_at TEXT);
   CREATE TABLE IF NOT EXISTS courier_shifts(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,courier_id INTEGER NOT NULL REFERENCES users(id),started_at TEXT NOT NULL,ended_at TEXT,start_status TEXT,end_note TEXT);
   CREATE TABLE IF NOT EXISTS courier_actions(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,courier_id INTEGER NOT NULL,client_key TEXT NOT NULL,kind TEXT NOT NULL,order_id INTEGER,result_json TEXT,created_at TEXT NOT NULL,UNIQUE(courier_id,client_key));
+  CREATE TABLE IF NOT EXISTS restaurant_drafts(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,created_by INTEGER,brief TEXT NOT NULL,draft_json TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','created')),created_org_id INTEGER,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
 `;
 
 function migrateSqlite(raw) {
@@ -167,7 +168,7 @@ function migrateSqlite(raw) {
   if (!cols('products').includes('barcode')) raw.exec('ALTER TABLE products ADD COLUMN barcode TEXT');
   if (!cols('products').includes('min_qty')) raw.exec('ALTER TABLE products ADD COLUMN min_qty REAL');
   if (!cols('users').includes('phone')) raw.exec('ALTER TABLE users ADD COLUMN phone TEXT');
-  const userCols={active:"INTEGER NOT NULL DEFAULT 1",courier_status:"TEXT NOT NULL DEFAULT 'available'",courier_max_active:"INTEGER NOT NULL DEFAULT 3",courier_zone:'TEXT',location_sharing:"INTEGER NOT NULL DEFAULT 0",location_lat:'REAL',location_lng:'REAL',location_accuracy:'REAL',location_updated_at:'TEXT',location_order_id:'INTEGER'};
+  const userCols={active_org_id:'INTEGER',active:"INTEGER NOT NULL DEFAULT 1",courier_status:"TEXT NOT NULL DEFAULT 'available'",courier_max_active:"INTEGER NOT NULL DEFAULT 3",courier_zone:'TEXT',location_sharing:"INTEGER NOT NULL DEFAULT 0",location_lat:'REAL',location_lng:'REAL',location_accuracy:'REAL',location_updated_at:'TEXT',location_order_id:'INTEGER'};
   for (const [c,t] of Object.entries(userCols)) if (!cols('users').includes(c)) raw.exec(`ALTER TABLE users ADD COLUMN ${c} ${t}`);
   const orderCols={fulfillment:"TEXT NOT NULL DEFAULT 'pickup'",delivery_zone:'TEXT',delivery_fee:'REAL NOT NULL DEFAULT 0',
     subtotal_sar:'REAL',discount_sar:'REAL NOT NULL DEFAULT 0',coupon_code:'TEXT',scheduled_slot:'TEXT',
@@ -285,6 +286,7 @@ const POSTGRES_SCHEMA = `
   CREATE TABLE IF NOT EXISTS notifications(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,user_id BIGINT,branch_id BIGINT,order_id BIGINT,kind TEXT NOT NULL,title TEXT NOT NULL,body TEXT,status TEXT NOT NULL DEFAULT 'open',dedupe_key TEXT UNIQUE,created_at TEXT NOT NULL,acked_at TEXT);
   CREATE TABLE IF NOT EXISTS courier_shifts(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,courier_id BIGINT NOT NULL REFERENCES users(id),started_at TEXT NOT NULL,ended_at TEXT,start_status TEXT,end_note TEXT);
   CREATE TABLE IF NOT EXISTS courier_actions(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,courier_id BIGINT NOT NULL,client_key TEXT NOT NULL,kind TEXT NOT NULL,order_id BIGINT,result_json TEXT,created_at TEXT NOT NULL,UNIQUE(courier_id,client_key));
+  CREATE TABLE IF NOT EXISTS restaurant_drafts(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,created_by BIGINT,brief TEXT NOT NULL,draft_json TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','created')),created_org_id BIGINT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
 
   ALTER TABLE orders ADD COLUMN IF NOT EXISTS fulfillment TEXT NOT NULL DEFAULT 'pickup';
   ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_zone TEXT;
@@ -304,6 +306,7 @@ const POSTGRES_SCHEMA = `
   ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_failure_reason TEXT;
   ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_failed_at TEXT;
   ALTER TABLE orders ADD COLUMN IF NOT EXISTS rejection_reason TEXT;
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS active_org_id BIGINT;
   ALTER TABLE users ADD COLUMN IF NOT EXISTS active BIGINT NOT NULL DEFAULT 1;
   ALTER TABLE users ADD COLUMN IF NOT EXISTS courier_status TEXT NOT NULL DEFAULT 'available';
   ALTER TABLE users ADD COLUMN IF NOT EXISTS courier_max_active BIGINT NOT NULL DEFAULT 3;

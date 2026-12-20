@@ -253,6 +253,12 @@ async function listCouriers(db,user) {
 
 /* ---------- orders + store ---------- */
 async function orgId(db){ const r=await db.prepare("SELECT id FROM organizations WHERE slug='durat-alenab'").get(); return r?.id; }
+/** Resolve a restaurant org by its store slug; empty slug = Durat Alenab. */
+async function orgBySlug(db,slug){
+  const clean=String(slug||'').trim().toLowerCase();
+  if(!clean) { const id=await orgId(db); return id?await db.prepare('SELECT * FROM organizations WHERE id=?').get(id):null; }
+  return db.prepare('SELECT * FROM organizations WHERE slug=?').get(clean);
+}
 
 /** Estimated sellable remainder today. known=false until the branch starts
  * its day (receiving/ready/closed); before that availability is honestly
@@ -309,8 +315,8 @@ function assertWorkHours(settings,branchId,scheduledSlot=null,at=new Date()) {
   if (!inside) throw err(`خارج أوقات عمل الفرع (${h.open}–${h.close})؛ اختر فتحة داخل أوقات العمل`);
   return h;
 }
-async function storeCatalog(db) {
-  const oid=await orgId(db); if(!oid) return {branches:[],products:[],whatsapp_number:''};
+async function storeCatalog(db,slug=null) {
+  const org=await orgBySlug(db,slug); const oid=org?.id; if(!oid) return {branches:[],products:[],whatsapp_number:'',restaurant:null};
   const [settings,branches,productRows]=await Promise.all([
     getSettings(db,oid),
     db.prepare('SELECT id,name_ar,city FROM branches WHERE org_id=? ORDER BY id').all(oid),
@@ -332,12 +338,14 @@ async function storeCatalog(db) {
     delivery:growth.deliveryConfig(settings), slots:growth.slotConfig(settings),
     slot_times:growth.slotTimes(settings),
     payment:'الدفع عند الاستلام/التسليم — لا دفع إلكتروني مفعّل بعد',
-    note:'الأسعار المعروضة من قائمة درة العنب المعتمدة؛ الأصناف بلا سعر يُؤكد سعرها عند تأكيد الطلب.' };
+    restaurant:{name:settings.business_name||org.name,slug:org.slug,city:settings.business_city||''},
+    note:'الأسعار المعروضة من قائمة المطعم المعتمدة؛ الأصناف بلا سعر يُؤكد سعرها عند تأكيد الطلب.' };
 }
 async function createOrder(db,{branch_id,customer_name,customer_phone,customer_address=null,note=null,items=[],channel='store',created_by=null,org_id=null,
     fulfillment=null,delivery_zone=null,scheduled_slot=null,coupon_code=null,loyalty_redeem_points=0,address_label=null,customer_neighborhood=null,customer_lat=null,customer_lng=null}={}) {
-  const oid=org_id||await orgId(db); if(!oid) throw err('المتجر غير مهيأ بعد','NOT_FOUND');
-  const branch=await db.prepare('SELECT * FROM branches WHERE id=? AND org_id=?').get(branch_id,oid);
+  const branchRow=await db.prepare('SELECT * FROM branches WHERE id=?').get(branch_id);
+  const oid=org_id||branchRow?.org_id||await orgId(db); if(!oid) throw err('المتجر غير مهيأ بعد','NOT_FOUND');
+  const branch=branchRow&&branchRow.org_id===oid?branchRow:null;
   if(!branch) throw err('فرع غير معروف');
   if(!String(customer_name||'').trim()) throw err('اسم العميل مطلوب');
   const phone=String(customer_phone||'').replace(/[^\d+]/g,'');
@@ -622,5 +630,5 @@ async function scanLookup(db,user,code){
 module.exports={ ORDER_STATUS_AR,raiseAlert,getSettings,setSettings,checkAlerts,listAlerts,ackAlert,branchAvailability,branchHours,assertWorkHours,
   forecastV2,saveForecastDecision,weeklyComparison,todayNow,createCourier,listCouriers,
   storeCatalog,createOrder,getOrder,listOrders,transitionOrder,trackOrder,
-  orgId,growth,waLink,orderSummaryText,whatsappOrderLink,whatsappStatus,whatsappSend,
+  orgId,orgBySlug,growth,waLink,orderSummaryText,whatsappOrderLink,whatsappStatus,whatsappSend,
   whatsappWebhookVerify,whatsappWebhookReceive,dayReport,scanLookup,addDays };

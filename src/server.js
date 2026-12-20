@@ -21,6 +21,7 @@ const ai = require('./ai');
 const delivery = require('./delivery');
 const courierApp = require('./courier-app');
 const authority = require('./authority');
+const restaurant = require('./restaurant');
 const { toCsv, toXlsx, toCsvRows, toXlsxRows } = require('./exporter');
 const { backupDb, verifyBackup, POSTGRES_BACKUP_MSG } = require('./backup');
 const { createLoginLimiter } = require('./ratelimit');
@@ -115,15 +116,17 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
 
       /* ---- public customer store + WhatsApp webhook (no login) ---- */
       if (url.pathname === '/api/store/catalog' && req.method === 'GET') {
-        await ensureCatalog(db).catch(()=>{});
-        return send(res, 200, await ops.storeCatalog(db), undefined, {}, env);
+        if (!q.restaurant) await ensureCatalog(db).catch(()=>{});
+        return send(res, 200, await ops.storeCatalog(db, q.restaurant||null), undefined, {}, env);
       }
       if (url.pathname === '/api/store/orders' && req.method === 'POST') {
         const key = `${clientIp(req, env)}|store-order`;
         const gate = limiter.check(key);
         if (!gate.allowed) return send(res, 429, { error: 'طلبات كثيرة؛ انتظر ثم حاول مجدداً' }, undefined, {}, env);
         try { const body = await json(req);
-          const r = await ops.createOrder(db, { ...body, channel: 'store' });
+          const storeOrg = body.restaurant_slug ? await ops.orgBySlug(db, body.restaurant_slug) : null;
+          if (body.restaurant_slug && !storeOrg) return send(res, 404, { error: 'متجر غير موجود' }, undefined, {}, env);
+          const r = await ops.createOrder(db, { ...body, channel: 'store', org_id: storeOrg?.id||null });
           limiter.recordSuccess(key);
           return send(res, 201, r, undefined, {}, env);
         } catch (e) { limiter.recordFailure(key); throw e; }
@@ -132,7 +135,7 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
       if (trackM && req.method === 'GET')
         return send(res, 200, await ops.trackOrder(db, trackM[1], q.token), undefined, {}, env);
       if (url.pathname === '/api/store/slots' && req.method === 'GET') {
-        const oid = await ops.orgId(db);
+        const oid = (await ops.orgBySlug(db, q.restaurant||null))?.id;
         const settings = await ops.getSettings(db, oid);
         const slots = await growth.listSlots(db, oid, settings, q.date || mv.today());
         slots.suggestion = await growth.suggestBranch(db, oid, settings, q.slot || null);
@@ -140,23 +143,23 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
       }
       if (url.pathname === '/api/store/coupon/validate' && req.method === 'POST') {
         const body = await json(req);
-        const v = await growth.validateCoupon(db, await ops.orgId(db), body.code, Number(body.subtotal || 0), body.phone || null);
+        const v = await growth.validateCoupon(db, (await ops.orgBySlug(db, body.restaurant_slug||null))?.id, body.code, Number(body.subtotal || 0), body.phone || null);
         return send(res, 200, { code: v.code, kind: v.kind, discount: v.discount, free_delivery: v.free_delivery }, undefined, {}, env);
       }
       if (url.pathname === '/api/store/feedback' && req.method === 'POST') {
         const body = await json(req);
-        return send(res, 201, await growth.submitFeedback(db, await ops.orgId(db), body), undefined, {}, env);
+        return send(res, 201, await growth.submitFeedback(db, (await ops.orgBySlug(db, body.restaurant_slug||null))?.id, body), undefined, {}, env);
       }
       if (url.pathname === '/api/store/profile' && req.method === 'POST') {
         const body = await json(req);
-        return send(res, 200, await growth.customerProfile(db, await ops.orgId(db), body.phone, body.token), undefined, {}, env);
+        return send(res, 200, await growth.customerProfile(db, (await ops.orgBySlug(db, body.restaurant_slug||null))?.id, body.phone, body.token), undefined, {}, env);
       }
       if (url.pathname === '/api/store/reorder' && req.method === 'POST') {
         const key = `${clientIp(req, env)}|store-order`;
         const gate = limiter.check(key);
         if (!gate.allowed) return send(res, 429, { error: 'طلبات كثيرة؛ انتظر ثم حاول مجدداً' }, undefined, {}, env);
         const body = await json(req);
-        const profile = await growth.customerProfile(db, await ops.orgId(db), body.phone, body.token);
+        const profile = await growth.customerProfile(db, (await ops.orgBySlug(db, body.restaurant_slug||null))?.id, body.phone, body.token);
         if (!profile.last_order?.items?.length) return send(res, 422, { error: 'لا طلب سابق لإعادته' }, undefined, {}, env);
         const r = await ops.createOrder(db, {
           branch_id: Number(body.branch_id || profile.last_order.branch_id),
@@ -165,6 +168,7 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
           fulfillment: body.fulfillment || (body.customer_address ? 'delivery' : 'pickup'),
           delivery_zone: body.delivery_zone || null, scheduled_slot: body.scheduled_slot || null,
           coupon_code: body.coupon_code || null, channel: 'store',
+          org_id: (await ops.orgBySlug(db, body.restaurant_slug||null))?.id || null,
           items: profile.last_order.items.map(i => ({ product_id: i.product_id, qty: i.qty })) });
         limiter.recordSuccess(key);
         return send(res, 201, r, undefined, {}, env);
@@ -225,6 +229,31 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
           return send(res, 200, await ai.applyGroqFreePreset(db, user, env), undefined, {}, env);
         if (url.pathname === '/api/ai/test' && req.method === 'POST')
           return send(res, 200, await ai.testConnection(db, user, { env }), undefined, {}, env);
+        /* ---- restaurant onboarding wizard (owner only) ---- */
+        if (url.pathname === '/api/restaurants' && req.method === 'GET')
+          return send(res, 200, { rows: await restaurant.listRestaurants(db, user),
+            example_brief: user.role==='owner' ? restaurant.EXAMPLE_BRIEF : null }, undefined, {}, env);
+        if (url.pathname === '/api/restaurants/analyze' && req.method === 'POST') {
+          const body = await json(req);
+          return send(res, 201, await restaurant.analyzeBrief(db, user, body.brief, { env }), undefined, {}, env);
+        }
+        if (url.pathname === '/api/restaurants/drafts' && req.method === 'GET')
+          return send(res, 200, { rows: await restaurant.listDrafts(db, user) }, undefined, {}, env);
+        const draftM = url.pathname.match(/^\/api\/restaurants\/drafts\/(\d+)(?:\/(approve))?$/);
+        if (draftM && draftM[2]==='approve' && req.method === 'POST') {
+          const body = await json(req).catch(()=>({}));
+          return send(res, 201, await restaurant.approveDraft(db, user, Number(draftM[1]), body.draft||null), undefined, {}, env);
+        }
+        if (draftM && req.method === 'GET')
+          return send(res, 200, await restaurant.getDraft(db, user, Number(draftM[1])), undefined, {}, env);
+        if (draftM && req.method === 'PUT') {
+          const body = await json(req);
+          return send(res, 200, await restaurant.updateDraft(db, user, Number(draftM[1]), body.draft||body), undefined, {}, env);
+        }
+        if (url.pathname === '/api/restaurants/switch' && req.method === 'POST') {
+          const body = await json(req);
+          return send(res, 200, await restaurant.switchRestaurant(db, user, body.org_id), undefined, {}, env);
+        }
         if (url.pathname === '/api/ai/summary' && req.method === 'GET')
           return send(res, 200, await ai.dailySummary(db, user), undefined, {}, env);
         if (url.pathname === '/api/ai/search' && req.method === 'GET')
@@ -555,7 +584,7 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
         return send(res, 404, { error: 'غير موجود' }, undefined, {}, env);
       }
       // Static files (local dev; on Vercel public/ is served by the platform).
-      const file = url.pathname === '/' ? 'index.html' : url.pathname === '/store' ? 'store.html'
+      const file = url.pathname === '/' ? 'index.html' : (url.pathname === '/store' || /^\/store\/[a-z0-9-]+$/.test(url.pathname)) ? 'store.html'
         : url.pathname === '/courier' ? 'courier.html' : decodeURIComponent(url.pathname.slice(1));
       const fp = path.join(PUB, file);
       if (!(fp === PUB || fp.startsWith(PUB + path.sep)) || !fs.existsSync(fp) || fs.statSync(fp).isDirectory())

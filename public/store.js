@@ -2,8 +2,10 @@
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 let catalog={products:[],branches:[],whatsapp_number:''};
-const cart=new Map(persist.get('adra_store_cart',[]).filter(([id,q])=>Number(id)&&Number(q)>0));
-const saveStoreCart=()=>persist.set('adra_store_cart',[...cart.entries()]); let customerLocation=null,trackMap=null;
+const STORE_SLUG=(location.pathname.match(/^\/store\/([a-z0-9-]+)$/)||[])[1]||'';
+const cartKey='adra_store_cart'+(STORE_SLUG?'_'+STORE_SLUG:'');
+const cart=new Map(persist.get(cartKey,[]).filter(([id,q])=>Number(id)&&Number(q)>0));
+const saveStoreCart=()=>persist.set(cartKey,[...cart.entries()]); let customerLocation=null,trackMap=null;
 async function api(path,opts={}){ return fetch(path,opts).then(async x=>{ const d=await x.json();
   if(!x.ok) throw new Error(d.error||x.status); return d; }); }
 const post=(path,body)=>api(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -18,7 +20,7 @@ function deliveryQuote(){
   return { fee:(freeOver>0&&sub>=freeOver)?0:fee, min:z?z.min_order:(catalog.delivery?.min_order??20), free_over:freeOver };
 }
 async function loadSlots(){
-  try{ const d=await api('/api/store/slots');
+  try{ const d=await api('/api/store/slots'+(STORE_SLUG?'?restaurant='+STORE_SLUG:''));
     const branchId=Number($('stBranch').value);
     const b=d.branches.find(x=>x.branch_id===branchId)||d.branches[0];
     $('stSlot').innerHTML='<option value="">أقرب وقت ممكن</option>'+(b?b.slots.map(s=>
@@ -28,7 +30,8 @@ async function loadSlots(){
   }catch(e){ /* slots optional */ }
 }
 async function load(){
-  catalog=await api('/api/store/catalog');
+  catalog=await api('/api/store/catalog'+(STORE_SLUG?'?restaurant='+STORE_SLUG:''));
+  if(catalog.restaurant?.name){ document.title='متجر '+catalog.restaurant.name; const h=document.querySelector('header h1'); if(h)h.textContent='متجر '+catalog.restaurant.name; }
   $('storeNote').textContent=(catalog.note||'')+' '+(catalog.payment||'');
   $('stBranch').innerHTML=catalog.branches.map(b=>`<option value="${b.id}">${esc(b.name_ar)} — ${esc(b.city)}</option>`).join('');
   $('stZone').innerHTML=(catalog.delivery?.zones||[]).map(z=>
@@ -91,20 +94,20 @@ $('stLocBtn').onclick=()=>{
   {enableHighAccuracy:true,timeout:20000});
 };
 $('couponBtn').onclick=async()=>{ try{
-  const v=await post('/api/store/coupon/validate',{code:$('stCoupon').value,subtotal:cartSubtotal(),phone:$('stPhone').value});
+  const v=await post('/api/store/coupon/validate',{restaurant_slug:STORE_SLUG,code:$('stCoupon').value,subtotal:cartSubtotal(),phone:$('stPhone').value});
   $('couponOut').textContent=v.free_delivery?'كوبون توصيل مجاني صالح':`كوبون صالح: خصم ${v.discount} ر.س`;
 }catch(e){ $('couponOut').textContent=e.message; } };
 $('stOrder').onclick=async()=>{
   if(!cart.size) return alert('السلة فارغة');
   try{
-    const r=await post('/api/store/orders',{branch_id:Number($('stBranch').value),customer_name:$('stName').value,
+    const r=await post('/api/store/orders',{restaurant_slug:STORE_SLUG,branch_id:Number($('stBranch').value),customer_name:$('stName').value,
       customer_phone:$('stPhone').value,customer_address:$('stAddr').value||null,customer_neighborhood:$('stNeighborhood').value||null,
       customer_lat:customerLocation?.lat??null,customer_lng:customerLocation?.lng??null,note:$('stNote').value||null,
       fulfillment:$('stFulfil').value,delivery_zone:$('stZone').value||null,
       scheduled_slot:$('stSlot').value||null,coupon_code:$('stCoupon').value.trim()||null,
       loyalty_redeem_points:Number($('stPoints').value||0),
       items:[...cart.entries()].map(([product_id,qty])=>({product_id,qty}))});
-    cart.clear(); persist.clear('adra_store_cart'); renderCart();
+    cart.clear(); persist.clear(cartKey); renderCart();
     $('stOut').innerHTML=`تم استلام طلبك <b>${esc(r.code)}</b> في ${esc(r.branch)}${r.scheduled_slot?' لفتحة '+esc(r.scheduled_slot.replace('T',' ')):''}.
       الإجمالي <b>${r.total_sar} ر.س</b>${r.discount_sar?' (خصم '+r.discount_sar+')':''}${r.delivery_fee?' شامل توصيل '+r.delivery_fee:''}.
       رمز تأكيد التسليم: <b>${esc(r.delivery_code)}</b> (أعطه المندوب، أو يصوّر التسليم). نقاطك الآن: ${r.points_balance}.<br>
@@ -114,20 +117,20 @@ $('stOrder').onclick=async()=>{
   }catch(e){ alert(e.message); }
 };
 $('pfBtn').onclick=async()=>{ try{
-  const p=await post('/api/store/profile',{phone:$('pfPhone').value,token:$('pfToken').value});
+  const p=await post('/api/store/profile',{restaurant_slug:STORE_SLUG,phone:$('pfPhone').value,token:$('pfToken').value});
   $('pfOut').innerHTML=`<p class="status">${esc(p.name||'')} — نقاط الولاء: ${p.points_balance}</p>
     <p class="hint">${esc(p.loyalty_note)}</p>
     ${p.addresses.length?'<p>عناوين محفوظة: '+p.addresses.map(a=>esc(a.label)+': '+esc(a.address)).join(' · ')+'</p>':''}
     ${p.last_order?`<p>آخر طلب ${esc(p.last_order.code)}: ${p.last_order.items.map(i=>esc(i.product_name)+' ×'+i.qty).join('، ')}</p>
     <button id="reorderBtn" type="button">إعادة طلب آخر طلب (استلام)</button>`:''}`;
   const rb=$('reorderBtn'); if(rb) rb.onclick=async()=>{ try{
-    const r=await post('/api/store/reorder',{phone:$('pfPhone').value,token:$('pfToken').value,fulfillment:'pickup'});
+    const r=await post('/api/store/reorder',{restaurant_slug:STORE_SLUG,phone:$('pfPhone').value,token:$('pfToken').value,fulfillment:'pickup'});
     $('pfOut').innerHTML=`أُنشئ طلب جديد <b>${esc(r.code)}</b> بإجمالي ${r.total_sar} ر.س. رمز التسليم ${esc(r.delivery_code)}.
       <a href="/store?code=${encodeURIComponent(r.code)}&token=${encodeURIComponent(r.tracking_token)}">تتبع</a>`;
   }catch(e){ alert(e.message); } };
 }catch(e){ $('pfOut').textContent=e.message; } };
 $('fbBtn').onclick=async()=>{ try{
-  const r=await post('/api/store/feedback',{code:$('fbCode').value,token:$('fbToken').value,
+  const r=await post('/api/store/feedback',{restaurant_slug:STORE_SLUG,code:$('fbCode').value,token:$('fbToken').value,
     rating:$('fbRating').value?Number($('fbRating').value):null,complaint:$('fbComplaint').value||null});
   $('fbOut').textContent='شكراً — '+r.note;
 }catch(e){ $('fbOut').textContent=e.message; } };

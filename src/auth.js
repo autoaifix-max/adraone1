@@ -46,8 +46,15 @@ async function userFromToken(db, token) {
   return publicUser(db, row);
 }
 async function publicUser(db, row) {
-  const branches = await db.prepare('SELECT b.* FROM branches b JOIN user_branches ub ON ub.branch_id=b.id WHERE ub.user_id=? ORDER BY b.id').all(row.id);
-  return { id: row.id, org_id: row.org_id, email: row.email, name: row.name, role: row.role, phone:row.phone||null, active:row.active!==0, courier_status:row.courier_status||'available', courier_max_active:row.courier_max_active??3, courier_zone:row.courier_zone||null, branches };
+  // Owner may switch the active restaurant (active_org_id); everyone else is
+  // fixed to their own org. org_id is always the EFFECTIVE org so every
+  // downstream query stays isolated; home_org_id remembers the owner's base.
+  const effectiveOrgId = row.role==='owner' && row.active_org_id ? Number(row.active_org_id) : row.org_id;
+  const branches = row.role==='owner'
+    ? await db.prepare('SELECT b.* FROM branches b WHERE b.org_id=? ORDER BY b.id').all(effectiveOrgId)
+    : await db.prepare('SELECT b.* FROM branches b JOIN user_branches ub ON ub.branch_id=b.id WHERE ub.user_id=? ORDER BY b.id').all(row.id);
+  const org = await db.prepare('SELECT id,name,slug FROM organizations WHERE id=?').get(effectiveOrgId).catch(()=>null);
+  return { id: row.id, org_id: effectiveOrgId, home_org_id: row.org_id, org_name: org?.name||null, org_slug: org?.slug||null, email: row.email, name: row.name, role: row.role, phone:row.phone||null, active:row.active!==0, courier_status:row.courier_status||'available', courier_max_active:row.courier_max_active??3, courier_zone:row.courier_zone||null, branches };
 }
 async function login(db, email, password) {
   const row = await db.prepare('SELECT * FROM users WHERE email=?').get(String(email || '').trim().toLowerCase());

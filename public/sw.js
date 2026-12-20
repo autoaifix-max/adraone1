@@ -1,6 +1,6 @@
-const C='adra-v5';
+const C='adra-v6';
 const ASSETS=['.','index.html','store.html','style.css','ui.js','app.js','app2.js','app3.js',
-  'app4.js','app5.js','app6.js','app7.js','store.js','voice-parse.js','manifest.webmanifest',
+  'app4.js','app5.js','app6.js','app7.js','app8.js','store.js','voice-parse.js','manifest.webmanifest',
   'icon.svg','vendor/leaflet/leaflet.css','vendor/leaflet/leaflet.js'];
 self.addEventListener('install',e=>{ self.skipWaiting();
   e.waitUntil(caches.open(C).then(c=>c.addAll(ASSETS))); });
