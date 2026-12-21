@@ -19,6 +19,9 @@ async function loadMarketing() {
     if (!$13('mkBranch').dataset.filled) {
       $13('mkBranch').innerHTML = branchOpts;
       $13('mkAutoBranch').innerHTML = branchOpts;
+      const cities = [...new Set((me.branches || []).map(b => b.city).filter(Boolean))];
+      $13('mkCity').innerHTML = '<option value="">كل المدن</option>'
+        + cities.map(c => `<option value="${esc13(c)}">${esc13(c)}</option>`).join('');
       $13('mkBranch').dataset.filled = '1';
     }
     $13('mkAudience').innerHTML = Object.entries(data.audiences)
@@ -37,7 +40,7 @@ async function loadMarketing() {
       واتساب الرسمي: ${data.official_whatsapp_configured ? 'مهيأ ببيانات خادم' : 'غير مفعل — روابط يدوية موسومة'} ·
       حد الخصم: ${data.limits.max_discount_pct}% ·
       تكلفة الرسالة: ${data.limits.cost_per_message_sar ?? 'غير مدخلة'}</small>
-      <small>${esc13(data.note)}</small></div></div>`;
+      <small>${esc13(data.whatsapp_note || '')}</small><small>${esc13(data.note)}</small></div></div>`;
     const inc=data.incentives;
     if(inc){
       const st=inc.settings||{};
@@ -82,10 +85,11 @@ async function loadMarketing() {
     $13('mkCampaigns').innerHTML = (data.campaigns || []).length
       ? data.campaigns.map(c => `<div class="line"><div>
           <b>${esc13(c.title)} — ${esc13(c.status_ar)}</b>
-          <small>${esc13(c.channel_ar)} · ${esc13(c.audience_ar)}${c.branch_name ? ' · ' + esc13(c.branch_name) : ''}${c.product_name ? ' · ' + esc13(c.product_name) : ''}</small>
+          <small>${esc13(c.channel_ar)} · ${esc13(c.audience_ar)}${c.city ? ' · ' + esc13(c.city) : ''}${c.branch_name ? ' · ' + esc13(c.branch_name) : ''}${c.product_name ? ' · ' + esc13(c.product_name) : ''}</small>
           <small>ميزانية ${c.budget_sar ?? 'غير مدخلة'} ر.س · مصروف ${c.spent_sar || 0} ر.س · حد رسائل ${c.max_messages} · مرسل رسمياً ${c.sent_count || 0}${c.scheduled_at ? ' · موعد ' + esc13(c.scheduled_at.replace('T', ' ').slice(0, 16)) : ''}</small>
           ${c.coupon_code ? `<small>كوبون ${esc13(c.coupon_code)}${c.status === 'draft' ? ' (لا يعمل قبل اعتماد الحملة)' : ' (مفعل باعتماد الحملة)'}</small>` : ''}
           <small style="white-space:pre-wrap">${esc13(c.copy_text)}</small>
+          ${c.content_pack ? `<small>حزمة محتوى: إنستقرام وواتساب جاهزان للنسخ · رابط QR: ${esc13(c.content_pack.qr_target_url)}</small>` : ''}
           <small id="mkResults-${c.id}"></small></div>
           <span>
           ${c.status === 'draft' && me.role === 'owner' ? `<button type="button" data-mk-camp="approve" data-id="${c.id}">اعتماد الإدارة</button>` : ''}
@@ -93,7 +97,9 @@ async function loadMarketing() {
           ${['approved', 'scheduled', 'running'].includes(c.status) ? `<button type="button" data-mk-camp="pause" data-id="${c.id}">إيقاف مؤقت</button>` : ''}
           ${c.status === 'paused' && me.role === 'owner' ? `<button type="button" data-mk-camp="approve" data-id="${c.id}">استئناف باعتماد</button>` : ''}
           ${me.role === 'owner' && !['completed', 'cancelled'].includes(c.status) ? `<button type="button" data-mk-camp="complete" data-id="${c.id}">إكمال</button><button type="button" data-mk-camp="cancel" data-id="${c.id}">إلغاء</button>` : ''}
-          <button type="button" data-mk-copy="${c.id}">نسخ المحتوى</button>
+          <button type="button" data-mk-copy="${c.id}">نسخ واتساب</button>
+          <button type="button" data-mk-copy-ig="${c.id}">نسخ إنستقرام</button>
+          <button type="button" data-mk-copy-qr="${c.id}">نسخ رابط QR</button>
           <a class="button" target="_blank" rel="noopener" href="${esc13(c.whatsapp_share_link)}">مشاركة واتساب يدوياً</a>
           <button type="button" data-mk-results="${c.id}">النتائج قبل/بعد</button>
           ${me.role === 'owner' ? `<button type="button" data-mk-spend="${c.id}">تسجيل مصروف فعلي</button>` : ''}
@@ -131,7 +137,8 @@ document.addEventListener('DOMContentLoaded', () => {
   on('mkPreview', async () => {
     const r = await api('/api/marketing/audience/preview', { method: 'POST', body: JSON.stringify({
       audience: $13('mkAudience').value, channel: $13('mkChannel').value,
-      branch_id: $13('mkBranch').value ? Number($13('mkBranch').value) : null }) });
+      branch_id: $13('mkBranch').value ? Number($13('mkBranch').value) : null,
+      city: $13('mkCity').value || null }) });
     $13('mkPreviewOut').textContent = `الجمهور المؤهل: ${r.count} عميلاً. ${r.note}`;
   });
   on('mkCreate', async () => {
@@ -139,6 +146,7 @@ document.addEventListener('DOMContentLoaded', () => {
       title: $13('mkTitle').value, channel: $13('mkChannel').value,
       audience: $13('mkAudience').value,
       branch_id: $13('mkBranch').value ? Number($13('mkBranch').value) : null,
+      city: $13('mkCity').value || null,
       product_id: $13('mkProduct').value ? Number($13('mkProduct').value) : null,
       goal: $13('mkGoal').value,
       budget_sar: $13('mkBudget').value === '' ? null : Number($13('mkBudget').value),
@@ -217,6 +225,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const camp = e.target.closest('[data-mk-camp]');
     const dispatch = e.target.closest('[data-mk-dispatch]');
     const copy = e.target.closest('[data-mk-copy]');
+    const copyIg = e.target.closest('[data-mk-copy-ig]');
+    const copyQr = e.target.closest('[data-mk-copy-qr]');
     const results = e.target.closest('[data-mk-results]');
     const spend = e.target.closest('[data-mk-spend]');
     const auto = e.target.closest('[data-mk-auto]');
@@ -243,9 +253,11 @@ document.addEventListener('DOMContentLoaded', () => {
             ? `<a target="_blank" rel="noopener" href="${esc13(x.whatsapp_link)}">واتساب ${esc13(x.name || x.phone)} (يدوي)</a>`
             : esc13(x.phone)).join(' · ');
         loadMarketing();
-      } else if (copy) {
-        const c = (mkData?.campaigns || []).find(x => x.id === Number(copy.dataset.mkCopy));
-        if (c) { await navigator.clipboard.writeText(c.copy_text); toast('نُسخ محتوى الحملة.'); }
+      } else if (copy || copyIg || copyQr) {
+        const el = copy || copyIg || copyQr;
+        const c = (mkData?.campaigns || []).find(x => x.id === Number(el.dataset.mkCopy || el.dataset.mkCopyIg || el.dataset.mkCopyQr));
+        if (c) { await navigator.clipboard.writeText(copyIg ? c.content_pack.instagram_caption
+          : copyQr ? c.content_pack.qr_target_url : c.copy_text); toast('نُسخ المحتوى.'); }
       } else if (results) {
         const r = await api(`/api/marketing/campaigns/${results.dataset.mkResults}/results`);
         const el = $13('mkResults-' + results.dataset.mkResults);

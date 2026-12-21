@@ -63,7 +63,7 @@ test('mobile: shared enhancer labels tables and sets keyboards/camera capture', 
 });
 
 test('mobile: service workers ship the new asset versions', () => {
-  assert.match(pub('sw.js'), /adra-v29/);
+  assert.match(pub('sw.js'), /adra-v30/);
   assert.match(pub('sw.js'), /store11/);
   assert.match(pub('sw.js'), /mobile\.js\?v=mobile1/);
   assert.match(pub('courier-sw.js'), /adra-courier-v7/);

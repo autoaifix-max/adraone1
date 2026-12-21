@@ -248,7 +248,7 @@ function unzipEntries(buf){
   return entries;
 }
 const xmlText=s=>String(s||'').replace(/<[^>]+>/g,'').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&#39;/g,"'");
-function parseXlsx(buf){
+function parseXlsxRows(buf){
   const e=unzipEntries(buf);
   const shared=e['xl/sharedStrings.xml']?[...e['xl/sharedStrings.xml'].toString('utf8').matchAll(/<si>([\s\S]*?)<\/si>/g)].map(m=>xmlText(m[1])):[];
   const sheetName=Object.keys(e).find(k=>/^xl\/worksheets\/sheet\d+\.xml$/.test(k));
@@ -266,8 +266,9 @@ function parseXlsx(buf){
     }
     if(row.some(x=>String(x||'').trim()))rows.push(row.map(x=>x??''));
   }
-  return rowsToMenu(rows);
+  return rows;
 }
+function parseXlsx(buf){ return rowsToMenu(parseXlsxRows(buf)); }
 function parseMenuText(text){
   const rows=[];
   for(const line of digits(text).split(/\n|؛|;/).map(x=>x.trim()).filter(Boolean)){
@@ -730,7 +731,7 @@ async function runDueJobs(db,user,env=process.env,at=new Date()){
 
 module.exports={PLANS,publicPlans,ensureSubscription,subscriptionUsage,updateSubscription,createInvoice,
  readiness,markTrialDay,ACTIVITY_TEMPLATES,activityTemplates,createTemplateDraft,
- parseCsv,parseXlsx,parseMenuText,rowsToMenu,importMenu,applyMenuImport,
+ parseCsv,parseXlsx,parseXlsxRows,parseMenuText,rowsToMenu,importMenu,applyMenuImport,
  paymentStatus,createPayment,paymentWebhook,DEFAULT_WA_TEMPLATES,whatsappTemplates,
  upsertWhatsappTemplate,sendWhatsappTemplate,renderTemplate,ownerDashboard,orgMetrics,
  publicRestaurants,morningReport,listOwnerReports,healthCheck,monitorRun,orgSnapshot,

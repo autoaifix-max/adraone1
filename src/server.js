@@ -27,6 +27,7 @@ const platform = require('./platform');
 const modern = require('./modern');
 const launch = require('./launch');
 const marketing = require('./marketing');
+const crm = require('./crm');
 const storePlus = require('./store-plus');
 const owner = require('./owner');
 const opsPlus = require('./ops-plus');
@@ -1008,6 +1009,22 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
           return send(res, 201, await marketing.recordOptout(db, user, await json(req)), undefined, {}, env);
         if (url.pathname === '/api/marketing/customer-occasion' && req.method === 'POST')
           return send(res, 200, await marketing.setCustomerOccasion(db, user, await json(req)), undefined, {}, env);
+        /* ---- customer management: unified file, segments, import ---- */
+        if (url.pathname === '/api/crm/customers' && req.method === 'GET')
+          return send(res, 200, await crm.listCustomers(db, user, q), undefined, {}, env);
+        if (url.pathname === '/api/crm/customers/detail' && req.method === 'GET')
+          return send(res, 200, await crm.customerDetail(db, user, q.phone), undefined, {}, env);
+        if (url.pathname === '/api/crm/customers/consent' && req.method === 'POST')
+          return send(res, 200, await crm.updateConsent(db, user, await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/crm/import/preview' && req.method === 'POST')
+          return send(res, 200, await crm.importPreview(db, user, await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/crm/import/commit' && req.method === 'POST')
+          return send(res, 201, await crm.importCommit(db, user, await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/crm/import/template' && req.method === 'GET')
+          return send(res, 200, '\uFEFF' + crm.TEMPLATE_CSV, 'text/csv; charset=utf-8',
+            { 'Content-Disposition': 'attachment; filename="adra-customers-template.csv"' }, env);
+        if (url.pathname === '/api/crm/recovery' && req.method === 'GET')
+          return send(res, 200, await crm.recoveryReport(db, user, q), undefined, {}, env);
 
         /* ---- owner additions: owner only, approvals, no auto send ---- */
         if (url.pathname === '/api/owner/store-funnel' && req.method === 'GET')

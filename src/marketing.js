@@ -131,7 +131,14 @@ function consented(row, channel) {
   return true;
 }
 async function resolveAudience(db, user, { audience = 'all_consented', channel = 'whatsapp',
-  branch_id = null, inactivity_days = 30, at = new Date() } = {}) {
+  branch_id = null, city = null, inactivity_days = 30, at = new Date() } = {}) {
+  const branchRows = await db.prepare('SELECT id,name_ar,city,slug FROM branches WHERE org_id=?').all(user.org_id);
+  const branchById = new Map(branchRows.map(b => [Number(b.id), b]));
+  const cityBranchIds = city ? branchRows.filter(b => b.city === city).map(b => Number(b.id)) : null;
+  if (city && !cityBranchIds.length) throw err(`مدينة غير معروفة في فروع النشاط: ${city}`);
+  const inCity = r => !city || r.customer?.city === city
+    || (r.customer?.home_branch_id && cityBranchIds.includes(Number(r.customer.home_branch_id)))
+    || r.branch_ids.some(id => cityBranchIds.includes(Number(id)));
   if (!AUDIENCES[audience]) throw err('جمهور غير معروف');
   if (!CHANNELS[channel]) throw err('قناة غير معروفة');
   const optouts = await optoutSet(db, user.org_id, channel);
@@ -148,15 +155,18 @@ async function resolveAudience(db, user, { audience = 'all_consented', channel =
       const phone = growth.normalizePhone(cart.phone);
       if (seen.has(phone) || optouts.has(phone)) continue;
       seen.add(phone);
-      const row = byPhone.get(phone) || { phone, customer: null, orders: [], delivered: [] };
+      const row = byPhone.get(phone) || { phone, customer: null, orders: [], delivered: [], branch_ids: [] };
       if (!consented(row, channel)) continue;
+      if (city && !(inCity(row) || cityBranchIds.includes(Number(cart.branch_id)))) continue;
       out.push({ ...row, cart_id: cart.id, cart_total: cart.total_sar });
     }
     return out;
   }
   let rows = (await customerStats(db, user.org_id))
     .filter(r => consented(r, channel) && !optouts.has(r.phone));
-  if (branch_id) rows = rows.filter(r => r.branch_ids.includes(Number(branch_id)));
+  if (branch_id) rows = rows.filter(r => r.branch_ids.includes(Number(branch_id))
+    || Number(r.customer?.home_branch_id) === Number(branch_id));
+  if (city) rows = rows.filter(inCity);
   const ageDays = iso => iso ? (at.getTime() - new Date(iso).getTime()) / dayMs : Infinity;
   switch (audience) {
     case 'new_customers':
@@ -172,7 +182,7 @@ async function resolveAudience(db, user, { audience = 'all_consented', channel =
       rows = rows.slice(0, Math.max(1, Math.ceil(rows.length * 0.2))); break;
     }
     case 'branch_customers':
-      rows = rows.filter(r => r.order_count >= 1); break;
+      rows = rows.filter(r => r.order_count >= 1 || r.customer?.home_branch_id || r.customer?.city); break;
     default: break;
   }
   return rows.sort((a, b) => b.total_spent - a.total_spent);
@@ -182,6 +192,7 @@ async function audiencePreview(db, user, p = {}) {
   if (p.branch_id) await assertBranchAccess(db, user, Number(p.branch_id));
   const rows = await resolveAudience(db, user, p);
   return { audience: p.audience || 'all_consented', channel: p.channel || 'whatsapp',
+    branch_id: p.branch_id || null, city: p.city || null,
     count: rows.length,
     note: 'العدد بعد موافقة التسويق' + ((p.channel || 'whatsapp') === 'whatsapp' ? ' وموافقة واتساب' : '')
       + ' واستبعاد إلغاء الاشتراك؛ لا يُرسل شيء من المعاينة.' };
@@ -205,7 +216,16 @@ async function decorateCampaign(db, user, c, settings = {}) {
     business: settings.business_name || org?.name || 'درة العنب', branch: branch?.name_ar,
     product: product?.name, coupon: c.coupon_code,
     freeOver: Number(settings.delivery_free_over || 50), url });
+  const qrTarget = url + (c.coupon_code ? (url.includes('?') ? '&' : '?')
+    + 'coupon=' + encodeURIComponent(c.coupon_code) : '');
+  const contentPack = {
+    whatsapp_text: message,
+    instagram_caption: message + '\n#درة_العنب #ورق_عنب #ملفوف' + (c.city ? ' #' + String(c.city).replace(/\s+/g, '_') : ''),
+    store_url: url, qr_target_url: qrTarget,
+    qr_note: 'امسح/اطبع رمز QR من ملصق المتجر الجاهز أو أي مولّد QR على رابط qr_target_url؛ الرابط يحمل كوبون الحملة إن وجد.',
+    coupon_code: c.coupon_code || null };
   return { ...c, status_ar: CAMPAIGN_STATUS_AR[c.status] || c.status,
+    content_pack: contentPack,
     channel_ar: CHANNELS[c.channel] || c.channel, audience_ar: AUDIENCES[c.audience] || c.audience,
     branch_name: branch?.name_ar || null, product_name: product?.name || null,
     store_url: url, message,
@@ -235,6 +255,23 @@ async function createCampaign(db, user, p = {}, settings = {}) {
   if (!AUDIENCES[audience]) throw err('جمهور غير معروف');
   const branchId = p.branch_id ? Number(p.branch_id) : null;
   if (branchId) await assertBranchAccess(db, user, branchId);
+  const city = clean(p.city, 60) || null;
+  if (city) {
+    const cities = (await db.prepare('SELECT DISTINCT city FROM branches WHERE org_id=?').all(user.org_id))
+      .map(r => r.city);
+    if (!cities.includes(city)) throw err(`مدينة الحملة غير موجودة في فروع النشاط: ${city}`);
+    if (branchId) {
+      const b = await db.prepare('SELECT city FROM branches WHERE id=?').get(branchId);
+      if (b && b.city !== city) throw err('فرع الحملة لا يتبع مدينة الحملة المختارة');
+    }
+    if (user.role !== 'owner') {
+      const allowed = await allowedBranchIds(db, user);
+      const cityBranches = (await db.prepare('SELECT id FROM branches WHERE org_id=? AND city=?')
+        .all(user.org_id, city)).map(r => Number(r.id));
+      if (!cityBranches.some(id => allowed.includes(id)))
+        throw err('لا صلاحية لحملة في هذه المدينة', 'FORBIDDEN');
+    }
+  }
   let product = null;
   if (p.product_id) {
     product = await db.prepare('SELECT * FROM products WHERE id=? AND org_id=? AND active=1')
@@ -254,11 +291,11 @@ async function createCampaign(db, user, p = {}, settings = {}) {
   const scheduledAt = p.scheduled_at ? new Date(p.scheduled_at).toISOString() : null;
   if (p.scheduled_at && Number.isNaN(Date.parse(p.scheduled_at))) throw err('موعد الحملة غير صالح');
   const id = Number((await db.prepare(
-    `INSERT INTO marketing_campaigns(org_id,branch_id,product_id,title,channel,audience,goal,
+    `INSERT INTO marketing_campaigns(org_id,branch_id,city,product_id,title,channel,audience,goal,
      budget_sar,spent_sar,message,coupon_code,coupon_kind,coupon_value,coupon_min_subtotal,
      coupon_max_uses,max_messages,scheduled_at,ends_at,status,baseline_json,created_by,created_at,updated_at)
-     VALUES(?,?,?,?,?,?,?,?,0,?,?,?,?,?,?,?,?,?, 'draft',?,?,?,?)`)
-    .run(user.org_id, branchId, product?.id || null, title, channel, audience,
+     VALUES(?,?,?,?,?,?,?,?,?,0,?,?,?,?,?,?,?,?,?, 'draft',?,?,?,?)`)
+    .run(user.org_id, branchId, city, product?.id || null, title, channel, audience,
       clean(p.goal, 200) || null, budget, clean(p.message, 1000) || null,
       couponCode, couponCode ? couponKind : null, couponCode ? couponValue : null,
       num(p.coupon_min_subtotal ?? 0, 'حد الكوبون الأدنى') ?? 0,
@@ -267,7 +304,7 @@ async function createCampaign(db, user, p = {}, settings = {}) {
       p.ends_at ? new Date(p.ends_at).toISOString() : null,
       p.baseline ? JSON.stringify(p.baseline) : null, user.id, now(), now())).lastInsertRowid);
   await audit(db, { orgId: user.org_id, userId: user.id, action: 'marketing.campaign.create',
-    entity: `campaign:${id}`, details: { title, channel, audience, branch_id: branchId } });
+    entity: `campaign:${id}`, details: { title, channel, audience, branch_id: branchId, city } });
   return decorateCampaign(db, user, await campaignRow(db, user, id), settings);
 }
 async function listCampaigns(db, user, settings = {}) {
@@ -275,7 +312,12 @@ async function listCampaigns(db, user, settings = {}) {
   const allowed = await allowedBranchIds(db, user);
   const rows = await db.prepare(
     'SELECT * FROM marketing_campaigns WHERE org_id=? ORDER BY id DESC LIMIT 100').all(user.org_id);
-  const visible = rows.filter(c => !c.branch_id || allowed.includes(c.branch_id));
+  const cityBranches = {};
+  for (const b of await db.prepare('SELECT id,city FROM branches WHERE org_id=?').all(user.org_id))
+    (cityBranches[b.city] = cityBranches[b.city] || []).push(Number(b.id));
+  const visible = rows.filter(c => user.role === 'owner' || (c.branch_id
+    ? allowed.includes(c.branch_id)
+    : (!c.city || (cityBranches[c.city] || []).some(id => allowed.includes(id)))));
   return { rows: await Promise.all(visible.map(c => decorateCampaign(db, user, c, settings))),
     channels: CHANNELS, audiences: AUDIENCES };
 }
@@ -351,7 +393,7 @@ async function recordCampaignSpend(db, user, id, p = {}, settings = {}) {
 async function dispatchCampaign(db, user, id, p = {}, { settings = {}, env = process.env, whatsappSend, whatsappStatus } = {}) {
   assertCan(user, 'marketing.write');
   const c = await campaignRow(db, user, id);
-  if (!c.branch_id && user.role !== 'owner')
+  if (!c.branch_id && !c.city && user.role !== 'owner')
     throw err('تجهيز حملة عامة لكل الفروع وأرقام مستلميها للإدارة العليا فقط', 'FORBIDDEN');
   if (!['approved', 'scheduled', 'running'].includes(c.status))
     throw err('لا إرسال ولا تجهيز جمهور قبل اعتماد الإدارة العليا للحملة');
@@ -385,7 +427,7 @@ async function dispatchCampaign(db, user, id, p = {}, { settings = {}, env = pro
   const cap = Math.min(remaining, budgetCap);
   if (!cap) throw err('ميزانية الحملة لا تكفي رسائل إضافية بتكلفة الرسالة المدخلة');
   const audience = await resolveAudience(db, user, { audience: c.audience, channel: c.channel,
-    branch_id: c.branch_id, inactivity_days: p.inactivity_days || 30 });
+    branch_id: c.branch_id, city: c.city || null, inactivity_days: p.inactivity_days || 30 });
   const official = whatsappStatus ? whatsappStatus(env).official_api_configured : false;
   const canAutoSend = c.channel === 'whatsapp' && official
     && settings.customer_marketing_enabled === '1' && p.confirm_send === true && user.role === 'owner';
@@ -985,7 +1027,14 @@ async function overview(db, user, settings = {}, env = process.env) {
     consented_whatsapp_customers: consentedCount, optouts,
     messages_this_month: Object.fromEntries(monthMsgs.map(m => [m.status, Number(m.n)])),
     marketing_enabled: settings.customer_marketing_enabled === '1',
-    official_whatsapp_configured: Boolean(env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_NUMBER_ID),
+    official_whatsapp_configured: Boolean(env.TELNYX_API_KEY
+      || (env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_NUMBER_ID)),
+    whatsapp_provider: env.TELNYX_API_KEY ? 'telnyx'
+      : (env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_NUMBER_ID ? 'meta' : null),
+    telnyx_ready_unactivated: !env.TELNYX_API_KEY,
+    whatsapp_note: env.TELNYX_API_KEY
+      ? 'واتساب الرسمي مهيأ عبر Telnyx ببيانات خادم؛ الإرسال التسويقي يبقى باعتماد مالك وموافقة وحدود.'
+      : 'محوّل Telnyx جاهز في أدرى وغير مفعّل: لا حساب ولا مفاتيح ولا إرسال؛ روابط wa.me يدوية موسومة حتى الربط.',
     limits: { max_discount_pct: Number(settings.marketing_max_discount_pct || 20),
       cost_per_message_sar: settings.marketing_cost_per_message_sar === ''
         || settings.marketing_cost_per_message_sar == null
@@ -996,7 +1045,7 @@ async function overview(db, user, settings = {}, env = process.env) {
     note: 'لا حملة جماعية ولا خصم ولا إرسال إلا باعتماد الإدارة العليا وضمن حد الرسائل والميزانية وموافقة العميل؛ واتساب الرسمي غير مفعل حتى ربطه.' };
 }
 
-module.exports = { CHANNELS, AUDIENCES, TRIGGERS, storeUrl, renderMessage,
+module.exports = { CHANNELS, AUDIENCES, TRIGGERS, storeUrl, renderMessage, customerStats, optoutSet,
   resolveAudience, audiencePreview, createCampaign, listCampaigns, approveCampaign,
   campaignAction, recordCampaignSpend, dispatchCampaign, campaignResults,
   createAutomation, listAutomations, automationAction, runAutomations,

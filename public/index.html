@@ -654,6 +654,7 @@
       <label>العنوان<input id="mkTitle" placeholder="مثال: بوكس العائلة نهاية الأسبوع"></label>
       <label>القناة<select id="mkChannel"><option value="whatsapp">واتساب</option><option value="instagram">إنستقرام</option><option value="store">المتجر</option><option value="sms">رسائل نصية</option></select></label>
       <label>الجمهور<select id="mkAudience"></select></label>
+      <label>المدينة<select id="mkCity"><option value="">كل المدن</option></select></label>
       <label>الفرع<select id="mkBranch"><option value="">كل الفروع</option></select></label>
       <label>المنتج/البوكس<select id="mkProduct"><option value="">بلا منتج محدد</option></select></label>
       <label>الهدف<input id="mkGoal" placeholder="رفع طلبات نهاية الأسبوع"></label>
@@ -690,6 +691,34 @@
     <button type="button" id="mkAutoCreate" class="big">حفظ الأتمتة مسودة</button>
     <h4>الأتمتات</h4>
     <div id="mkAutomations"></div>
+
+    <h4>إدارة العملاء واستعادتهم</h4>
+    <p class="hint">ملف موحد برقم الجوال: فرع ومدينة وطلبات ومتوسط سلة وآخر طلب وولاء وموافقة وإلغاء اشتراك. الاستعادة بحملة/أتمتة باعتماد المالك وقياس عودة فعلية.</p>
+    <div id="crmSummary"></div>
+    <div class="row wrap">
+      <label>الشريحة<select id="crmSegment"></select></label>
+      <label>المدينة<select id="crmCity"><option value="">كل المدن</option></select></label>
+      <label>الفرع<select id="crmBranch"><option value="">كل الفروع</option></select></label>
+      <label>غائب منذ (يوم)<input id="crmInactive" type="number" min="1" value="30"></label>
+      <label>بحث اسم/جوال<input id="crmQ" placeholder="اسم أو آخر أرقام الجوال"></label>
+      <button type="button" id="crmLoad" class="big">عرض العملاء</button>
+      <button type="button" id="crmRecoveryBtn">قياس عودة الاستعادة</button>
+    </div>
+    <div id="crmRecovery"></div>
+    <div id="crmList"></div>
+    <div id="crmDetail"></div>
+    <h4>استيراد قائمة عملاء فرع (واتساب نصاً أو CSV أو Excel)</h4>
+    <p class="hint">معاينة أولاً بتنظيف تكرار وفرع وموافقة، ولا حفظ قبل تأكيد المالك. الموافقة غير المذكورة = غير موافق، ولا أرقام مخترعة.</p>
+    <div class="row wrap">
+      <label>فرع القائمة<select id="crmImpBranch"><option value="">حسب عمود الفرع/المدينة</option></select></label>
+      <label>موافقة افتراضية إن لم تُذكر<select id="crmImpConsent"><option value="">غير مذكورة — لا تسويق</option><option value="yes">نعم — وافقوا صراحة</option><option value="no">لا</option></select></label>
+      <label>ملف CSV/Excel<input id="crmImpFile" type="file" accept=".csv,.txt,.xlsx"></label>
+      <a class="button" href="/api/crm/import/template">تنزيل قالب CSV</a>
+    </div>
+    <label>أو الصق قائمة واتساب (اسم ورقم كل سطر)<textarea id="crmImpText" rows="4" placeholder="أبو فهد 05xxxxxxxx&#10;أم سارة +9665xxxxxxxx"></textarea></label>
+    <div class="row wrap"><button type="button" id="crmImpPreview" class="big">معاينة الاستيراد</button>
+    <button type="button" id="crmImpCommit" hidden>حفظ القائمة باعتماد المالك</button></div>
+    <div id="crmImpOut"></div>
     <h4>إلغاء اشتراك ومناسبات العملاء</h4>
     <div class="row wrap">
       <label>جوال العميل<input id="mkOptPhone" inputmode="tel"></label>
@@ -797,4 +826,4 @@
   <nav id="bottomNav" aria-label="تنقل سريع"><button type="button" data-nav="overview" data-owner-only><span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M2.5 12S6 5 12 5s9.5 7 9.5 7-3.5 7-9.5 7S2.5 12 2.5 12z"/></svg></span><span>المالك</span></button><button type="button" data-nav="home"><span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/></svg></span><span>الرئيسية</span></button><button type="button" data-nav="pos"><span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="18" height="12" rx="2"/><path d="M7 7V4h10v3"/><path d="M7 12h.01M11 12h.01M15 12h.01M7 16h10"/></svg></span><span>الكاشير</span></button><button type="button" data-nav="orders"><span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4a3 3 0 016 0M9 11h6M9 15h4"/></svg></span><span>الطلبات</span></button><button type="button" data-nav="couriers"><span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5.5" cy="17" r="3.5"/><circle cx="18.5" cy="17" r="3.5"/><path d="M5.5 17L9 9h4l2 5h3.5M9 9H6.5M13 9l1.5-3H17"/></svg></span><span>المناديب</span></button><button type="button" data-nav="day"><span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg></span><span>اليوم</span></button></nav>
 </section>
 </main>
-<script src="mobile.js?v=mobile1"></script><script src="ui.js"></script><script src="voice-parse.js"></script><script src="app.js"></script><script src="app2.js"></script><script src="app3.js"></script><script src="app4.js"></script><script src="app5.js"></script><script src="app6.js"></script><script src="app7.js"></script><script src="app8.js"></script><script src="app9.js"></script><script src="app10.js"></script><script src="app11.js"></script><script src="app12.js"></script><script src="app13.js"></script><script src="app14.js"></script><script src="app15.js"></script><script src="app16.js"></script></body></html>
+<script src="mobile.js?v=mobile1"></script><script src="ui.js"></script><script src="voice-parse.js"></script><script src="app.js"></script><script src="app2.js"></script><script src="app3.js"></script><script src="app4.js"></script><script src="app5.js"></script><script src="app6.js"></script><script src="app7.js"></script><script src="app8.js"></script><script src="app9.js"></script><script src="app10.js"></script><script src="app11.js"></script><script src="app12.js"></script><script src="app13.js"></script><script src="app14.js"></script><script src="app15.js"></script><script src="app16.js"></script><script src="app17.js?v=crm1"></script></body></html>
