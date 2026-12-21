@@ -207,6 +207,8 @@ const SQLITE_SCHEMA = `
   CREATE INDEX IF NOT EXISTS idx_incentive_events_org ON store_incentive_events(org_id,incentive_key,kind);
   CREATE TABLE IF NOT EXISTS store_push_subscriptions(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,phone TEXT NOT NULL,order_code TEXT,endpoint TEXT UNIQUE NOT NULL,p256dh TEXT NOT NULL,auth TEXT NOT NULL,consent_order_status BIGINT NOT NULL DEFAULT 1,consent_marketing BIGINT NOT NULL DEFAULT 0,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS store_push_subscriptions(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,phone TEXT NOT NULL,order_code TEXT,endpoint TEXT UNIQUE NOT NULL,p256dh TEXT NOT NULL,auth TEXT NOT NULL,consent_order_status INTEGER NOT NULL DEFAULT 1,consent_marketing INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS owner_goals(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,branch_id INTEGER NOT NULL,period TEXT NOT NULL CHECK(period IN ('daily','weekly')),metric TEXT NOT NULL,target REAL NOT NULL,created_by INTEGER,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,UNIQUE(org_id,branch_id,period,metric));
+  CREATE TABLE IF NOT EXISTS owner_decisions(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,kind TEXT NOT NULL,ref_id INTEGER,title TEXT NOT NULL,decision TEXT NOT NULL,result_json TEXT,before_json TEXT,decided_by INTEGER,created_at TEXT NOT NULL);
 `;
 
 function migrateSqlite(raw) {
@@ -392,6 +394,8 @@ const POSTGRES_SCHEMA = `
   CREATE INDEX IF NOT EXISTS idx_transfers_to ON transfers(to_branch_id,received_date);
   CREATE INDEX IF NOT EXISTS idx_transfers_from ON transfers(from_branch_id,sent_date);
 
+  CREATE TABLE IF NOT EXISTS owner_goals(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,branch_id BIGINT NOT NULL,period TEXT NOT NULL CHECK(period IN ('daily','weekly')),metric TEXT NOT NULL,target DOUBLE PRECISION NOT NULL,created_by BIGINT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,UNIQUE(org_id,branch_id,period,metric));
+  CREATE TABLE IF NOT EXISTS owner_decisions(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,kind TEXT NOT NULL,ref_id BIGINT,title TEXT NOT NULL,decision TEXT NOT NULL,result_json TEXT,before_json TEXT,decided_by BIGINT,created_at TEXT NOT NULL);
   ALTER TABLE orders ADD COLUMN IF NOT EXISTS fulfillment TEXT NOT NULL DEFAULT 'pickup';
   ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_zone TEXT;
   ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_fee DOUBLE PRECISION NOT NULL DEFAULT 0;

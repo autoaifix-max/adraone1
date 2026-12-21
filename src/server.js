@@ -27,6 +27,7 @@ const platform = require('./platform');
 const modern = require('./modern');
 const launch = require('./launch');
 const marketing = require('./marketing');
+const owner = require('./owner');
 const { toCsv, toXlsx, toCsvRows, toXlsxRows } = require('./exporter');
 const { backupDb, verifyBackup, POSTGRES_BACKUP_MSG } = require('./backup');
 const { createLoginLimiter } = require('./ratelimit');
@@ -345,6 +346,27 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
         const waResult = await modern.whatsappWebhook(db, waBody, { env });
         waResult.marketing_optouts = await marketing.handleInboundOptouts(db, waBody).catch(()=>({recorded:0}));
         return send(res, 200, waResult, undefined, {}, env);
+      }
+      if (url.pathname === '/api/whatsapp/telnyx/webhook' && req.method === 'POST') {
+        if (!env.TELNYX_PUBLIC_KEY) return send(res, 501,
+          { error: 'Telnyx غير مهيأ بعد: يلزم TELNYX_PUBLIC_KEY للتحقق من التوقيع؛ روابط wa.me تعمل دون ربط' },
+          undefined, {}, env);
+        const rawBody = await readBody(req);
+        const v = ops.telnyxVerifyWebhook(rawBody, req.headers, env);
+        if (!v.ok) return send(res, 403,
+          { error: 'توقيع Telnyx غير صالح', reason: v.reason }, undefined, {}, env);
+        let telnyxBody;
+        try { telnyxBody = JSON.parse(rawBody || '{}'); }
+        catch (e) { return send(res, 400, { error: 'جسم Webhook ليس JSON صالحاً' }, undefined, {}, env); }
+        const telnyxResult = await modern.telnyxWhatsappWebhook(db, telnyxBody, { env });
+        const tp = telnyxBody?.data?.payload || {};
+        if (telnyxBody?.data?.event_type === 'message.received' && !telnyxResult.duplicate)
+          telnyxResult.marketing_optouts = await marketing.handleInboundOptouts(db,
+            { entry: [{ changes: [{ value: { messages: [{
+              from: tp.from?.phone_number || tp.from,
+              text: { body: tp.body?.text?.body || tp.text || '' } }] } }] }] })
+            .catch(() => ({ recorded: 0 }));
+        return send(res, 200, telnyxResult, undefined, {}, env);
       }
       if (url.pathname.startsWith('/api/')) {
         const user = await authed(req); if (!user) return send(res, 401, { error: 'يلزم تسجيل الدخول' }, undefined, {}, env);
@@ -942,6 +964,40 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
         if (url.pathname === '/api/marketing/customer-occasion' && req.method === 'POST')
           return send(res, 200, await marketing.setCustomerOccasion(db, user, await json(req)), undefined, {}, env);
 
+        /* ---- owner additions: owner only, approvals, no auto send ---- */
+        if (url.pathname === '/api/owner/hub' && req.method === 'GET')
+          return send(res, 200, await owner.ownerHub(db, user), undefined, {}, env);
+        if (url.pathname === '/api/owner/morning' && req.method === 'GET')
+          return send(res, 200, await owner.morningSummary(db, user), undefined, {}, env);
+        if (url.pathname === '/api/owner/morning/generate' && req.method === 'POST')
+          return send(res, 200, await owner.morningSummary(db, user, { force:true }), undefined, {}, env);
+        if (url.pathname === '/api/owner/alerts/check' && req.method === 'POST')
+          return send(res, 200, await owner.ownerAlertsCheck(db, user), undefined, {}, env);
+        if (url.pathname === '/api/owner/comparison' && req.method === 'GET')
+          return send(res, 200, await owner.comparison(db, user, { days:Number(q.days||7) }), undefined, {}, env);
+        if (url.pathname === '/api/owner/goals' && req.method === 'GET')
+          return send(res, 200, await owner.listGoals(db, user), undefined, {}, env);
+        if (url.pathname === '/api/owner/goals' && req.method === 'POST')
+          return send(res, 201, await owner.setGoal(db, user, await json(req)), undefined, {}, env);
+        const goalM = url.pathname.match(/^\/api\/owner\/goals\/(\d+)$/);
+        if (goalM && req.method === 'DELETE')
+          return send(res, 200, await owner.deleteGoal(db, user, Number(goalM[1])), undefined, {}, env);
+        if (url.pathname === '/api/owner/approvals' && req.method === 'GET')
+          return send(res, 200, await owner.approvals(db, user), undefined, {}, env);
+        if (url.pathname === '/api/owner/approvals/decide' && req.method === 'POST')
+          return send(res, 200, await owner.decideApproval(db, user, await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/owner/map' && req.method === 'GET')
+          return send(res, 200, await owner.ownerMap(db, user), undefined, {}, env);
+        if (url.pathname === '/api/owner/profit' && req.method === 'GET')
+          return send(res, 200, await owner.ownerProfit(db, user, { days:Number(q.days||7) }), undefined, {}, env);
+        if (url.pathname === '/api/owner/decisions' && req.method === 'GET')
+          return send(res, 200, await owner.decisionLog(db, user), undefined, {}, env);
+        if (url.pathname === '/api/owner/emergency' && req.method === 'GET')
+          return send(res, 200, await owner.emergencyState(db, user), undefined, {}, env);
+        if (url.pathname === '/api/owner/emergency' && req.method === 'POST')
+          return send(res, 200, await owner.emergencyStop(db, user, await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/owner/assistant' && req.method === 'POST')
+          return send(res, 200, await owner.ownerAssistant(db, user, await json(req)), undefined, {}, env);
         /* ---- smart decision layer: proposals execute only after owner approval ---- */
         if (url.pathname === '/api/smart/overview') return send(res, 200, await smart.overview(db, user), undefined, {}, env);
         if (url.pathname === '/api/smart/owner-board') return send(res, 200, await smart.ownerBoard(db, user), undefined, {}, env);

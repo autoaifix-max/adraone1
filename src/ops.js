@@ -50,7 +50,7 @@ const DEFAULT_SETTINGS = { close_time:'23:00', escalation_minutes:'60', waste_li
   delivery_approved:'0', work_hours_approved:'0', work_hours_policy_applied:'0', trial_day_completed_at:'',
   store_public_enabled:'0', payment_enabled:'0', payment_provider:'',
   whatsapp_monthly_limit:'100', whatsapp_cost_per_message_sar:'',
-  owner_report_enabled:'0', owner_report_time:'07:00',
+  owner_report_enabled:'0', owner_report_time:'07:00', owner_branch_stop_json:'[]',
   backup_schedule_enabled:'0', backup_schedule_day:'saturday', backup_schedule_time:'03:00',
   export_schedule_format:'csv', health_slow_catalog_ms:'1500',
   ai_vision_enabled:'0',
@@ -790,29 +790,122 @@ function orderSummaryText(o){
   return `طلب درة العنب ${o.code} (${o.branch})\n${lines}\n${extra?extra+'\n':''}${o.total_complete?`الإجمالي: ${o.total_sar} ر.س`:'الإجمالي يُؤكد عند تأكيد الطلب'}\nالعميل: ${o.customer_name} ${o.customer_phone}${o.customer_address?'\nالعنوان: '+o.customer_address:''}`;
 }
 const whatsappOrderLink=(number,o)=>waLink(number,orderSummaryText(o));
+/* Telnyx (owner-approved coexistence provider, 2026-12-21) takes precedence
+ * when its API key is set; otherwise the direct Meta Graph path is used;
+ * with neither, only wa.me links work and we say so honestly. */
 function whatsappStatus(env=process.env){
-  const configured=Boolean(env.WHATSAPP_TOKEN&&env.WHATSAPP_PHONE_NUMBER_ID);
+  const telnyx=Boolean(env.TELNYX_API_KEY);
+  const meta=Boolean(env.WHATSAPP_TOKEN&&env.WHATSAPP_PHONE_NUMBER_ID);
+  const configured=telnyx||meta;
   return { official_api_configured:configured,
+    provider:telnyx?'telnyx':(meta?'meta':null),
+    telnyx_configured:telnyx,
+    telnyx_webhook_configured:Boolean(env.TELNYX_PUBLIC_KEY),
     mode:configured?'official_api':'wa_me_links_only',
-    note:configured?'WhatsApp Business API مهيأ ببيانات اعتماد':'غير مفعّل حياً: روابط wa.me فقط حتى يربط أبو مانع حساب WhatsApp Business ويضبط WHATSAPP_TOKEN وWHATSAPP_PHONE_NUMBER_ID وWHATSAPP_VERIFY_TOKEN' };
+    note:telnyx?'واتساب الرسمي مهيأ عبر Telnyx (coexistence)'
+      :meta?'WhatsApp Business API مهيأ ببيانات اعتماد'
+      :'غير مفعّل حياً: روابط wa.me فقط حتى يربط أبو مانع واتساب الأعمال (Telnyx: TELNYX_API_KEY وTELNYX_PUBLIC_KEY، أو Meta: WHATSAPP_TOKEN وWHATSAPP_PHONE_NUMBER_ID وWHATSAPP_VERIFY_TOKEN)' };
 }
-/** Send via official Graph API only when credentials exist; otherwise a
- * clear not_configured result — never a fake "sent". */
-async function whatsappSend(db,{orgId,phone,text},env=process.env,fetchImpl=fetch){
+/** Verify a Telnyx webhook signature (Ed25519 over `${timestamp}|${rawBody}`,
+ * 5-minute replay window). TELNYX_PUBLIC_KEY is the base64 raw public key
+ * from Mission Control (PEM also accepted). Never throws. */
+function telnyxVerifyWebhook(rawBody,headers={},env=process.env,nowMs=Date.now()){
+  if(!env.TELNYX_PUBLIC_KEY) return { ok:false,reason:'not_configured' };
+  const signature=headers['telnyx-signature-ed25519'];
+  const timestamp=String(headers['telnyx-timestamp']||'');
+  if(!signature||!/^\d+$/.test(timestamp)) return { ok:false,reason:'missing_signature' };
+  const tsMs=timestamp.length>11?Number(timestamp):Number(timestamp)*1000;
+  if(!Number.isFinite(tsMs)||Math.abs(nowMs-tsMs)>5*60*1000) return { ok:false,reason:'stale_timestamp' };
+  try{
+    const keyText=String(env.TELNYX_PUBLIC_KEY).trim();
+    const keyObject=keyText.includes('BEGIN')
+      ? crypto.createPublicKey(keyText)
+      : crypto.createPublicKey({key:Buffer.concat([
+          Buffer.from('302a300506032b6570032100','hex'),
+          Buffer.from(keyText,'base64')]),format:'der',type:'spki'});
+    const ok=crypto.verify(null,Buffer.from(`${timestamp}|${rawBody}`,'utf8'),
+      keyObject,Buffer.from(String(signature),'base64'));
+    return ok?{ok:true}:{ok:false,reason:'bad_signature'};
+  }catch(e){ return { ok:false,reason:'bad_signature' }; }
+}
+async function whatsappMonthlyUsed(db,orgId){
+  const month=now().slice(0,7);
+  const row=await db.prepare(`SELECT COUNT(*) c FROM whatsapp_messages
+    WHERE org_id=? AND direction='out' AND status IN ('sent','delivered','read')
+    AND substr(created_at,1,7)=?`).get(orgId,month);
+  return { month, used:Number(row?.c||0) };
+}
+/** Send via the configured official provider (Telnyx first, else Meta Graph)
+ * only when credentials exist and the owner-set monthly cap allows it;
+ * otherwise a clear not-sent result with a wa.me fallback — never a fake
+ * "sent". `template` (optional) = {name,language,vars} for outside the
+ * 24-hour window; `text` is always the rendered body kept in the log. */
+async function whatsappSend(db,{orgId,phone,text,template=null,limitOverride=null},env=process.env,fetchImpl=fetch){
   const st=whatsappStatus(env);
+  let to=String(phone||'').replace(/\D/g,'');
+  if(to.startsWith('00'))to=to.slice(2);
+  if(to.startsWith('0'))to='966'+to.slice(1);
+  const log=async(status,providerId=null)=>
+    db.prepare('INSERT INTO whatsapp_messages(org_id,direction,phone,body,status,provider_id,created_at) VALUES(?,?,?,?,?,?,?)')
+      .run(orgId,'out',to||phone,text,status,providerId,now());
   if(!st.official_api_configured){
-    await db.prepare('INSERT INTO whatsapp_messages(org_id,direction,phone,body,status,created_at) VALUES(?,?,?,?,?,?)')
-      .run(orgId,'out',phone,text,'not_configured',now());
-    return { sent:false,reason:'whatsapp_not_configured',note:st.note };
+    await log('not_configured');
+    return { sent:false,reason:'whatsapp_not_configured',note:st.note,wa_me_link:waLink(to,text) };
   }
-  const r=await fetchImpl(`https://graph.facebook.com/v21.0/${env.WHATSAPP_PHONE_NUMBER_ID}/messages`,{
-    method:'POST',headers:{Authorization:`Bearer ${env.WHATSAPP_TOKEN}`,'Content-Type':'application/json'},
-    body:JSON.stringify({messaging_product:'whatsapp',to:String(phone).replace(/\D/g,''),type:'text',text:{body:text}})});
-  const data=await r.json().catch(()=>({}));
-  const ok=r.ok&&data.messages?.[0]?.id;
-  await db.prepare('INSERT INTO whatsapp_messages(org_id,direction,phone,body,status,provider_id,created_at) VALUES(?,?,?,?,?,?,?)')
-    .run(orgId,'out',phone,text,ok?'sent':'failed',data.messages?.[0]?.id||null,now());
-  return { sent:Boolean(ok),provider_id:data.messages?.[0]?.id||null,error:ok?null:(data.error?.message||r.status) };
+  const settings=await getSettings(db,orgId);
+  const limit=limitOverride!=null?Number(limitOverride):Number(settings.whatsapp_monthly_limit||100);
+  const {used}=await whatsappMonthlyUsed(db,orgId);
+  if(used>=limit){
+    await log('monthly_limit');
+    return { sent:false,reason:'monthly_limit',used,monthly_limit:limit,
+      note:'بلغت رسائل واتساب الرسمية الحد الشهري المضبوط في الإعدادات؛ الرابط اليدوي فقط.',
+      wa_me_link:waLink(to,text) };
+  }
+  let providerId=null,error=null,ok=false;
+  try{
+    if(st.provider==='telnyx'){
+      const from=String(env.TELNYX_WHATSAPP_FROM||settings.whatsapp_number||'').replace(/\D/g,'');
+      if(from.length<9){
+        await log('not_configured');
+        return { sent:false,reason:'telnyx_from_missing',used,monthly_limit:limit,
+          note:'رقم واتساب المتجر غير مضبوط في الإعدادات أو TELNYX_WHATSAPP_FROM؛ لا إرسال عبر Telnyx.',
+          wa_me_link:waLink(to,text) };
+      }
+      const whatsapp_message=template
+        ? {type:'template',template:{name:template.name,language:{code:template.language||'ar'},
+            ...(template.vars?.length?{components:[{type:'body',
+              parameters:template.vars.map(v=>({type:'text',text:String(v)}))}]}:{})}}
+        : {type:'text',text:{body:text}};
+      const payload={from:`+${from}`,to:`+${to}`,whatsapp_message};
+      if(env.TELNYX_MESSAGING_PROFILE_ID)payload.messaging_profile_id=env.TELNYX_MESSAGING_PROFILE_ID;
+      if(env.TELNYX_WEBHOOK_URL)payload.webhook_url=env.TELNYX_WEBHOOK_URL;
+      const r=await fetchImpl('https://api.telnyx.com/v2/messages/whatsapp',{
+        method:'POST',headers:{Authorization:`Bearer ${env.TELNYX_API_KEY}`,'Content-Type':'application/json'},
+        body:JSON.stringify(payload)});
+      const data=await r.json().catch(()=>({}));
+      providerId=data.data?.id||null;
+      ok=Boolean(r.ok&&providerId);
+      if(!ok)error=data.errors?.[0]?.detail||data.errors?.[0]?.title||r.status;
+    }else{
+      const body=template
+        ? {messaging_product:'whatsapp',to,type:'template',template:{name:template.name,
+            language:{code:template.language||'ar'},
+            components:template.vars?.length?[{type:'body',
+              parameters:template.vars.map(v=>({type:'text',text:String(v)}))}]:[]}}
+        : {messaging_product:'whatsapp',to,type:'text',text:{body:text}};
+      const r=await fetchImpl(`https://graph.facebook.com/v21.0/${env.WHATSAPP_PHONE_NUMBER_ID}/messages`,{
+        method:'POST',headers:{Authorization:`Bearer ${env.WHATSAPP_TOKEN}`,'Content-Type':'application/json'},
+        body:JSON.stringify(body)});
+      const data=await r.json().catch(()=>({}));
+      providerId=data.messages?.[0]?.id||null;
+      ok=Boolean(r.ok&&providerId);
+      if(!ok)error=data.error?.message||r.status;
+    }
+  }catch(e){ error=e.message; }
+  await log(ok?'sent':'failed',providerId);
+  return { sent:ok,provider:st.provider,provider_id:providerId,
+    used:used+(ok?1:0),monthly_limit:limit,error:ok?null:error,
+    ...(ok?{}:{wa_me_link:waLink(to,text)}) };
 }
 async function whatsappWebhookVerify(query,env=process.env){
   if(!env.WHATSAPP_VERIFY_TOKEN) return { ok:false,reason:'not_configured' };
@@ -860,4 +953,5 @@ module.exports={ ORDER_STATUS_AR,raiseAlert,getSettings,setSettings,checkAlerts,
   forecastV2,saveForecastDecision,weeklyComparison,todayNow,createCourier,listCouriers,
   storeCatalog,createOrder,getOrder,listOrders,transitionOrder,trackOrder,
   orgId,orgBySlug,growth,waLink,orderSummaryText,whatsappOrderLink,whatsappStatus,whatsappSend,
+  telnyxVerifyWebhook,whatsappMonthlyUsed,
   whatsappWebhookVerify,whatsappWebhookReceive,dayReport,scanLookup,addDays };

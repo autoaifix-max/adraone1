@@ -294,6 +294,37 @@
     <p class="hint">مبيعات وطلبات ومباع ومتبقٍ وهدر وتوصيل وربحية، قرارات اليوم، مشاكل وإصلاحات مرتبة بخطورة وسبب ودليل وخطوة، وتنبؤ غد موسوم بفترة وعينة. المقترحات باعتمادك فقط.</p>
     <button id="ownerBoardBtn" class="big">تحديث لوحة المالك AI</button>
     <div id="ownerBoard"></div>
+
+    <h3>إضافات المالك — صباح وتنبيهات ومقارنة وأهداف واعتماد وخريطة وربحية وقرارات وإيقاف ومساعد صوتي</h3>
+    <p class="hint">للمالك فقط. أرقام فعلية، مقترحات باعتمادك، لا إرسال أو خصم أو دفع تلقائي.</p>
+    <button id="ownerHubBtn" class="big">تحديث إضافات المالك</button>
+    <h4>ملخص صباحي صوتي وكتابي قبل 9</h4>
+    <div id="ownerMorning"></div>
+    <div class="row wrap"><button id="ownerMorningSpeak">🔊 قراءة الملخص</button>
+    <button id="ownerMorningGen">توليد الآن وتسجيله</button></div>
+    <h4>اعتماد بضغطة جوال</h4><div id="ownerApprovals"></div>
+    <h4>مقارنة فروع ومدن</h4><div id="ownerComparison"></div>
+    <h4>أهداف يومية وأسبوعية لكل فرع</h4>
+    <div class="row wrap"><label>الفرع<select id="ownerGoalBranch"></select></label>
+    <label>الفترة<select id="ownerGoalPeriod"><option value="daily">يومي</option><option value="weekly">أسبوعي</option></select></label>
+    <label>المقياس<select id="ownerGoalMetric"><option value="sales_sar">مبيعات ر.س</option><option value="orders">طلبات</option><option value="delivered">مسلّمة</option><option value="sold">مباع</option><option value="waste_pct">هدر %</option></select></label>
+    <label>الهدف<input id="ownerGoalTarget" type="number" min="0" step="any"></label>
+    <button id="ownerGoalSave">حفظ الهدف</button></div>
+    <div id="ownerGoals"></div>
+    <h4>خريطة مالك حية</h4><div id="ownerMap"></div>
+    <h4>ربحية مالك ونقطة تعادل</h4><div id="ownerProfit"></div>
+    <h4>سجل قرارات المالك وأثر قبل وبعد</h4><div id="ownerDecisions"></div>
+    <h4>إيقاف طارئ شامل</h4><div id="ownerEmergency"></div>
+    <div class="row wrap"><button id="ownerStopAi">إيقاف الذكاء</button><button id="ownerResumeAi">إعادة الذكاء</button>
+    <button id="ownerStopCampaigns">إيقاف الحملات والأتمتة</button></div>
+    <div class="row wrap"><label>فرع<select id="ownerEmergencyBranch"></select></label>
+    <button id="ownerStopBranch">إيقاف طلبات الفرع</button><button id="ownerResumeBranch">إعادة الفرع</button></div>
+    <div class="row wrap"><label>مندوب<select id="ownerEmergencyCourier"></select></label>
+    <button id="ownerStopCourier">إيقاف المندوب</button><button id="ownerResumeCourier">إعادة المندوب</button></div>
+    <h4>مساعد مالك صوتي</h4>
+    <div class="row wrap"><label>سؤالك<input id="ownerAssistantQ" placeholder="أي فرع أضعف اليوم ولماذا وما القرار؟"></label>
+    <button id="ownerAssistantAsk">اسأل</button><button id="ownerAssistantVoice">🎙️ صوت</button></div>
+    <div id="ownerAssistantOut"></div>
     <button id="smartOverviewBtn" class="big">ملخص تنفيذي الآن</button>
     <div id="smartOverview"></div>
     <h3>المقترحات المعلقة والمنفذة</h3>
@@ -702,4 +733,4 @@
   <nav id="bottomNav" aria-label="تنقل سريع"><button type="button" data-nav="home"><span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/></svg></span><span>الرئيسية</span></button><button type="button" data-nav="pos"><span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="18" height="12" rx="2"/><path d="M7 7V4h10v3"/><path d="M7 12h.01M11 12h.01M15 12h.01M7 16h10"/></svg></span><span>الكاشير</span></button><button type="button" data-nav="orders"><span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4a3 3 0 016 0M9 11h6M9 15h4"/></svg></span><span>الطلبات</span></button><button type="button" data-nav="couriers"><span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5.5" cy="17" r="3.5"/><circle cx="18.5" cy="17" r="3.5"/><path d="M5.5 17L9 9h4l2 5h3.5M9 9H6.5M13 9l1.5-3H17"/></svg></span><span>المناديب</span></button><button type="button" data-nav="day"><span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg></span><span>اليوم</span></button></nav>
 </section>
 </main>
-<script src="ui.js"></script><script src="voice-parse.js"></script><script src="app.js"></script><script src="app2.js"></script><script src="app3.js"></script><script src="app4.js"></script><script src="app5.js"></script><script src="app6.js"></script><script src="app7.js"></script><script src="app8.js"></script><script src="app9.js"></script><script src="app10.js"></script><script src="app11.js"></script><script src="app12.js"></script><script src="app13.js"></script></body></html>
+<script src="ui.js"></script><script src="voice-parse.js"></script><script src="app.js"></script><script src="app2.js"></script><script src="app3.js"></script><script src="app4.js"></script><script src="app5.js"></script><script src="app6.js"></script><script src="app7.js"></script><script src="app8.js"></script><script src="app9.js"></script><script src="app10.js"></script><script src="app11.js"></script><script src="app12.js"></script><script src="app13.js"></script><script src="app14.js"></script></body></html>

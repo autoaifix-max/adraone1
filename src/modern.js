@@ -95,7 +95,7 @@ async function transcribeAudio(audioBase64,mime,env,fetchImpl){
   return clean(data.text,2000);
 }
 async function conversationTurn(db,{restaurant_slug=null,channel='whatsapp',phone,name=null,text='',
-    transcript=null,audio_base64=null,audio_mime=null,branch_id=null,simulate=true,at=null}={},
+    transcript=null,audio_base64=null,audio_mime=null,branch_id=null,simulate=true,at=null,provider_id=null}={},
     {env=process.env,fetchImpl=globalThis.fetch}={}){
   const org=await conversationOrg(db,restaurant_slug);
   const settings=await ops.getSettings(db,org.id);
@@ -186,12 +186,12 @@ async function conversationTurn(db,{restaurant_slug=null,channel='whatsapp',phon
     delivery_near=?,cart_json=?,state=?,transcript=?,last_reply=?,misses=?,updated_at=? WHERE id=?`)
     .run(branchId,customerName||null,address||null,fulfillment,
       deliveryNear===null?null:(deliveryNear?1:0),JSON.stringify(cart),state,transcriptAll,reply,misses,now(),s.id);
-  await db.prepare('INSERT INTO whatsapp_messages(org_id,direction,phone,body,status,created_at) VALUES(?,?,?,?,?,?)')
-    .run(org.id,'in',ph,input||'[صوت بلا تفريغ]',simulate?'simulated':'received',now());
+  await db.prepare('INSERT INTO whatsapp_messages(org_id,direction,phone,body,status,provider_id,created_at) VALUES(?,?,?,?,?,?,?)')
+    .run(org.id,'in',ph,input||'[صوت بلا تفريغ]',simulate?'simulated':'received',provider_id,now());
   const official=ops.whatsappStatus(env);
   let deliveryResult={sent:false,mode:'simulation',note:'محاكاة داخل أدرى؛ لم يُرسل واتساب رسمي.'};
   if(channel==='whatsapp'&&!simulate&&official.official_api_configured&&settings.whatsapp_order_enabled==='1')
-    deliveryResult={...(await ops.whatsappSend(db,{orgId:org.id,phone:ph,text:reply},env,fetchImpl)),mode:'official_api'};
+    deliveryResult={...(await ops.whatsappSend(db,{orgId:org.id,phone:ph,text:reply},env,fetchImpl)),mode:official.provider==='telnyx'?'telnyx':'official_api'};
   else if(channel==='whatsapp')
     deliveryResult={sent:false,mode:official.official_api_configured?'official_not_enabled':'wa_me_manual',
       wa_me_link:ops.waLink(ph,reply),
@@ -262,6 +262,60 @@ async function whatsappWebhook(db,payload,{env=process.env,fetchImpl=globalThis.
         .run((await conversationOrg(db,slug)).id,'in',m.from||null,m.type||'','received_needs_transcript',m.id||null,now());
     }
   return {stored,turns:turns.map(t=>({reply:t.reply,order:t.order,state:t.state,delivery:t.delivery}))};
+}
+/* Telnyx coexistence webhook (signature verified in server.js before this).
+ * message.received -> conversation ordering; message.echo (manual reply
+ * from the Business app) is logged only, never auto-answered, so no reply
+ * loop; delivery/failure events update the logged message. Provider
+ * message id dedupes retries so a repeated webhook never repeats an
+ * order or a reply. */
+async function telnyxWhatsappWebhook(db,payload,{env=process.env,fetchImpl=globalThis.fetch}={}){
+  const eventType=payload?.data?.event_type||'';
+  const p=payload?.data?.payload||{};
+  const slug=env.ADRA_WHATSAPP_ORG_SLUG||null;
+  const org=await conversationOrg(db,slug);
+  const providerId=p.id||p.body?.foreign_id||null;
+  const seen=async id=>id?await db.prepare(
+    'SELECT id FROM whatsapp_messages WHERE org_id=? AND provider_id=?').get(org.id,String(id)):null;
+  const textOf=()=>clean(p.body?.text?.body||p.text||
+    p.body?.interactive?.button_reply?.title||p.body?.button?.text||'',2000);
+  if(eventType==='message.received'){
+    if(await seen(providerId))return {stored:0,duplicate:true,event:eventType};
+    const from=p.from?.phone_number||p.from||'';
+    const text=textOf();
+    if(!text||['edit','revoke'].includes(p.body?.type)){
+      await db.prepare('INSERT INTO whatsapp_messages(org_id,direction,phone,body,status,provider_id,created_at) VALUES(?,?,?,?,?,?,?)')
+        .run(org.id,'in',String(from).replace(/\D/g,'')||null,
+          p.body?.type||p.type||'','received_needs_transcript',providerId,now());
+      return {stored:1,event:eventType,turns:[]};
+    }
+    const turn=await conversationTurn(db,{restaurant_slug:slug,channel:'whatsapp',
+      phone:from,name:p.from?.name||null,text,simulate:false,provider_id:providerId},{env,fetchImpl});
+    return {stored:1,event:eventType,
+      turns:[{reply:turn.reply,order:turn.order,state:turn.state,delivery:turn.delivery}]};
+  }
+  if(eventType==='message.echo'){
+    if(await seen(providerId))return {stored:0,duplicate:true,event:eventType};
+    const to=(Array.isArray(p.to)?p.to[0]?.phone_number:p.to?.phone_number||p.to)||'';
+    await db.prepare('INSERT INTO whatsapp_messages(org_id,direction,phone,body,status,provider_id,created_at) VALUES(?,?,?,?,?,?,?)')
+      .run(org.id,'out',String(to).replace(/\D/g,'')||null,textOf()||p.body?.type||'',
+        'echo_manual',providerId,now());
+    return {stored:1,event:eventType,auto_reply:false};
+  }
+  const rawStatus=String((Array.isArray(p.to)?p.to[0]?.status:null)||p.status||'').toLowerCase();
+  const statusMap={queued:'sent',sent:'sent',delivered:'delivered',read:'read',
+    failed:'failed',sending_failed:'failed',delivery_failed:'failed',undeliverable:'failed'};
+  if(providerId&&(statusMap[rawStatus]||/^message\.(sent|delivered|read|failed|finalized)$/.test(eventType))){
+    const status=statusMap[rawStatus]||eventType.replace('message.','');
+    const r=await db.prepare('UPDATE whatsapp_messages SET status=? WHERE org_id=? AND provider_id=?')
+      .run(status,org.id,String(providerId));
+    if(!Number(r.changes))
+      await db.prepare('INSERT INTO whatsapp_messages(org_id,direction,phone,body,status,provider_id,created_at) VALUES(?,?,?,?,?,?,?)')
+        .run(org.id,'out',String((Array.isArray(p.to)?p.to[0]?.phone_number:'')||'').replace(/\D/g,'')||null,
+          textOf(),status,String(providerId),now());
+    return {stored:1,event:eventType,status};
+  }
+  return {stored:0,event:eventType||'unknown',ignored:true};
 }
 
 /* ---------- 3) KDS ---------- */
@@ -1071,7 +1125,7 @@ async function accountingExport(db,user,{provider='qoyod',from,to}={}){
 }
 
 module.exports={parseCartText,conversationTurn,conversationSessions,phoneAgentStatus,phoneSimulate,
- phoneWebhook,whatsappWebhook,kdsBoard,kdsAction,inventoryBoard,upsertIngredient,setRecipe,adjustStock,
+ phoneWebhook,whatsappWebhook,telnyxWhatsappWebhook,kdsBoard,kdsAction,inventoryBoard,upsertIngredient,setRecipe,adjustStock,
  deductIngredients,deductForOrder,deductForPos,proposePurchase,decidePurchase,parseInvoiceText,
  importSupplierInvoice,applySupplierInvoice,laborForecast,generateLaborDraft,laborBoard,decideLaborShift,
  attendanceClock,createApiKey,listApiKeys,revokeApiKey,authenticateApiKey,agentMenu,agentOpenApi,

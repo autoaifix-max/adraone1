@@ -467,17 +467,15 @@ async function sendWhatsappTemplate(db,user,{template_key,phone,vars=[]}={},env=
     return {sent:false,reason,text,wa_me_link:ops.waLink(to,text),
       note:reason==='whatsapp_not_configured'?official.note:'القالب غير معتمد في Meta بعد؛ الرابط اليدوي فقط.'};
   }
-  const res=await fetchImpl(`https://graph.facebook.com/v21.0/${env.WHATSAPP_PHONE_NUMBER_ID}/messages`,{method:'POST',
-    headers:{Authorization:`Bearer ${env.WHATSAPP_TOKEN}`,'Content-Type':'application/json'},
-    body:JSON.stringify({messaging_product:'whatsapp',to,type:'template',template:{name:t.template_key,
-      language:{code:t.language||'ar'},components:vars.length?[{type:'body',parameters:vars.map(v=>({type:'text',text:String(v)}))}]:[]}})});
-  const data=await res.json().catch(()=>({}));
-  const ok=res.ok&&data.messages?.[0]?.id;
-  await db.prepare('INSERT INTO whatsapp_messages(org_id,direction,phone,body,status,provider_id,created_at) VALUES(?,?,?,?,?,?,?)')
-    .run(user.org_id,'out',to,text,ok?'sent':'failed',data.messages?.[0]?.id||null,now());
+  // Provider selection (Telnyx coexistence first, else Meta Graph), the
+  // hard monthly cap and message logging live in ops.whatsappSend.
+  const sent=await ops.whatsappSend(db,{orgId:user.org_id,phone:to,text,limitOverride:limit,
+    template:{name:t.template_key,language:t.language||'ar',vars:Array.isArray(vars)?vars:[]}},env,fetchImpl);
   const cost=settings.whatsapp_cost_per_message_sar===''?null:Number(settings.whatsapp_cost_per_message_sar);
-  return {sent:!!ok,provider_id:data.messages?.[0]?.id||null,text,used:used+(ok?1:0),monthly_limit:limit,
-    estimated_cost_sar:cost==null?null:round2((used+(ok?1:0))*cost),error:ok?null:(data.error?.message||res.status)};
+  return {sent:sent.sent,provider:sent.provider||official.provider,provider_id:sent.provider_id||null,
+    reason:sent.reason||null,text,used:sent.used??used,monthly_limit:limit,
+    estimated_cost_sar:cost==null?null:round2((sent.used??used)*cost),
+    error:sent.error||null,wa_me_link:sent.wa_me_link||null};
 }
 
 /* ---------------- 7) multi-restaurant owner dashboard ---------------- */
