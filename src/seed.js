@@ -111,6 +111,14 @@ const BRANCH_LOCATIONS = {
     maps_url: 'https://maps.app.goo.gl/e6b5EmjNt8aGouA26' },
   'al-qadisiyah': { lat: 26.1059745, lng: 44.0030316,
     maps_url: 'https://maps.app.goo.gl/6hafqk9mXS4Dvuqe9?g_st=AC' },
+  // Owner sent Riyadh link + branch phone 2026-12-21; coordinates are from
+  // the matching public place record carrying that exact branch phone.
+  // Abu Man'a is branch manager via his existing owner account (no new
+  // password). Courier contact details are production DB only, never code.
+  riyadh: { lat: 24.812827, lng: 46.799237,
+    maps_url: 'https://maps.app.goo.gl/K6NxK68H7zPsdbrP7?g_st=AC',
+    phone: '0531914993', whatsapp_number: '966531914993',
+    manager_name: 'أبو مانع' },
 };
 async function ensureBranchLocations(db, orgId) {
   const branches = await db.prepare('SELECT id,slug FROM branches WHERE org_id=?').all(orgId);
@@ -124,6 +132,8 @@ async function ensureBranchLocations(db, orgId) {
     const next = { ...cur };
     if (next.lat === undefined || next.lng === undefined) { next.lat = loc.lat; next.lng = loc.lng; }
     if (!next.maps_url) next.maps_url = loc.maps_url;
+    for (const k of ['phone','whatsapp_number','manager_name'])
+      if (!next[k] && loc[k]) next[k] = loc[k];
     if (JSON.stringify(next) !== JSON.stringify(cur)) { cfg[b.id] = next; changed = true; }
   }
   if (changed)

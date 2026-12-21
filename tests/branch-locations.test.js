@@ -21,7 +21,10 @@ test('branch locations: owner map links and coordinates seeded, admin values win
   await ensureBranchLocations(db, orgId);
   const row2 = await db.prepare("SELECT value FROM settings WHERE org_id=? AND key='branch_settings_json'").get(orgId);
   assert.equal(JSON.parse(row2.value)[branches[0].id].lat, 26.1);
-  assert.ok(branches.some(b=>b.slug==='riyadh'));
-  assert.equal(cfg[branches.find(b=>b.slug==='riyadh').id],undefined); // no invented Riyadh location
+  const riyadh=branches.find(b=>b.slug==='riyadh'); assert.ok(riyadh);
+  assert.equal(cfg[riyadh.id].maps_url,'https://maps.app.goo.gl/K6NxK68H7zPsdbrP7?g_st=AC');
+  assert.equal(cfg[riyadh.id].phone,'0531914993');
+  assert.equal(cfg[riyadh.id].whatsapp_number,'966531914993');
+  assert.equal(cfg[riyadh.id].manager_name,'أبو مانع');
   await db.close();
 });

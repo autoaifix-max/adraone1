@@ -349,13 +349,24 @@ async function branchAvailability(db,oid,branchId,date=mv.today()) {
   }
   return { known:true,status:day.status,by_product:by };
 }
-function branchHours(settings,branchId) {
+function branchConfig(settings,branchId) {
   let cfg={}; try{cfg=JSON.parse(settings.branch_settings_json||'{}');}catch(e){}
   const b=cfg[branchId]||cfg[String(branchId)]||{};
+  return (b&&typeof b==='object'&&!Array.isArray(b))?b:{};
+}
+function branchWhatsapp(settings,branchId) {
+  const b=branchConfig(settings,branchId);
+  return String(b.whatsapp_number||b.phone||settings.whatsapp_number||'').replace(/\D/g,'');
+}
+function branchHours(settings,branchId) {
+  const b=branchConfig(settings,branchId);
   const configured=Boolean(b.open&&b.close);
   return { open:b.open||settings.open_time||'12:00',close:b.close||settings.close_time_slots||settings.close_time||'23:00',
     configured,lat:delivery.validLatLng(b.lat,b.lng)?Number(b.lat):null,
-    lng:delivery.validLatLng(b.lat,b.lng)?Number(b.lng):null };
+    lng:delivery.validLatLng(b.lat,b.lng)?Number(b.lng):null,
+    maps_url:b.maps_url||null,phone:b.phone||null,
+    whatsapp_number:branchWhatsapp(settings,branchId)||null,
+    manager_name:b.manager_name||null };
 }
 function assertWorkHours(settings,branchId,scheduledSlot=null,at=new Date()) {
   const h=branchHours(settings,branchId);
@@ -509,7 +520,7 @@ async function createOrder(db,{branch_id,customer_name,customer_phone,customer_a
   return { ...order,delivery_quote:quote,tracking_token:tracking,delivery_code:deliveryCode,rating_token:ratingToken,
     rating_link:`/store?rate=${code}&token=${ratingToken}`,
     points_balance:freshCustomer.points_balance,
-    whatsapp_link:whatsappOrderLink(settings.whatsapp_number,order) };
+    whatsapp_link:whatsappOrderLink(branchWhatsapp(settings,branch_id),order) };
 }
 async function getOrder(db,id) {
   const o=await db.prepare(`SELECT o.*,b.name_ar branch,u.name courier_name FROM orders o
@@ -634,7 +645,7 @@ async function trackOrder(db,code,token) {
     :`استلمنا طلبك — التجهيز المستهدف نحو ${prepMin} دقيقة تقديرياً بعد التأكيد`;
   return { code:full.code,status:full.status,status_ar:full.status_ar,branch:full.branch,items:full.items,
     created_at:full.created_at,updated_at:full.updated_at,eta_label:etaLabel,
-    whatsapp_link:waLink(settings.whatsapp_number,`مرحباً، أستفسر عن طلبي ${full.code}`),
+    whatsapp_link:waLink(branchWhatsapp(settings,full.branch_id),`مرحباً، أستفسر عن طلبي ${full.code}`),
     total_sar:full.total_sar,total_complete:full.total_complete,payment_status:full.payment_status,
     delivery_code:raw.delivery_code,fulfillment:full.fulfillment,delivery_zone:full.delivery_zone,
     delivery_fee:full.delivery_fee,delivery_fee_reason:full.delivery_fee_reason||null,delivery_near:full.delivery_near,delivery_distance_km:full.delivery_distance_km,delivery_eta_minutes:full.delivery_eta_minutes,delivery_needs_confirmation:full.delivery_needs_confirmation,subtotal_sar:full.subtotal_sar,discount_sar:full.discount_sar,
@@ -708,7 +719,7 @@ async function dayReport(db,user,branchId,date=mv.today()){
   const svgRows=view.lines.slice(0,12).map((l,i)=>`<text x="560" y="${110+i*34}" text-anchor="end" font-size="20">${esc(l.product_name)}: مباع ${l.sold??'—'} · هدر ${l.waste_total} · متبقٍ ${l.closing_remaining??'—'}</text>`).join('');
   const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="600" height="${150+Math.min(12,view.lines.length)*34}" font-family="Tahoma,sans-serif"><rect width="100%" height="100%" fill="#0f172a"/><text x="560" y="45" text-anchor="end" fill="#fff" font-size="26" font-weight="bold">إغلاق ${esc(view.day.branch)} — ${date}</text><g fill="#e2e8f0">${svgRows}</g></svg>`;
   return { branch:view.day.branch,date,status_ar:view.day.status_ar,totals:view.totals,text,html,svg,
-    whatsapp_link:waLink(settings.whatsapp_number,text) };
+    whatsapp_link:waLink(branchWhatsapp(settings,branchId),text) };
 }
 
 /* ---------- barcode lookup ---------- */
@@ -723,7 +734,7 @@ async function scanLookup(db,user,code){
   throw err('رمز غير معروف؛ أدخله يدوياً أو اربط باركود المنتج من إدارة المنتجات','NOT_FOUND');
 }
 
-module.exports={ ORDER_STATUS_AR,raiseAlert,getSettings,setSettings,checkAlerts,listAlerts,ackAlert,branchAvailability,branchHours,assertWorkHours,
+module.exports={ ORDER_STATUS_AR,raiseAlert,getSettings,setSettings,checkAlerts,listAlerts,ackAlert,branchAvailability,branchHours,branchConfig,branchWhatsapp,assertWorkHours,
   forecastV2,saveForecastDecision,weeklyComparison,todayNow,createCourier,listCouriers,
   storeCatalog,createOrder,getOrder,listOrders,transitionOrder,trackOrder,
   orgId,orgBySlug,growth,waLink,orderSummaryText,whatsappOrderLink,whatsappStatus,whatsappSend,

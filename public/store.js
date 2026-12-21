@@ -257,12 +257,19 @@ function renderHero(){
   chips.push(`<span class="hero-chip">🏪 ${catalog.branches.map(b=>esc(b.name_ar)).join(' · ')}</span>`);
   chips.push('<span class="hero-chip">💵 الدفع عند الاستلام</span>');
   $('heroInfo').innerHTML=chips.join('');
-  if(catalog.whatsapp_number){ const wa=$('waBtn'); wa.hidden=false;
-    wa.href=`https://wa.me/${String(catalog.whatsapp_number).replace(/\D/g,'')}?text=${encodeURIComponent('مرحباً درة العنب، أستفسر عن طلب')}`;
-    const navWa=$('navWa'); if(navWa){ navWa.hidden=false; navWa.href=wa.href; }
-    const call=$('callBtn'); call.hidden=false;
-    call.href='tel:+'+String(catalog.whatsapp_number).replace(/\D/g,''); }
+  updateBranchContact();
   $('footNote').textContent=(catalog.note||'')+' '+(catalog.payment||'');
+}
+function updateBranchContact(){
+  const branch=catalog.branches.find(b=>b.id===Number($('stBranch')?.value))||catalog.branches[0];
+  const number=String(branch?.whatsapp_number||branch?.phone||catalog.whatsapp_number||'').replace(/\D/g,'');
+  const wa=$('waBtn'), navWa=$('navWa'), call=$('callBtn');
+  if(!number){ if(wa)wa.hidden=true; if(navWa)navWa.hidden=true; if(call)call.hidden=true; return; }
+  const href=`https://wa.me/${number}?text=${encodeURIComponent('مرحباً درة العنب، أستفسر عن طلب'+(branch?' — فرع '+branch.name_ar:''))}`;
+  if(wa){ wa.hidden=false; wa.href=href; }
+  if(navWa){ navWa.hidden=false; navWa.href=href; }
+  if(call){ call.hidden=false; call.href='tel:+'+number; }
+  const heroCall=$('heroCallBtn'); if(heroCall) heroCall.href='tel:+'+number;
 }
 async function loadSlots(){
   try{ const d=await api('/api/store/slots'+(STORE_SLUG?'?restaurant='+STORE_SLUG:''));
@@ -281,6 +288,7 @@ async function load(){
   $('storeNote').textContent='الأسعار المعروضة من قائمة المطعم المعتمدة؛ اضغط «إضافة للسلة» ثم عدّل الكمية.';
   $('stBranch').innerHTML=catalog.branches.map(b=>
     `<option value="${b.id}">${esc(b.name_ar)} — ${esc(b.city)} (${esc(b.open||'')}–${esc(b.close||'')})</option>`).join('');
+  updateBranchContact();
   if(catalog.delivery?.near_free){
     const n=catalog.delivery.near_minutes??5;
     $('stZone').innerHTML=
@@ -324,7 +332,7 @@ $('stSort').onchange=renderCatalog;
 $('stOnlyAvail').onchange=renderCatalog;
 $('stZone').onchange=renderCart;
 $('stPoints').oninput=renderSummary;
-$('stBranch').onchange=()=>{ loadSlots(); renderCatalog(); renderCart(); };
+$('stBranch').onchange=()=>{ updateBranchContact(); loadSlots(); renderCatalog(); renderCart(); };
 $('stickyGo').onclick=()=>$('checkoutSection').scrollIntoView({behavior:'smooth'});
 $('stLocBtn').onclick=()=>{
   if(!navigator.geolocation) return alert('المتصفح لا يدعم تحديد الموقع؛ اكتب الحي والعنوان يدوياً.');
@@ -443,7 +451,7 @@ async function track(silent=false){
       <p>رمز تأكيد التسليم: <span class="delivery-code">${esc(r.delivery_code)}</span></p>
       ${r.delivery_fee_reason?`<p class="hint">${esc(r.delivery_fee_reason)}</p>`:''}
       <p class="row wrap">${r.whatsapp_link?`<a class="hero-btn wa" href="${r.whatsapp_link}" target="_blank" rel="noopener">واتساب المتجر عن طلبي</a>`:''}
-      ${catalog.whatsapp_number?`<a class="hero-btn" href="tel:+${String(catalog.whatsapp_number).replace(/\D/g,'')}">📞 اتصال بالمتجر</a>`:''}
+      ${catalog.whatsapp_number?`<a class="hero-btn" id="heroCallBtn" href="tel:+${String(catalog.whatsapp_number).replace(/\D/g,'')}">📞 اتصال بالمتجر</a>`:''}
       ${r.courier_location?`<a class="hero-btn" target="_blank" rel="noopener" href="${isIOSDevice()
         ?`https://maps.apple.com/?q=${r.courier_location.lat},${r.courier_location.lng}`
         :`https://www.google.com/maps/search/?api=1&query=${r.courier_location.lat},${r.courier_location.lng}`}">🗺 موقع المندوب في الخرائط</a>`:''}
