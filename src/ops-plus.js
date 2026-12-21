@@ -12,6 +12,7 @@ const { audit } = require('./audit');
 const mv = require('./movement');
 const delivery = require('./delivery');
 const labAccess = require('./lab-access');
+const productSource = require('./product-source');
 
 const err=(m,code='VALIDATION')=>{const e=new Error(m);e.code=code;return e;};
 const r2=n=>Math.round((Number(n)||0)*100)/100;
@@ -69,7 +70,7 @@ function categoryTotals(lines) {
   const out={};
   for (const l of lines) {
     const key=wanted.includes(l.category)?l.category:(l.category||'أخرى');
-    out[key]??={category:key,available:0,sold:0,waste:0,broken:0,remaining:0,received:0,carryover:0};
+    out[key]??={category:key,...productSource.productSource(key),available:0,sold:0,waste:0,broken:0,remaining:0,received:0,carryover:0};
     const a=out[key]; a.available=r2(a.available+l.available); a.sold=r2(a.sold+(l.sold||0));
     a.waste=r2(a.waste+l.waste_total); a.broken=r2(a.broken+(l.waste_broken||0));
     a.remaining=r2(a.remaining+(l.closing_remaining||0)); a.received=r2(a.received+l.received);
@@ -86,7 +87,7 @@ function closingReportText(view, fin, expenses, recorded) {
   const lines=[
     `إغلاق درة العنب — ${view.day.branch} — ${view.date} (${view.day.status_ar})`,
     'كميات اليوم:',
-    ...cats.map(c=>`${c.category} = متاح (${c.available}) | مباع (${c.sold}) | هدر شامل المكسور (${c.waste}) | مكسور (${c.broken}) | متبقٍ (${c.remaining})`),
+    ...cats.map(c=>`${c.category} (${c.source_ar}) = متاح (${c.available}) | مباع (${c.sold}) | هدر شامل المكسور (${c.waste}) | مكسور (${c.broken}) | متبقٍ (${c.remaining})`),
     'تفصيل المنتجات:',
     ...view.lines.filter(l=>l.available||l.received||l.waste_total||l.closing_remaining)
       .map(l=>`- ${l.product_name}: متاح ${l.available}، مباع ${l.sold??'—'}، هدر ${l.waste_total}، مكسور ${l.waste_broken||0}، متبقٍ ${l.closing_remaining??'—'} ${l.unit}`),
@@ -218,50 +219,54 @@ async function labBoard(db,user,{date=today(),lab_key=null}={}) {
   const keys=lab_key?[lab_key]:allowed;
   for(const k of keys) await labAccess.assertLabAccess(db,user,k);
   const labs=await labAccess.listLabsRaw(db,user.org_id);
-  const products=await mv.listProducts(db,user);
+  const products=productSource.labProducts(await mv.listProducts(db,user));
   const out=[];
   for(const lab of labs.filter(l=>keys.includes(l.lab_key))){
     const branches=await labAccess.labBranches(db,user,lab.lab_key);
     const branchIds=branches.map(b=>b.id);
     const production=await db.prepare(`SELECT lp.*,p.name product_name,p.unit,p.category FROM lab_production lp
-      JOIN products p ON p.id=lp.product_id WHERE lp.org_id=? AND lp.lab_key=? AND lp.date=? ORDER BY p.sort_order`)
+      JOIN products p ON p.id=lp.product_id WHERE lp.org_id=? AND lp.lab_key=? AND lp.date=? AND p.category IN ('ورق عنب','ملفوف','محاشي') ORDER BY p.sort_order`)
       .all(user.org_id,lab.lab_key,date);
     const orders=branchIds.length?await db.prepare(`SELECT f.*,b.name_ar branch FROM factory_orders f
       JOIN branches b ON b.id=f.branch_id WHERE f.org_id=? AND f.branch_id IN (${branchIds.map(()=>'?').join(',')})
       AND (f.lab_key=? OR f.lab_key IS NULL) AND (f.production_date=? OR f.needed_date=? OR substr(f.dispatched_at,1,10)=?)
       ORDER BY f.id DESC`).all(user.org_id,...branchIds,lab.lab_key,date,date,date):[];
     for(const o of orders){
-      o.items=await db.prepare('SELECT * FROM factory_order_items WHERE factory_order_id=? ORDER BY id').all(o.id);
-      o.items=o.items.map(i=>({...i,difference:(i.qty_received??null)===null?null:r2((i.qty_dispatched??i.qty_requested)-i.qty_received)}));
+      o.items=await db.prepare(`SELECT i.*,p.category FROM factory_order_items i
+        LEFT JOIN products p ON p.id=i.product_id WHERE i.factory_order_id=? ORDER BY i.id`).all(o.id);
+      o.items=o.items.map(i=>({...i,...productSource.productSource(i),difference:(i.qty_received??null)===null?null:r2((i.qty_dispatched??i.qty_requested)-i.qty_received)}));
       o.lab_key=o.lab_key||lab.lab_key; o.lab_name=o.lab_name||lab.name_ar;
     }
     const dispatchedByBranch=branches.map(b=>({branch_id:b.id,branch:b.name_ar,city:b.city,
       orders:orders.filter(o=>o.branch_id===b.id).length,
-      dispatched:orders.filter(o=>o.branch_id===b.id).flatMap(o=>o.items)
+      dispatched:orders.filter(o=>o.branch_id===b.id).flatMap(o=>o.items).filter(i=>i.lab_allowed!==false)
         .reduce((s,i)=>s+Number(i.qty_dispatched??i.qty_requested??0),0),
-      received:orders.filter(o=>o.branch_id===b.id).flatMap(o=>o.items)
+      received:orders.filter(o=>o.branch_id===b.id).flatMap(o=>o.items).filter(i=>i.lab_allowed!==false)
         .reduce((s,i)=>s+Number(i.qty_received||0),0)}));
     out.push({lab,branches,production,orders,dispatched_by_branch:dispatchedByBranch,
       totals:{produced:production.reduce((s,x)=>s+Number(x.qty_produced||0),0),
         dispatched:dispatchedByBranch.reduce((s,x)=>s+x.dispatched,0),
         received:dispatchedByBranch.reduce((s,x)=>s+x.received,0)}});
   }
-  return {date,labs:out,products};
+  return {date,labs:out,products,lab_categories:productSource.LAB_CATEGORIES,note:'المعمل لورق العنب والملفوف والمحاشي فقط؛ البوكسات تغليف فرع، والفتة إنتاج فرع، والكبة مخزون مبرد بالفرع.'};
 }
 async function saveLabProduction(db,user,{lab_key,date=today(),lines=[]}={}) {
   assertCan(user,'lab.write'); await labAccess.assertLabAccess(db,user,lab_key);
   if(!Array.isArray(lines)||!lines.length)throw err('أدخل إنتاج صنف واحد على الأقل');
+  let saved=0;
   for(const l of lines){
     const p=await db.prepare('SELECT * FROM products WHERE id=? AND org_id=? AND active=1').get(Number(l.product_id),user.org_id);
     if(!p)throw err('منتج غير معروف في إنتاج المعمل');
     const qty=num(l.qty_produced??l.qty,`إنتاج ${p.name}`);
+    if(qty===0 && !productSource.isLabProduct(p)) continue; // old client zero rows
+    productSource.assertLabProduct(p,'إنتاج المعمل'); saved++;
     await db.prepare(`INSERT INTO lab_production(org_id,lab_key,date,product_id,qty_produced,note,entered_by,created_at,updated_at)
       VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(org_id,lab_key,date,product_id)
       DO UPDATE SET qty_produced=excluded.qty_produced,note=excluded.note,entered_by=excluded.entered_by,updated_at=excluded.updated_at`)
       .run(user.org_id,lab_key,date,p.id,qty,clean(l.note,300)||null,user.id,now(),now());
   }
   await audit(db,{orgId:user.org_id,userId:user.id,action:'lab.production.save',entity:`lab:${lab_key}`,
-    details:{date,lines:lines.length}});
+    details:{date,lines:saved}});
   return labBoard(db,user,{date,lab_key});
 }
 async function createLabDispatch(db,user,{lab_key,branch_id,date=today(),driver_name=null,receiver_name=null,note=null,items=[]}={}) {
@@ -274,6 +279,7 @@ async function createLabDispatch(db,user,{lab_key,branch_id,date=today(),driver_
   for(const it of items){
     const p=await db.prepare('SELECT * FROM products WHERE id=? AND org_id=? AND active=1').get(Number(it.product_id),user.org_id);
     if(!p)throw err('منتج غير معروف في خروج المعمل');
+    productSource.assertLabProduct(p,'خروج المعمل');
     const qty=num(it.qty_dispatched??it.qty,`خروج ${p.name}`); if(qty<=0)throw err(`كمية خروج ${p.name} أكبر من صفر`);
     lines.push({p,qty});
   }

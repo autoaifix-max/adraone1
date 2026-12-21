@@ -11,6 +11,7 @@ const { allowedBranchIds, assertBranchAccess, assertCan } = require('./auth');
 const { audit } = require('./audit');
 const mv = require('./movement');
 const labAccess = require('./lab-access');
+const productSource = require('./product-source');
 
 const err = (m, code='VALIDATION') => { const e=new Error(m); e.code=code; return e; };
 const num = (v,name) => { const n=Number(v??0); if(!Number.isFinite(n)||n<0) throw err(`قيمة غير صالحة: ${name}`); return n; };
@@ -157,7 +158,7 @@ async function warehouse(db, user, { date=null }={}) {
     branches.push({ branch_id: branchId, branch: view.day.branch, date: d,
       status: view.day.status, status_ar: view.day.status_ar, totals: view.totals,
       lines: view.lines.map(l=>({ product_id:l.product_id, product:l.product_name, unit:l.unit,
-        category:l.category, carryover:l.carryover, received:l.received, transfer_in:l.transfer_in,
+        category:l.category, source_type:l.source_type, source_ar:l.source_ar, received_label:l.received_label, carryover:l.carryover, received:l.received, transfer_in:l.transfer_in,
         available:l.available, orders_qty:l.orders_qty||0, pos_qty:l.pos_qty||0,
         sold_recorded:(l.orders_qty||0)+(l.pos_qty||0), waste:l.waste_total,
         transfer_out:l.transfer_out, remaining:l.closing_remaining, sold:l.sold,
@@ -172,8 +173,8 @@ async function getFactoryOrder(db, id) {
   const o = await db.prepare(`SELECT f.*,b.name_ar branch,u.name created_by_name FROM factory_orders f
     JOIN branches b ON b.id=f.branch_id LEFT JOIN users u ON u.id=f.created_by WHERE f.id=?`).get(id);
   if (!o) return null;
-  o.items = (await db.prepare('SELECT * FROM factory_order_items WHERE factory_order_id=? ORDER BY id').all(id))
-    .map(i=>({...i,difference:i.qty_received===null||i.qty_received===undefined?null:Math.round(((i.qty_dispatched??i.qty_requested)-i.qty_received)*100)/100}));
+  o.items = (await db.prepare(`SELECT i.*,p.category FROM factory_order_items i LEFT JOIN products p ON p.id=i.product_id WHERE i.factory_order_id=? ORDER BY i.id`).all(id))
+    .map(i=>({...i,...productSource.productSource(i),difference:i.qty_received===null||i.qty_received===undefined?null:Math.round(((i.qty_dispatched??i.qty_requested)-i.qty_received)*100)/100}));
   o.status_ar = FACTORY_STATUS_AR[o.status] || o.status;
   // Lab routing: Unaizah lab -> Unaizah/Buraidah/Rass, Hail lab -> Hail 3,
   // Riyadh in-store lab -> Riyadh (branch_settings_json, owner structure).
@@ -192,6 +193,7 @@ async function createFactoryOrder(db, user, { branch_id, items=[], note=null, ne
     const p = await db.prepare('SELECT * FROM products WHERE id=? AND org_id=? AND active=1')
       .get(Number(it.product_id), user.org_id);
     if (!p) throw err('صنف غير معروف في طلب المعمل');
+    productSource.assertLabProduct(p,'طلب المعمل');
     const qty = num(it.qty, 'الكمية'); if (qty <= 0) throw err(`كمية ${p.name} يجب أن تكون أكبر من صفر`);
     lines.push({ p, qty });
   }

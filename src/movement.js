@@ -5,6 +5,7 @@ const crypto = require('node:crypto');
 const { now } = require('./db');
 const { allowedBranchIds, assertBranchAccess, assertCan } = require('./auth');
 const { audit } = require('./audit');
+const productSource = require('./product-source');
 
 const WASTE_FIELDS = ['waste_damaged','waste_broken','waste_burnt','waste_unfit','waste_internal','waste_adjustment'];
 const STATUS_AR = { not_started:'لم يبدأ', receiving:'قيد الاستلام', ready:'جاهز للبيع', closed:'تم الإغلاق' };
@@ -104,7 +105,7 @@ async function dayView(db, user, branchId, date=today()) {
         AND ps.sale_date=?`).get(branchId,l.product_id,date)).s; } catch(e) {}
       const available = l.carryover + l.received + t.transfer_in;
       const sold = l.closing_remaining===null ? null : available - l.closing_remaining - t.transfer_out - waste;
-      lines.push({ ...l, ...t, waste_total:waste, available, sold, orders_qty, pos_qty });
+      lines.push({ ...l, ...t, waste_total:waste, available, sold, orders_qty, pos_qty, ...productSource.productSource(l) });
   }
   const totals = lines.reduce((a,l)=>({ carryover:a.carryover+l.carryover, received:a.received+l.received,
     transfer_in:a.transfer_in+l.transfer_in, transfer_out:a.transfer_out+l.transfer_out, available:a.available+l.available,
@@ -118,8 +119,18 @@ function assertDayWritable(day) { if (day.status==='closed') throw err('اليو
 async function saveReceiving(db, user, branchId, date, lines=[]) {
   assertCan(user,'day.write');
   const day = await ensureDay(db,user,branchId,date); assertDayWritable(day);
+  const products = new Map((await listProducts(db,user,{includeInactive:true})).map(p=>[p.id,p]));
   const upd = db.prepare(`UPDATE day_lines SET received=?,received_source=?,received_at=?,received_note=?,entered_by=?,updated_at=? WHERE day_id=? AND product_id=?`);
-  for (const l of lines) await upd.run(num(l.received,'المستلم'), l.source||null, l.received_at||now(), l.note||null, user.id, now(), day.id, Number(l.product_id));
+  for (const l of lines) {
+    const product = products.get(Number(l.product_id));
+    const src = productSource.productSource(product);
+    // Branch-packed boxes / branch-produced fatta / refrigerated kubba can
+    // never be labelled as lab-received, whatever an old client sends.
+    const source = src.lab_allowed
+      ? (l.source && !['المطبخ المركزي','المعمل'].includes(l.source) ? l.source : src.source_ar)
+      : src.source_ar;
+    await upd.run(num(l.received,'المستلم'), source, l.received_at||now(), l.note||null, user.id, now(), day.id, Number(l.product_id));
+  }
   await db.prepare(`UPDATE branch_days SET status=CASE WHEN status='not_started' THEN 'receiving' ELSE status END WHERE id=?`).run(day.id);
   await audit(db,{orgId:user.org_id,userId:user.id,action:'day.receiving.save',entity:`day:${day.id}`,details:{branch_id:Number(branchId),date,lines:lines.length}});
   return await dayView(db,user,branchId,date);
@@ -134,7 +145,7 @@ async function startSuggestions(db,user,branchId,date=today()){
   const yDay=await db.prepare('SELECT id,status FROM branch_days WHERE branch_id=? AND date=?').get(branchId,yDate);
   const yesterday=yDay?await db.prepare('SELECT product_id,received FROM day_lines WHERE day_id=?').all(yDay.id):[];
   const prep=await db.prepare("SELECT id,status FROM prep_orders WHERE org_id=? AND target_date=? AND status='approved'").get(user.org_id,date);
-  const prepLines=prep?await db.prepare('SELECT product_id,approved_qty FROM prep_order_lines WHERE prep_order_id=? AND branch_id=?').all(prep.id,branchId):[];
+  const prepLines=prep?await db.prepare(`SELECT l.product_id,l.approved_qty FROM prep_order_lines l JOIN products p ON p.id=l.product_id WHERE l.prep_order_id=? AND l.branch_id=? AND p.category IN ('ورق عنب','ملفوف','محاشي')`).all(prep.id,branchId):[];
   return {date,yesterday:{date:yDate,available:yesterday.some(l=>l.received>0),
       lines:yesterday.map(l=>({product_id:l.product_id,received:l.received}))},
     prep:{available:prepLines.some(l=>(l.approved_qty||0)>0),
@@ -150,7 +161,7 @@ async function fillReceiving(db,user,branchId,date,source){
     ?'لا أمر تجهيز معتمد لهذا التاريخ؛ ولّده واعتمده من الذكاء والقرار أولاً'
     :'لا كميات مستلمة أمس لهذا الفرع للتعبئة منها');
   const view=await saveReceiving(db,user,branchId,date,src.lines.map(l=>({...l,
-    source:source==='prep'?'أمر تجهيز معتمد':'تعبئة من مستلم أمس'})));
+    source:source==='prep'?'أمر تجهيز معمل معتمد':'تعبئة من كمية أمس'})));
   await audit(db,{orgId:user.org_id,userId:user.id,action:'day.receiving.fill',entity:`day:${day.id}`,
     details:{branch_id:Number(branchId),date,source}});
   return {...view,filled_from:source,note:'مسودة معبأة للمراجعة والتعديل قبل جاهز للبيع'};
@@ -305,7 +316,7 @@ async function historyRows(db,user,{from=null,to=null,branchId=null,productId=nu
     for (const l of view.lines) {
       if (productId && l.product_id!==Number(productId)) continue;
       rows.push({ date:d.date, branch:d.branch, branch_id:d.branch_id, status:d.status, status_ar:STATUS_AR[d.status],
-        product:l.product_name, product_id:l.product_id, unit:l.unit, carryover:l.carryover, received:l.received,
+        product:l.product_name, product_id:l.product_id, unit:l.unit, category:l.category, source_type:l.source_type, source_ar:l.source_ar, received_label:l.received_label, carryover:l.carryover, received:l.received,
         transfer_in:l.transfer_in, available:l.available, sold:l.sold, waste_damaged:l.waste_damaged,
         waste_broken:l.waste_broken, waste_burnt:l.waste_burnt, waste_unfit:l.waste_unfit,
         waste_internal:l.waste_internal, waste_adjustment:l.waste_adjustment, adjustment_reason:l.adjustment_reason,
