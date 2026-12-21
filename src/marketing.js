@@ -350,6 +350,8 @@ async function recordCampaignSpend(db, user, id, p = {}, settings = {}) {
 async function dispatchCampaign(db, user, id, p = {}, { settings = {}, env = process.env, whatsappSend, whatsappStatus } = {}) {
   assertCan(user, 'marketing.write');
   const c = await campaignRow(db, user, id);
+  if (!c.branch_id && user.role !== 'owner')
+    throw err('تجهيز حملة عامة لكل الفروع وأرقام مستلميها للإدارة العليا فقط', 'FORBIDDEN');
   if (!['approved', 'scheduled', 'running'].includes(c.status))
     throw err('لا إرسال ولا تجهيز جمهور قبل اعتماد الإدارة العليا للحملة');
   if (c.ends_at && new Date(c.ends_at) < new Date())
@@ -639,7 +641,8 @@ async function runAutomations(db, user, p = {}, { settings = {}, env = process.e
       if (!Number(ins.changes)) { skipped++; continue; }
       const msgId = Number(ins.lastInsertRowid);
       const canAutoSend = a.channel === 'whatsapp' && official
-        && settings.customer_marketing_enabled === '1';
+        && settings.customer_marketing_enabled === '1'
+        && p.confirm_send === true && user.role === 'owner';
       let status = 'manual_ready';
       if (canAutoSend && whatsappSend) {
         const res = await whatsappSend(db, { orgId: user.org_id, phone: r.phone, text: body }, env)

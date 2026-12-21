@@ -203,7 +203,7 @@ test('audit2: marketing force/ends/coupon/consent guards',async()=>{
   const settings=await ops.getSettings(db,owner.org_id);
   const future=new Date(Date.now()+864e5).toISOString();
   const c=await marketing.createCampaign(db,owner,{title:'مجدولة',channel:'whatsapp',
-    audience:'all_consented',scheduled_at:future,coupon_code:'AUDIT10',coupon_kind:'percent',coupon_value:10},settings);
+    audience:'all_consented',branch_id:mgr.branches[0].id,scheduled_at:future,coupon_code:'AUDIT10',coupon_kind:'percent',coupon_value:10},settings);
   await marketing.approveCampaign(db,owner,c.id,settings);
   const r=await marketing.dispatchCampaign(db,mgr,c.id,{force:true},{settings});
   assert.equal(r.dispatched,false,'branch manager force must not dispatch future campaign');
@@ -232,4 +232,16 @@ test('audit2: marketing force/ends/coupon/consent guards',async()=>{
 test('audit2: store back history state not wiped',()=>{
   const s=fs.readFileSync(path.join(__dirname,'..','public','store.js'),'utf8');
   assert.ok(!/replaceState\(null/.test(s),'replaceState(null) wiped adraSection');
+});
+
+test('audit2: owner board owner-only; general campaign dispatch owner-only',async()=>{
+  const db=openDb(':memory:'); await seed(db,process.env,{enforceWorkHours:false});
+  const owner=(await login(db,'admin@durat.local','adra-admin-change-me')).user;
+  const mgr=(await login(db,'fakhriyah@durat.local','adra-fakhriyah-change-me')).user;
+  await assert.rejects(()=>smart.ownerBoard(db,mgr,{}),e=>e.code==='FORBIDDEN');
+  const settings=await ops.getSettings(db,owner.org_id);
+  const c=await marketing.createCampaign(db,owner,{title:'عامة',channel:'whatsapp',audience:'all_consented'},settings);
+  await marketing.approveCampaign(db,owner,c.id,settings);
+  await assert.rejects(()=>marketing.dispatchCampaign(db,mgr,c.id,{},{settings}),e=>e.code==='FORBIDDEN');
+  await db.close();
 });

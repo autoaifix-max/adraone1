@@ -219,7 +219,9 @@ function openOrder(id){
   $('orderModal').hidden=false;
   courierModal=true; pushCourierHistory({courierTab,courierModal:id});
   const done=async(promise)=>{try{const r=await promise;
-      toast(r.queued?'حُفظ الإجراء للمزامنة':'تم');courierModal=false;$('orderModal').hidden=true;updateCourierBack();refresh({silent:true});}
+      toast(r.queued?'حُفظ الإجراء للمزامنة':'تم');refresh({silent:true});
+      if(courierNavDepth>0) history.back();
+      else {courierModal=false;$('orderModal').hidden=true;updateCourierBack();}}
     catch(e){$('orderErr').textContent=e.message;}};
   if(canPickup) $('pickupBtn').onclick=()=>done(courierAction({kind:'pickup',order_id:o.id}));
   if(canDeliver) $('deliverBtn').onclick=async()=>{

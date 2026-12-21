@@ -596,6 +596,7 @@ async function overview(db,user){
  * Nothing here executes, closes, discounts or sends anything. */
 async function ownerBoard(db,user,{at=new Date()}={}){
   assertCan(user,'smart.read');
+  if(user.role!=='owner') throw err('لوحة المالك AI للإدارة العليا فقط','FORBIDDEN');
   const settings=await ops.getSettings(db,user.org_id);
   await ops.checkAlerts(db,user,at).catch(()=>[]);
   const date=mv.today(), ids=await allowedBranchIds(db,user);

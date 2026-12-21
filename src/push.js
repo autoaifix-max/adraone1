@@ -58,6 +58,9 @@ function validateSubscription(sub){
 async function subscribe(db,user,sub){
   if(user.role!=='courier') throw err('اشتراك إشعارات المندوب لحساب مندوب فقط','FORBIDDEN');
   const v=validateSubscription(sub);
+  const existingSub=await db.prepare('SELECT user_id FROM push_subscriptions WHERE endpoint=?').get(v.endpoint);
+  if(existingSub&&Number(existingSub.user_id)!==Number(user.id))
+    throw err('نقطة الإشعارات مربوطة بحساب آخر','FORBIDDEN');
   await vapidKeys(db,user.org_id);
   await db.prepare(`INSERT INTO push_subscriptions(org_id,user_id,endpoint,p256dh,auth,created_at,updated_at)
     VALUES(?,?,?,?,?,?,?) ON CONFLICT(endpoint) DO UPDATE SET org_id=excluded.org_id,
@@ -149,6 +152,11 @@ async function provenOrder(db,orgId,{phone,order_code,tracking_token}={}){
 async function subscribeStore(db,orgId,p={}){
   const o=await provenOrder(db,orgId,p);
   const v=validateSubscription(p.subscription||p);
+  const existingStore=await db.prepare(
+    'SELECT phone,order_code FROM store_push_subscriptions WHERE endpoint=?').get(v.endpoint);
+  if(existingStore&&(normalizePhone(existingStore.phone)!==normalizePhone(o.customer_phone)
+      ||existingStore.order_code!==o.code))
+    throw err('نقطة الإشعارات مربوطة بطلب آخر','FORBIDDEN');
   await vapidKeys(db,orgId);
   await db.prepare(`INSERT INTO store_push_subscriptions(org_id,phone,order_code,endpoint,p256dh,auth,
     consent_order_status,consent_marketing,created_at,updated_at) VALUES(?,?,?,?,?,?,1,?,?,?)
