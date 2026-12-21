@@ -3,7 +3,7 @@
  * so a new deploy is never masked by a stale store on iOS; cache-first
  * only for immutable icons. Install tolerates individual asset
  * failures instead of failing the whole worker on slow mobile data. */
-const C = 'adra-v15';
+const C = 'adra-v16';
 const ASSETS = ['.', 'index.html', 'store.html', 'style.css', 'store.css?v=store5', 'ui.js', 'app.js', 'app2.js', 'app3.js',
   'app4.js', 'app5.js', 'app6.js', 'app7.js', 'app8.js', 'app9.js', 'app10.js', 'app11.js', 'app12.js', 'app13.js', 'landing.html', 'landing.js', 'customer.html', 'customer.js', 'store.js?v=store5', 'voice-parse.js', 'manifest.webmanifest', 'store-manifest.webmanifest',
   '/api/brand/logo.jpg', '/api/store/icon/180.png', '/api/store/icon/192.png', '/api/store/icon/512.png',

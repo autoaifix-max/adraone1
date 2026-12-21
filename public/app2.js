@@ -56,7 +56,7 @@ async function loadCouriers(){ try{ couriers=(await api2('/api/couriers')).rows;
 }catch(e){ $2('courierList').textContent=e.message; } }
 $2('ncCreate').onclick=async()=>{ try{
   await api2('/api/couriers',{method:'POST',body:JSON.stringify({name:$2('ncName').value,email:$2('ncEmail').value,
-    phone:$2('ncPhone').value||null,password:$2('ncPass').value,branch_ids:me.branches.map(b=>b.id)})});
+    phone:$2('ncPhone').value||null,password:$2('ncPass').value,branch_ids:[...document.querySelectorAll('.nc-branch:checked')].map(x=>Number(x.value))})});
   $2('ncPass').value=''; loadCouriers(); toast('أُنشئ حساب المندوب');
 }catch(e){ alert(e.message); } };
 const NEXT={new:[['confirmed','تأكيد'],['cancelled','إلغاء']],confirmed:[['preparing','بدء التجهيز'],['cancelled','إلغاء']],

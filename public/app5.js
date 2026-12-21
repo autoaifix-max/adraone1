@@ -190,7 +190,7 @@ async function loadCourierMgmt(){ try{
 if($5('courierBoardLoad')) $5('courierBoardLoad').onclick=()=>{ loadCourierBoard(); loadCourierMgmt(); };
 if($5('nc2Create')) $5('nc2Create').onclick=async()=>{ try{
   await api('/api/couriers',{method:'POST',body:JSON.stringify({name:$5('nc2Name').value,email:$5('nc2Email').value,
-    phone:$5('nc2Phone').value||null,password:$5('nc2Pass').value,branch_ids:me.branches.map(b=>b.id)})});
+    phone:$5('nc2Phone').value||null,password:$5('nc2Pass').value,branch_ids:[...document.querySelectorAll('.nc2-branch:checked')].map(x=>Number(x.value))})});
   $5('nc2Pass').value=''; loadCourierMgmt(); toast('أُنشئ حساب المندوب');
 }catch(e){ alert(e.message); } };
 

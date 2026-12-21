@@ -49,6 +49,10 @@ function injectOpsUi(){
   }
   if($7('ordBranch')&&typeof me!=='undefined'&&me)
     $7('ordBranch').innerHTML='<option value="">كل فروعي</option>'+me.branches.map(b=>`<option value="${b.id}">${esc(b.name_ar)}</option>`).join('');
+  if(typeof me!=='undefined'&&me) for(const [box,cls] of [['nc2Branches','nc2-branch'],['ncBranches','nc-branch']]){
+    const el=$7(box); if(el&&!el.querySelector('input'))
+      el.innerHTML='فرع المندوب: '+me.branches.map(b=>`<label><input type="checkbox" class="${cls}" value="${b.id}"> ${esc(b.name_ar)}</label>`).join(' ');
+  }
   const nc=$7('nc2Create');
   if(nc&&!$7('nc2Zone')){
     nc.insertAdjacentHTML('beforebegin',`<label>حي/منطقة المندوب<input id="nc2Zone" placeholder="اختياري"></label>
@@ -117,6 +121,8 @@ async function loadCourierMgmt7(){
         <span class="badge">${esc(pr.status_ar)}</span> <span class="badge">${pr.has_login?'مرتبط بحساب دخول':'بلا حساب دخول'}</span>
         <small>${esc(pr.phone)} · ${pr.branch_ids.length?esc(pr.branches.map(b=>b.name_ar||b.name).join('، ')):'الفرعان (لم يُحدد فرع بعد)'} · نشط ${pr.active_orders}/${pr.max_active}</small></div>
         <span class="ops-actions"><a href="${pr.whatsapp_link}" target="_blank" rel="noopener"><button type="button">واتساب</button></a>
+        <label>فرعه<select id="pb${pr.id}"><option value="">غير محدد</option>${(typeof me!=='undefined'&&me?me.branches:[]).map(b=>`<option value="${b.id}" ${pr.branch_ids.includes(b.id)?'selected':''}>${esc(b.name_ar)}</option>`).join('')}</select></label>
+        <button onclick="saveProfileBranch7(${pr.id})">حفظ الفرع</button>
         <button onclick="toggleProfile7(${pr.id},${pr.active?0:1})">${pr.active?'إيقاف':'تفعيل'}</button></span></div>`).join('')
       :'<p>لا ملفات مناديب بعد.</p>';
     const html=rows.length?rows.map(c=>`<div class="line courier-card"><div>
@@ -136,6 +142,11 @@ async function loadCourierMgmt7(){
     if($7('courierList')) $7('courierList').innerHTML=html;
   }catch(e){ if($7('courierMgmtList')) $7('courierMgmtList').textContent=e.message; }
 }
+window.saveProfileBranch7=async id=>{ try{
+  const v=$7('pb'+id).value;
+  await api(`/api/courier-profiles/${id}`,{method:'PUT',body:JSON.stringify({branch_ids:v?[Number(v)]:[]})});
+  loadCourierMgmt7(); toast('حُفظ فرع المندوب');
+}catch(e){ alert(e.message); } };
 window.toggleProfile7=async(id,active)=>{ try{
   await api(`/api/courier-profiles/${id}`,{method:'PUT',body:JSON.stringify({active:!!active})});
   loadCourierMgmt7();
@@ -246,7 +257,7 @@ function bindCourierOps(){
     nc.onclick=async()=>{ try{
       await api('/api/couriers',{method:'POST',body:JSON.stringify({name:$7('nc2Name').value,
         email:$7('nc2Email').value,phone:$7('nc2Phone').value||null,password:$7('nc2Pass').value,
-        branch_ids:me.branches.map(b=>b.id),courier_zone:$7('nc2Zone')?.value||null,
+        branch_ids:[...document.querySelectorAll('.nc2-branch:checked')].map(x=>Number(x.value)),courier_zone:$7('nc2Zone')?.value||null,
         courier_max_active:Number($7('nc2Max')?.value||3),courier_status:$7('nc2Status')?.value||'available'})});
       $7('nc2Pass').value=''; loadCourierMgmt7(); toast('أُنشئ حساب المندوب');
     }catch(e){ alert(e.message); } };

@@ -145,3 +145,20 @@ test('frontend assets: delivery cashier dropdown + courier push handlers',()=>{
   assert.match(cjs,/pushManager\.subscribe/); assert.match(cjs,/Notification\.requestPermission/);
   assert.match(cjs,/vibrate/);
 });
+
+test('day-1 guard: courier account requires explicit branch, UI never assigns all branches',async()=>{
+  const {db,owner,branches}=await fixture();
+  await assert.rejects(()=>ops.createCourier(db,owner,{name:'بلا فرع',email:'nobranch@test.local',
+    password:'courier-pass-123',branch_ids:[]}),/اختر فرع المندوب/);
+  const c=await ops.createCourier(db,owner,{name:'فرع واحد',email:'onebranch@test.local',
+    password:'courier-pass-123',branch_ids:[branches[0].id]});
+  const user=(await login(db,'onebranch@test.local','courier-pass-123')).user;
+  assert.deepEqual(user.branches.map(b=>b.id),[branches[0].id]);
+  const pub=path.join(__dirname,'..','public');
+  for(const f of ['app2.js','app5.js','app7.js']){
+    const s=fs.readFileSync(path.join(pub,f),'utf8');
+    assert.doesNotMatch(s,/branch_ids:me\.branches\.map/,f+' must not assign every branch');
+  }
+  assert.match(fs.readFileSync(path.join(pub,'app7.js'),'utf8'),/saveProfileBranch7/);
+  await db.close();
+});

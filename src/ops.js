@@ -309,11 +309,14 @@ async function createCourier(db,user,{name,email,password,phone=null,branch_ids=
   if (!delivery.COURIER_STATUS[courier_status]) throw err('حالة المندوب: متاح أو مشغول أو غير متاح');
   const maxActive=Number(courier_max_active);
   if (!Number.isInteger(maxActive)||maxActive<1||maxActive>50) throw err('حد الطلبات المتزامنة بين 1 و50');
+  const branchIds=[...new Set((branch_ids||[]).map(Number).filter(Boolean))];
+  if (!branchIds.length) throw err('اختر فرع المندوب قبل إنشاء حسابه حتى لا يظهر في فروع أخرى');
+  for (const b of branchIds) await assertBranchAccess(db,user,b);
   const id=Number((await db.prepare(`INSERT INTO users(org_id,email,name,role,password_hash,created_at,phone,active,courier_status,courier_max_active,courier_zone)
     VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
     .run(user.org_id,String(email).trim().toLowerCase(),String(name).trim(),'courier',hashPassword(password),now(),phone,1,courier_status,maxActive,courier_zone||null)).lastInsertRowid);
-  for (const b of branch_ids) { await assertBranchAccess(db,user,b);
-    await db.prepare('INSERT INTO user_branches(user_id,branch_id) VALUES(?,?) ON CONFLICT DO NOTHING').run(id,Number(b)); }
+  for (const b of branchIds)
+    await db.prepare('INSERT INTO user_branches(user_id,branch_id) VALUES(?,?) ON CONFLICT DO NOTHING').run(id,b);
   await audit(db,{orgId:user.org_id,userId:user.id,action:'courier.create',entity:`user:${id}`,details:{name,email}});
   return { id,name,email:String(email).trim().toLowerCase(),role:'courier',phone,active:true,courier_status,courier_max_active:maxActive,courier_zone:courier_zone||null };
 }
