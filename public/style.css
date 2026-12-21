@@ -115,3 +115,7 @@ th.sticky-col,td.sticky-col{position:sticky;inset-inline-start:0;z-index:2;backg
 html[data-theme="light"] th.sticky-col,html[data-theme="light"] td.sticky-col{background:#fff}
 .smart-close{align-items:center;margin:8px 0}
 @media(min-width:1024px){.pos-sticky{bottom:14px}#toastBox{bottom:24px}}
+
+/* Durat Alenab logo (admin + cashier) */
+header .brand-logo{width:92px;height:auto;background:#fff;border-radius:16px;padding:5px;box-shadow:0 4px 16px rgba(0,0,0,.18)}
+.pos-title{display:flex;align-items:center;gap:10px}.pos-logo{width:44px;height:auto;background:#fff;border-radius:10px;padding:3px;flex:none}

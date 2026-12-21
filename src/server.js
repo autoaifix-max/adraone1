@@ -28,7 +28,7 @@ const launch = require('./launch');
 const { toCsv, toXlsx, toCsvRows, toXlsxRows } = require('./exporter');
 const { backupDb, verifyBackup, POSTGRES_BACKUP_MSG } = require('./backup');
 const { createLoginLimiter } = require('./ratelimit');
-const { storeIconPng, storeSplashPng, ICON_SIZES, SPLASH_SIZES } = require('./store-icons');
+const { storeIconPng, storeSplashPng, logoJpeg, ICON_SIZES, SPLASH_SIZES } = require('./store-icons');
 
 const PUB = path.join(__dirname, '..', 'public');
 const MIME = { '.html':'text/html; charset=utf-8', '.js':'text/javascript', '.css':'text/css',
@@ -85,6 +85,9 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
       const iconM = url.pathname.match(/^\/api\/store\/icon\/(\d+)(?:-(maskable))?\.png$/);
       if (iconM && req.method === 'GET' && ICON_SIZES.includes(Number(iconM[1])))
         return send(res, 200, storeIconPng(Number(iconM[1]), !!iconM[2]), 'image/png',
+          { 'Cache-Control': 'public, max-age=31536000, immutable' }, env);
+      if (url.pathname === '/api/brand/logo.jpg' && req.method === 'GET')
+        return send(res, 200, logoJpeg(), 'image/jpeg',
           { 'Cache-Control': 'public, max-age=31536000, immutable' }, env);
       const splashM = url.pathname.match(/^\/api\/store\/splash\/(\d+)x(\d+)\.png$/);
       if (splashM && req.method === 'GET'

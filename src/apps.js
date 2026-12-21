@@ -69,7 +69,8 @@ function receiptOf(sale, settings={}) {
   const html = `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">`
     + `<title>إيصال ${esc(sale.code)}</title><style>@page{size:${paper};margin:6mm}body{font-family:system-ui,Tahoma,sans-serif;margin:12px;color:#111;max-width:${paper==='A4'?'720px':'320px'}}`
     + `table{width:100%;border-collapse:collapse}td,th{border-bottom:1px dashed #bbb;padding:6px;text-align:right}@media print{button{display:none}}</style></head><body>`
-    + `<h3>${esc(business)}</h3><p>إيصال كاشير أدرى ${esc(sale.code)}<br>الفرع: ${esc(sale.branch)} · ${esc(sale.sale_date)}<br>الكاشير: ${esc(sale.cashier_name||'')}</p>`
+    + (business.includes('درة العنب') ? `<img src="https://adraone.vercel.app/api/brand/logo.jpg" alt="شعار درة العنب" style="display:block;width:110px;height:auto;margin:0 auto 4px">` : '')
+    + `<h3 style="text-align:center">${esc(business)}</h3><p>إيصال كاشير أدرى ${esc(sale.code)}<br>الفرع: ${esc(sale.branch)} · ${esc(sale.sale_date)}<br>الكاشير: ${esc(sale.cashier_name||'')}</p>`
     + `<table><tr><th>الصنف</th><th>الكمية</th><th>السعر</th><th>المجموع</th></tr>${rows}</table>`
     + `<p><b>الإجمالي: ${sale.total_sar} ر.س</b><br>الدفع: ${esc(sale.payment_method_ar)} (تسجيل فقط)`
     + (sale.tendered_sar!==null && sale.tendered_sar!==undefined ? `<br>المستلم: ${sale.tendered_sar} · الباقي: ${sale.change_sar} ر.س` : '')

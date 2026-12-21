@@ -283,6 +283,7 @@ async function loadSlots(){
 }
 async function load(){
   catalog=await api('/api/store/catalog'+(STORE_SLUG?'?restaurant='+STORE_SLUG:''));
+  if(catalog.restaurant?.slug && catalog.restaurant.slug!=='durat-alenab'){ const bl=$('brandLogo'); if(bl) bl.hidden=true; }
   if(catalog.restaurant?.name){ document.title='متجر '+catalog.restaurant.name;
     $('storeTitle').textContent=catalog.restaurant.name; }
   $('storeNote').textContent='الأسعار المعروضة من قائمة المطعم المعتمدة؛ اضغط «إضافة للسلة» ثم عدّل الكمية.';

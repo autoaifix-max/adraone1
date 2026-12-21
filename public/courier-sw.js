@@ -1,8 +1,8 @@
 /* Courier app service worker: app shell offline, API never cached here
  * (last today payload + action queue live in localStorage in courier.js). */
-const C='adra-courier-v1';
+const C='adra-courier-v2';
 const ASSETS=['courier.html','courier.css','courier.js','courier-manifest.webmanifest',
-  'courier-icon.svg','vendor/leaflet/leaflet.css','vendor/leaflet/leaflet.js'];
+  '/api/brand/logo.jpg','/api/store/icon/192.png','vendor/leaflet/leaflet.css','vendor/leaflet/leaflet.js'];
 self.addEventListener('install',e=>{ self.skipWaiting();
   e.waitUntil(caches.open(C).then(c=>c.addAll(ASSETS)).catch(()=>{})); });
 self.addEventListener('activate',e=>e.waitUntil(

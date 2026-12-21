@@ -43,7 +43,11 @@ input[type=checkbox]{width:24px;height:24px;min-height:0;-webkit-appearance:auto
     18px calc(16px + env(safe-area-inset-left))}
 .hero-art{position:absolute;inset-inline-end:-40px;top:0;width:min(52vw,320px);opacity:.35;pointer-events:none}
 .hero-art svg{width:100%;height:auto;display:block}
-.hero-text{position:relative;max-width:980px;margin:auto;min-width:0}
+.hero-row{position:relative;max-width:980px;margin:auto;display:flex;gap:14px;align-items:center;min-width:0}
+.brand-logo{width:104px;height:auto;flex:none;background:#fff;border-radius:18px;padding:6px;box-shadow:0 6px 20px rgba(0,0,0,.25)}
+.brand-logo[hidden]{display:none}
+.hero-text{position:relative;flex:1 1 auto;min-width:0}
+@media (max-width:430px){.brand-logo{width:82px;border-radius:14px;padding:4px}.store-hero h1{font-size:27px}}
 .hero-kicker{margin:0;font-weight:800;color:#bbf7d0;font-size:13px}
 .store-hero h1{font-size:32px;margin:2px 0;line-height:1.2}
 .hero-sub{margin:0 0 10px;font-size:15px;color:#dcfce7;line-height:1.6}

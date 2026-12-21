@@ -3,10 +3,10 @@
  * so a new deploy is never masked by a stale store on iOS; cache-first
  * only for immutable icons. Install tolerates individual asset
  * failures instead of failing the whole worker on slow mobile data. */
-const C = 'adra-v13';
-const ASSETS = ['.', 'index.html', 'store.html', 'style.css', 'store.css?v=store3', 'ui.js', 'app.js', 'app2.js', 'app3.js',
-  'app4.js', 'app5.js', 'app6.js', 'app7.js', 'app8.js', 'app9.js', 'app10.js', 'landing.html', 'landing.js', 'customer.html', 'customer.js', 'store.js?v=store3', 'voice-parse.js', 'manifest.webmanifest', 'store-manifest.webmanifest',
-  'icon.svg', '/api/store/icon/180.png', '/api/store/icon/192.png', '/api/store/icon/512.png',
+const C = 'adra-v14';
+const ASSETS = ['.', 'index.html', 'store.html', 'style.css', 'store.css?v=store4', 'ui.js', 'app.js', 'app2.js', 'app3.js',
+  'app4.js', 'app5.js', 'app6.js', 'app7.js', 'app8.js', 'app9.js', 'app10.js', 'landing.html', 'landing.js', 'customer.html', 'customer.js', 'store.js?v=store4', 'voice-parse.js', 'manifest.webmanifest', 'store-manifest.webmanifest',
+  '/api/brand/logo.jpg', '/api/store/icon/180.png', '/api/store/icon/192.png', '/api/store/icon/512.png',
   'vendor/leaflet/leaflet.css', 'vendor/leaflet/leaflet.js'];
 self.addEventListener('install', e => {
   self.skipWaiting();
@@ -19,9 +19,9 @@ self.addEventListener('activate', e => e.waitUntil(
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET') return;
-  if (url.pathname.startsWith('/api/') && !url.pathname.startsWith('/api/store/icon/')) return;
+  if (url.pathname.startsWith('/api/') && !url.pathname.startsWith('/api/store/icon/') && url.pathname!=='/api/brand/logo.jpg') return;
   if (url.origin !== self.location.origin) return;
-  const immutable = url.pathname.startsWith('/api/store/icon/')
+  const immutable = url.pathname.startsWith('/api/store/icon/') || url.pathname==='/api/brand/logo.jpg'
     || /\.(png|svg|woff2?)$/.test(url.pathname);
   if (immutable) {
     e.respondWith(caches.match(e.request, { ignoreSearch: true }).then(hit =>

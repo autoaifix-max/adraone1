@@ -46,3 +46,7 @@ button:active{transform:scale(.99)}button:disabled{opacity:.55}
 .toast{position:fixed;inset-inline:14px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:50;background:#12332d;color:#fff;border-radius:14px;padding:14px 16px;font-weight:700;box-shadow:0 8px 24px rgba(0,0,0,.25)}
 @media(min-width:700px){.order .actions{grid-template-columns:repeat(4,1fr)}.perf-grid{grid-template-columns:repeat(4,1fr)}.modal{align-items:center}.modal-card{border-radius:20px}}
 @media(prefers-color-scheme:dark){:root{--bg:#0d1512;--card:#16211c;--ink:#eef6f2;--muted:#a7bab0;--line:#2a3a32}input,textarea,select,button,.modal-card{background:#16211c}.order .actions a,.perf{background:#101a15}}
+
+/* Durat Alenab logo */
+.brand-logo{width:48px;height:auto;background:#fff;border-radius:12px;padding:3px;flex:none}
+.login-logo{display:block;width:150px;height:auto;margin:4px auto 10px;background:#fff;border-radius:18px;padding:6px}
