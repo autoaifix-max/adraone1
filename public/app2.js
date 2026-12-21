@@ -78,6 +78,7 @@ $2('ordLoad').onclick=()=>{ loadCouriers().then(loadOrders); };
 window.ordTransition=async(id,status)=>{ try{
   const body={status};
   if(status==='out_for_delivery') body.courier_id=Number(($2('ordCourier'+id)||{}).value)||undefined;
+  if(status==='cancelled'){ body.note=prompt('سبب الرفض/الإلغاء'); if(!body.note) return; }
   if(status==='delivered'&&me.role==='courier') body.delivery_code=prompt('رمز تأكيد التسليم من العميل')||'';
   await api2(`/api/orders/${id}/transition`,{method:'POST',body:JSON.stringify(body)});
   loadOrders();

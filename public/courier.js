@@ -49,12 +49,13 @@ async function flushQueue(){
   setQueue(left);
   if(q.length&&!left.length) toast('زُومنت كل الإجراءات المحفوظة');
 }
-function beep(){ if(localStorage.getItem(LS.sound)!=='1')return;
+function beep(){ if(navigator.vibrate) navigator.vibrate([160,70,160]);
+  if(localStorage.getItem(LS.sound)!=='1')return;
   try{const ctx=new (window.AudioContext||window.webkitAudioContext)();
     const o=ctx.createOscillator(),g=ctx.createGain();o.frequency.value=880;
     o.connect(g);g.connect(ctx.destination);g.gain.value=.12;o.start();
     setTimeout(()=>{o.stop();ctx.close();},350);}catch(e){}
-  if(navigator.vibrate) navigator.vibrate([120,60,120]); }
+}
 
 function statusAr(s){return {new:'جديد',confirmed:'مؤكد',preparing:'قيد التجهيز',ready:'جاهز للاستلام من الفرع',
   out_for_delivery:'معي — خرجت للتوصيل',delivered:'تم التسليم',cancelled:'ملغي'}[s]||s;}
@@ -117,7 +118,7 @@ function render(){
     ?`تشارك موقعك الآن · آخر تحديث ${new Date(loc.updated_at).toLocaleTimeString('ar-SA')}`+
       `${loc.accuracy_m!=null?' · الدقة ±'+Math.round(loc.accuracy_m)+'م':''}${loc.stale?' · الموقع قديم':''}`
     :'لا تشارك موقعك الآن.';
-  renderQueue();
+  renderQueue(); renderPushState();
   if(map) drawMap();
 }
 async function refresh({silent=false}={}){
@@ -125,8 +126,14 @@ async function refresh({silent=false}={}){
     await flushQueue();
     const fresh=await api('/api/courier-app/today');
     const newIds=new Set(fresh.notifications.map(n=>n.id));
-    if(state && [...newIds].some(id=>!lastNotifIds.has(id)) &&
-       fresh.notifications.some(n=>!lastNotifIds.has(n.id)&&n.kind==='order_assigned')) beep();
+    const freshNotifs=fresh.notifications.filter(n=>!lastNotifIds.has(n.id));
+    if(state && freshNotifs.some(n=>['order_assigned','order_ready','order_late','push_test'].includes(n.kind))){
+      beep(); toast(freshNotifs[0].title);
+      if('Notification' in window&&Notification.permission==='granted'&&document.hidden)
+        navigator.serviceWorker?.ready.then(r=>r.showNotification(freshNotifs[0].title,
+          {body:freshNotifs[0].body||'',icon:'/api/store/icon/192.png',vibrate:[160,70,160],
+           tag:'adra-'+freshNotifs[0].kind,data:{url:'/courier'}})).catch(()=>{});
+    }
     lastNotifIds=newIds; state=fresh;
     localStorage.setItem(LS.today,JSON.stringify(fresh));
     $('offlineNote').hidden=true; render();
@@ -287,4 +294,47 @@ $('installBtn').onclick=async()=>{ if(!deferredInstall)return;
 if('serviceWorker' in navigator)
   navigator.serviceWorker.register('courier-sw.js',{scope:'courier'}).catch(()=>{});
 netBadge(); renderQueue(); refresh({silent:true});
-setInterval(()=>{ if(state&&navigator.onLine) refresh({silent:true}); },30000);
+setInterval(()=>{ if(state&&navigator.onLine) refresh({silent:true}); },15000);
+
+/* ---- Web Push: permission + subscription; polling/sound fallback ---- */
+function urlB64ToUint8(base64){
+  const pad='='.repeat((4-base64.length%4)%4);
+  const raw=atob((base64+pad).replace(/-/g,'+').replace(/_/g,'/'));
+  return Uint8Array.from(raw,c=>c.charCodeAt(0));
+}
+function renderPushState(){
+  const el=$('pushState'); if(!el) return;
+  const supported='serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window;
+  const subs=state?.push?.subscriptions||0;
+  el.textContent=!supported
+    ?'هذا المتصفح لا يدعم Web Push؛ البديل المفعّل: تحديث دوري كل 15 ثانية وصوت واهتزاز داخل التطبيق، وواتساب يدوي من الكاشير عند الحاجة.'
+    :Notification.permission==='denied'
+      ?'إشعارات الجوال محظورة من إعدادات المتصفح؛ اسمح بها لهذا الموقع، وحتى ذلك يعمل التحديث الدوري والصوت والاهتزاز داخل التطبيق.'
+      :subs?'إشعارات الجوال مفعّلة على هذا الجهاز/الحساب، مع تحديث دوري وصوت واهتزاز داخل التطبيق.'
+        :'فعّل إشعارات الجوال لتصلك طلبات الإسناد والتأخر عند إغلاق الصفحة إن دعمها جهازك.';
+  if($('pushTest')) $('pushTest').hidden=!subs;
+  if($('pushEnable')) $('pushEnable').textContent=subs?'🔔 الإشعارات مفعّلة':'🔔 تفعيل إشعارات الجوال';
+}
+async function enablePush(){
+  try{
+    if(!('serviceWorker' in navigator)||!('PushManager' in window)||!('Notification' in window)){
+      toast('المتصفح لا يدعم Web Push؛ يعمل التحديث الدوري والصوت والاهتزاز'); renderPushState(); return;
+    }
+    const perm=await Notification.requestPermission();
+    if(perm!=='granted'){ toast('لم يُسمح بالإشعارات'); renderPushState(); return; }
+    const reg=await navigator.serviceWorker.ready;
+    const cfg=await api('/api/courier-app/push/config');
+    let sub=await reg.pushManager.getSubscription();
+    if(!sub) sub=await reg.pushManager.subscribe({userVisibleOnly:true,
+      applicationServerKey:urlB64ToUint8(cfg.public_key)});
+    await api('/api/courier-app/push/subscribe',{method:'POST',body:JSON.stringify(sub.toJSON())});
+    localStorage.setItem(LS.sound,'1'); $('soundToggle').checked=true;
+    toast('فُعّلت إشعارات الجوال'); await refresh({silent:true});
+  }catch(e){ toast('تعذر تفعيل الإشعارات: '+e.message); renderPushState(); }
+}
+if($('pushEnable')) $('pushEnable').onclick=enablePush;
+if($('pushTest')) $('pushTest').onclick=async()=>{ try{
+  await api('/api/courier-app/push/test',{method:'POST',body:'{}'});
+  toast('أُرسل إشعار تجريبي'); refresh({silent:true});
+}catch(e){toast(e.message);} };
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden&&state) refresh({silent:true}); });

@@ -144,7 +144,10 @@ test('apps HTTP: home/pos/warehouse/factory routes + courier blocked',async()=>{
     r=await fetch(base+'/api/pos/sales',{method:'POST',headers:H,body:JSON.stringify({
       branch_id:branches[0].id,payment_method:'card',
       items:[{product_id:byName('كبة').id,qty:10}]})});
-    assert.equal(r.status,201); assert.equal((await r.json()).total_sar,20);
+    assert.equal(r.status,410,'delivery cashier only: walk-in sale blocked');
+    assert.match((await r.json()).error,/طلبات التوصيل فقط/);
+    r=await fetch(base+'/api/pos/sales',{headers:H});
+    assert.equal(r.status,200,'POS archive preserved');
     r=await fetch(base+'/api/warehouse',{headers:H}); assert.equal(r.status,200);
     assert.equal((await r.json()).branches.length,3);
     r=await fetch(base+'/api/factory-orders',{method:'POST',headers:H,body:JSON.stringify({

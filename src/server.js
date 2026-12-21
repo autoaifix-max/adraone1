@@ -20,6 +20,7 @@ const apps = require('./apps');
 const ai = require('./ai');
 const delivery = require('./delivery');
 const courierApp = require('./courier-app');
+const push = require('./push');
 const authority = require('./authority');
 const restaurant = require('./restaurant');
 const platform = require('./platform');
@@ -291,7 +292,7 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
       if (url.pathname.startsWith('/api/')) {
         const user = await authed(req); if (!user) return send(res, 401, { error: 'يلزم تسجيل الدخول' }, undefined, {}, env);
         // Courier isolation: own assigned orders only.
-        if (user.role === 'courier' && !['/api/me','/api/logout','/api/orders','/api/scan','/api/courier/board','/api/smart/route','/api/notifications','/api/courier/status','/api/courier/location','/api/couriers/performance','/api/courier-app/today','/api/courier-app/shift/start','/api/courier-app/shift/end','/api/courier-app/action'].includes(url.pathname)
+        if (user.role === 'courier' && !['/api/me','/api/logout','/api/orders','/api/scan','/api/courier/board','/api/smart/route','/api/notifications','/api/courier/status','/api/courier/location','/api/couriers/performance','/api/courier-app/today','/api/courier-app/shift/start','/api/courier-app/shift/end','/api/courier-app/action','/api/courier-app/push/config','/api/courier-app/push/subscribe','/api/courier-app/push/unsubscribe','/api/courier-app/push/test'].includes(url.pathname)
             && !/^\/api\/orders\/\d+\/(transition|fail-delivery|print)$/.test(url.pathname)
             && !/^\/api\/notifications\/\d+\/ack$/.test(url.pathname))
           return send(res, 403, { error: 'حساب المندوب يصل إلى طلباته المسندة فقط' }, undefined, {}, env);
@@ -467,6 +468,23 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
           return send(res, 200, await courierApp.endShift(db, user, await json(req)), undefined, {}, env);
         if (url.pathname === '/api/courier-app/action' && req.method === 'POST')
           return send(res, 200, await courierApp.action(db, user, await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/courier-app/push/config' && req.method === 'GET') {
+          if (user.role!=='courier') return send(res,403,{error:'إشعارات المندوب لحساب مندوب فقط'},undefined,{},env);
+          return send(res, 200, await push.pushConfig(db, user, env), undefined, {}, env);
+        }
+        if (url.pathname === '/api/courier-app/push/subscribe' && req.method === 'POST')
+          return send(res, 200, await push.subscribe(db, user, await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/courier-app/push/unsubscribe' && req.method === 'POST') {
+          const body=await json(req);
+          return send(res, 200, await push.unsubscribe(db, user, body.endpoint), undefined, {}, env);
+        }
+        if (url.pathname === '/api/courier-app/push/test' && req.method === 'POST') {
+          if (user.role!=='courier') return send(res,403,{error:'اختبار إشعارات المندوب لحساب مندوب فقط'},undefined,{},env);
+          await delivery.notify(db,{orgId:user.org_id,userId:user.id,kind:'push_test',
+            title:'إشعارات مناديب درة العنب تعمل',body:'هذا إشعار تجريبي من تطبيق المندوب',
+            dedupe:`push_test:${user.id}:${Date.now()}`});
+          return send(res,200,{ok:true,note:'أُنشئ إشعار داخلي وأُرسل Push للأجهزة المشتركة إن وجدت'},undefined,{},env);
+        }
         if (url.pathname === '/api/notifications' && req.method === 'GET') {
           const settings=await ops.getSettings(db,user.org_id);
           await delivery.checkLateOrders(db,user,{lateMinutes:Number(settings.order_late_minutes||60)});
@@ -502,7 +520,15 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
           return send(res, 200, await delivery.assignmentSuggestion(db,user,Number(assignM[1])), undefined, {}, env);
         if (assignM && assignM[2]==='assign' && req.method==='POST') {
           const body=await json(req);
-          return send(res, 200, await delivery.assignCourier(db,user,Number(assignM[1]),body.courier_profile_id?{courier_profile_id:body.courier_profile_id}:body.courier_id,{note:body.note||null}), undefined, {}, env);
+          const assigned=await delivery.assignCourier(db,user,Number(assignM[1]),body.courier_profile_id?{courier_profile_id:body.courier_profile_id}:body.courier_id,{note:body.note||null});
+          if(!assigned.duplicate&&ops.whatsappStatus(env).official_api_configured&&assigned.courier_phone)
+            assigned.courier_whatsapp_official=await ops.whatsappSend(db,{orgId:user.org_id,
+              phone:assigned.courier_phone,text:`طلب درة العنب ${assigned.order_code} أُسند إليك في تطبيق المناديب`},env)
+              .catch(e=>({sent:false,error:e.message}));
+          else if(!assigned.duplicate) assigned.courier_whatsapp_official={sent:false,
+            reason:'whatsapp_not_configured',manual_link:assigned.courier_whatsapp_link||null,
+            note:'واتساب الرسمي غير مفعّل؛ استخدم الرابط اليدوي أو إشعار تطبيق المندوب'};
+          return send(res, 200, assigned, undefined, {}, env);
         }
         if (assignM && assignM[2]==='fail-delivery' && req.method==='POST') {
           const body=await json(req);
@@ -817,12 +843,8 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
           return send(res, 200, await apps.listPosSales(db, user,
             { date: q.date || null, branch_id: q.branch_id ? Number(q.branch_id) : null }), undefined, {}, env);
         if (url.pathname === '/api/pos/sales' && req.method === 'POST') {
-          const sale = await apps.createPosSale(db, user, await json(req));
-          sale.inventory_deduction = await modern.deductForPos(db, sale.id, user.id)
-            .catch(e => ({ deducted:false, error:e.message }));
-          sale.customer_link = await modern.linkPosCustomer(db, sale.id)
-            .catch(e => ({ linked:false, error:e.message }));
-          return send(res, 201, sale, undefined, {}, env);
+          await json(req).catch(()=>({}));
+          return send(res, 410, { error:'الكاشير مخصص لطلبات التوصيل فقط: اقبل طلب المتجر أو أنشئ طلب توصيل يدوياً وأسنده لمندوب؛ بيع الاستلام الفوري موقوف والمبيعات السابقة محفوظة في الأرشيف والإغلاق' }, undefined, {}, env);
         }
         if (url.pathname === '/api/warehouse' && req.method === 'GET')
           return send(res, 200, await apps.warehouse(db, user, { date: q.date || null }), undefined, {}, env);

@@ -565,8 +565,13 @@ async function transitionOrder(db,user,id,{status,courier_id=null,delivery_code=
     if (o.courier_id!==user.id) throw err('هذا الطلب ليس مسنداً إليك','FORBIDDEN');
     if (!['out_for_delivery','delivered'].includes(status)) throw err('المندوب يؤكد الاستلام والتسليم فقط','FORBIDDEN');
   } else { assertCan(user,'orders.write'); await assertBranchAccess(db,user,o.branch_id); }
+  if (status===o.status && ['confirmed','preparing','ready','out_for_delivery','delivered'].includes(status))
+    return { ...(await getOrder(db,id)), duplicate:true,
+      note:'الطلب في هذه الحالة أصلاً ولم يُكرر الانتقال أو الإشعار' };
   if (!(ORDER_FLOW[o.status]||[]).includes(status))
     throw err(`لا يمكن نقل الطلب من «${ORDER_STATUS_AR[o.status]}» إلى «${ORDER_STATUS_AR[status]||status}»`);
+  if (status==='cancelled' && user.role!=='courier' && !String(note||'').trim())
+    throw err('سبب رفض/إلغاء الطلب مطلوب');
   let courierId=o.courier_id;
   if (status==='out_for_delivery' && !courier_id && !o.courier_id && !o.courier_profile_id && user.role!=='courier')
     throw err('أسند الطلب إلى مندوب قبل خروجه للتوصيل');
@@ -622,7 +627,18 @@ async function transitionOrder(db,user,id,{status,courier_id=null,delivery_code=
       kind:'order_'+status,title:`طلب ${o.code}: ${ORDER_STATUS_AR[status]}`,
       body:note||null,dedupeBase:`order_status:${id}:${status}:${Date.now()}`});
   await audit(db,{orgId:user.org_id,userId:user.id,action:'order.transition',entity:`order:${id}`,details:{code:o.code,from:o.status,to:status,courier_id:courierId}});
-  return getOrder(db,id);
+  const updated=await getOrder(db,id);
+  if (['confirmed','ready','out_for_delivery','delivered','cancelled'].includes(status)
+      && whatsappStatus().official_api_configured) {
+    updated.customer_whatsapp=await whatsappSend(db,{orgId:user.org_id,phone:o.customer_phone,
+      text:`طلب درة العنب ${o.code}: ${ORDER_STATUS_AR[status]}${status==='cancelled'&&note?' — '+note:''}`})
+      .catch(e=>({sent:false,error:e.message}));
+  } else if (['confirmed','ready','out_for_delivery','delivered','cancelled'].includes(status)) {
+    updated.customer_whatsapp={sent:false,reason:'whatsapp_not_configured',
+      manual_link:waLink(o.customer_phone,`طلب درة العنب ${o.code}: ${ORDER_STATUS_AR[status]}`),
+      note:'واتساب الرسمي غير مفعّل؛ الرابط اليدوي موسوم ولا يُرسل تلقائياً'};
+  }
+  return updated;
 }
 async function trackOrder(db,code,token) {
   const o=await db.prepare('SELECT id FROM orders WHERE code=? AND tracking_token=?').get(String(code||'').trim().toUpperCase(),String(token||''));

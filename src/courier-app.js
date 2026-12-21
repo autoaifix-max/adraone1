@@ -9,6 +9,7 @@ const { audit } = require('./audit');
 const delivery = require('./delivery');
 const ops = require('./ops');
 const mv = require('./movement');
+const push = require('./push');
 
 const err = (m, code='VALIDATION') => { const e=new Error(m); e.code=code; return e; };
 const ACTIVE = ['new','confirmed','preparing','ready','out_for_delivery'];
@@ -80,6 +81,7 @@ async function today(db,user,settings={}) {
   const profile = await me(db,user);
   const shift = await activeShift(db,user);
   const orders = await myOrders(db,user);
+  await delivery.checkLateOrders(db,user,{lateMinutes:Number(settings.order_late_minutes||60)}).catch(()=>({created:0}));
   const perf = await delivery.courierPerformance(db,user,{date:mv.today()});
   const notifs = await delivery.listNotifications(db,user,{status:'open'});
   let branchCfg={}; try{branchCfg=JSON.parse(settings.branch_settings_json||'{}');}catch(e){}
@@ -102,6 +104,7 @@ async function today(db,user,settings={}) {
     orders, route,
     performance: perf.rows[0]||null,
     notifications: notifs.rows, notifications_open: notifs.open_count,
+    push: await push.pushConfig(db,user).catch(()=>({enabled:false,subscriptions:0})),
     map:{ provider:'OpenStreetMap + Leaflet',
       tile_url:'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
       attribution:'© OpenStreetMap contributors' },

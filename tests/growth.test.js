@@ -146,7 +146,7 @@ test('6 loyalty + addresses + profile/reorder identity (phone+token, no password
     loyalty_redeem_points:8,items:[{product_id:byName('بوكس ورق عنب 40 حبة').id,qty:1}]});
   assert.equal(o2.discount_sar,8); assert.equal(o2.total_sar,32); assert.equal(o2.points_balance,0);
   // cancel refunds points
-  await ops.transitionOrder(db,mgrF,o2.id,{status:'cancelled'});
+  await ops.transitionOrder(db,mgrF,o2.id,{status:'cancelled',note:'إلغاء اختبار استرداد النقاط'});
   const p2=await growth.customerProfile(db,owner.org_id,'0500000007',o.tracking_token);
   assert.equal(p2.points_balance,8,'points refunded on cancel');
   await db.close();
