@@ -42,7 +42,7 @@ document.querySelectorAll('#tabs button').forEach(b=>b.addEventListener('click',
   document.querySelectorAll('#bottomNav button').forEach(x=>
     x.classList.toggle('active',x.dataset.nav===b.dataset.tab));
   if(b.dataset.tab==='home') loadHome();
-  if(b.dataset.tab==='pos'){ fillPosBranches(); renderPosProducts(); loadPosSales(); }
+  if(b.dataset.tab==='pos'){ fillPosBranches(); loadPosSales(); }
   if(b.dataset.tab==='couriers'){ loadCourierBoard(); loadCourierMgmt(); }
   if(b.dataset.tab==='warehouse') loadWarehouse();
   if(b.dataset.tab==='factory'){ fillFactory(); loadFactory(); }
@@ -90,97 +90,13 @@ async function loadHome(){
   }catch(e){ if($5('homeOut')) $5('homeOut').textContent=e.message; }
 }
 
-/* ---------- cashier ---------- */
-let posCart=new Map(persist.get('adra_pos_cart',[]).filter(([id,q])=>Number(id)&&Number(q)>0));
-const savePosCart=()=>persist.set('adra_pos_cart',[...posCart.entries()]);
+/* ---------- cashier: delivery orders only (app12) + previous sales archive ---------- */
 function fillPosBranches(){
   if(!me) return;
   const opts=me.branches.map(b=>`<option value="${b.id}">${esc(b.name_ar)}</option>`).join('');
   if($5('posBranch')&&!$5('posBranch').options.length) $5('posBranch').innerHTML=opts;
   if($5('facBranch')&&!$5('facBranch').options.length) $5('facBranch').innerHTML=opts;
 }
-function renderPosProducts(){
-  const q=($5('posSearch')?.value||'').trim();
-  const list=products.filter(p=>p.active&&(!q||p.name.includes(q)||(p.category||'').includes(q)));
-  $5('posProducts').innerHTML=list.map(p=>`<div class="pos-item">
-    <button type="button" class="pos-add" onclick="posAdd(${p.id})"><b>${esc(p.name)}</b>
-    <small>${esc(p.category)} · ${esc(p.unit)}${p.min_qty?' · حد أدنى '+p.min_qty:''}</small>
-    <span class="price">${p.reference_price===null?'السعر غير مؤكد':money(p.reference_price)+' ر.س'}</span>
-    <small>${posCart.get(p.id)?'في السلة: '+posCart.get(p.id):'اضغط للإضافة'}</small></button>
-    <span class="quick-qty">${[5,10,20].map(n=>`<button type="button" onclick="posAdd(${p.id},${n})">+${n}</button>`).join('')}
-    <input type="number" min="0" step="any" inputmode="decimal" placeholder="كمية" aria-label="كمية ${esc(p.name)}"
-      onchange="posSetQty(${p.id},this.value)"></span></div>`).join('')
-    ||'<p>لا أصناف مطابقة.</p>';
-  renderPosCart();
-}
-window.posAdd=(id,qty=1)=>{
-  const p=products.find(x=>x.id===id);
-  if(p.reference_price===null) return alert(`${p.name}: لا سعر مؤكد؛ أكّده من إدارة المنتجات أولاً`);
-  const min=p.min_qty??(/حد أدنى 5/.test(p.notes||'')?5:1);
-  posCart.set(id,Math.max(min,(posCart.get(id)||0)+qty));
-  savePosCart(); renderPosProducts();
-};
-window.posSetQty=(id,value)=>{
-  const p=products.find(x=>x.id===id);
-  if(p.reference_price===null) return alert(`${p.name}: لا سعر مؤكد؛ أكّده من إدارة المنتجات أولاً`);
-  const min=p.min_qty??(/حد أدنى 5/.test(p.notes||'')?5:1);
-  const qty=Number(value||0);
-  if(qty<=0) posCart.delete(id); else posCart.set(id,Math.max(min,qty));
-  savePosCart(); renderPosProducts();
-};
-window.posQty=(id,delta)=>{
-  const p=products.find(x=>x.id===id);
-  const min=p.min_qty??(/حد أدنى 5/.test(p.notes||'')?5:1);
-  const next=(posCart.get(id)||0)+delta;
-  if(next<min) posCart.delete(id); else posCart.set(id,next);
-  savePosCart(); renderPosProducts();
-};
-function posTotal(){
-  let total=0;
-  for(const [id,qty] of posCart){ const p=products.find(x=>x.id===id); total+=(p.reference_price||0)*qty; }
-  return Math.round(total*100)/100;
-}
-function renderPosCart(){
-  const rows=[...posCart.entries()].map(([id,qty])=>{
-    const p=products.find(x=>x.id===id);
-    return `<div class="line"><div><b>${esc(p.name)}</b><small>${money(p.reference_price)} ر.س × ${qty} ${esc(p.unit)} = ${money(p.reference_price*qty)} ر.س</small></div>
-      <span class="qty-ctl"><button type="button" onclick="posQty(${id},1)">+</button><b>${qty}</b>
-      <button type="button" onclick="posQty(${id},-1)">−</button></span></div>`;
-  }).join('');
-  $5('posCart').innerHTML=rows||'<p class="hint">السلة فارغة. اضغط صنفاً لإضافته.</p>';
-  $5('posTotal').textContent='الإجمالي: '+money(posTotal())+' ر.س';
-  const sticky=$5('posSticky');
-  if(sticky){ sticky.hidden=!posCart.size;
-    $5('posStickyTotal').textContent='الإجمالي: '+money(posTotal())+' ر.س · '+posCart.size+' صنف'; }
-  updatePosChange();
-}
-function updatePosChange(){
-  const tendered=Number($5('posTendered')?.value||0), total=posTotal();
-  $5('posChange').textContent=$5('posPay')?.value==='cash'&&tendered>0
-    ? (tendered>=total?`الباقي للعميل: ${money(tendered-total)} ر.س`:`المستلم أقل من الإجمالي بـ${money(total-tendered)} ر.س`) : '';
-}
-if($5('posSearch')) $5('posSearch').addEventListener('input',renderPosProducts);
-if($5('posStickySell')) $5('posStickySell').onclick=()=>$5('posSell').click();
-if($5('posTendered')) $5('posTendered').addEventListener('input',updatePosChange);
-if($5('posPay')) $5('posPay').addEventListener('change',updatePosChange);
-if($5('posSell')) $5('posSell').onclick=async()=>{ try{
-  if(!posCart.size) return alert('السلة فارغة');
-  const sale=await api('/api/pos/sales',{method:'POST',body:JSON.stringify({
-    branch_id:Number($5('posBranch').value),
-    items:[...posCart.entries()].map(([product_id,qty])=>({product_id,qty})),
-    payment_method:$5('posPay').value,
-    tendered_sar:$5('posTendered').value?Number($5('posTendered').value):null,
-    customer_name:$5('posCustomer').value||null})});
-  posCart.clear(); persist.clear('adra_pos_cart'); $5('posTendered').value=''; $5('posCustomer').value='';
-  renderPosProducts();
-  $5('posReceipt').innerHTML=`<div class="kpi"><b>تم البيع ${esc(sale.code)} — ${money(sale.total_sar)} ر.س</b>
-    ${esc(sale.branch)} · ${esc(sale.payment_method_ar)}${sale.change_sar!==null&&sale.change_sar!==undefined?' · الباقي '+money(sale.change_sar)+' ر.س':''}<br>
-    <span class="row wrap"><a href="data:text/html;charset=utf-8,${encodeURIComponent(sale.receipt.html)}" target="_blank" rel="noopener"><button type="button">طباعة الإيصال / PDF</button></a>
-    ${sale.receipt.whatsapp_link?`<a href="${sale.receipt.whatsapp_link}" target="_blank" rel="noopener"><button type="button">مشاركة واتساب</button></a>`:''}
-    <button type="button" id="posCopyReceipt">نسخ نص الإيصال</button></span></div>`;
-  $5('posCopyReceipt').onclick=()=>navigator.clipboard?.writeText(sale.receipt.text).then(()=>toast('نُسخ الإيصال'));
-  loadPosSales(); loadHome(); loadDay().catch(()=>{});
-}catch(e){ alert(e.message); } };
 async function loadPosSales(){ try{
   const d=await api('/api/pos/sales?date='+todayStr());
   $5('posList').innerHTML=`<p class="hint">اليوم: ${d.totals.count} عملية · ${money(d.totals.total_sar)} ر.س`

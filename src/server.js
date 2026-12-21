@@ -932,7 +932,7 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
             { date: q.date || null, branch_id: q.branch_id ? Number(q.branch_id) : null }), undefined, {}, env);
         if (url.pathname === '/api/pos/sales' && req.method === 'POST') {
           await json(req).catch(()=>({}));
-          return send(res, 410, { error:'الكاشير مخصص لطلبات التوصيل فقط: اقبل طلب المتجر أو أنشئ طلب توصيل يدوياً وأسنده لمندوب؛ بيع الاستلام الفوري موقوف والمبيعات السابقة محفوظة في الأرشيف والإغلاق' }, undefined, {}, env);
+          return send(res, 410, { error:'الكاشير مخصص لطلبات التوصيل فقط: اقبل طلب المتجر وأسنده لمندوب؛ بيع الاستلام الفوري موقوف والمبيعات السابقة محفوظة في الأرشيف والإغلاق' }, undefined, {}, env);
         }
         if (url.pathname === '/api/warehouse' && req.method === 'GET')
           return send(res, 200, await apps.warehouse(db, user, { date: q.date || null }), undefined, {}, env);

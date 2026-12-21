@@ -123,6 +123,11 @@ test('delivery cashier HTTP: pos sale blocked 410, archive kept, push routes cou
     assert.match((await r.json()).error,/طلبات التوصيل فقط/);
     r=await fetch(base+'/api/pos/sales',{headers:H});
     assert.equal(r.status,200,'previous POS archive still readable');
+    r=await fetch(base+'/api/orders',{method:'POST',headers:H,body:JSON.stringify({
+      branch_id:branches[0].id,customer_name:'طلب إدارة',customer_phone:'0500000009',
+      customer_address:'حي',fulfillment:'delivery',channel:'admin',
+      items:[{product_id:byName('كبة').id,qty:5}]})});
+    assert.equal(r.status,201,'shared order creation kept for admin orders section');
     const page=await (await fetch(base+'/')).text();
     assert.match(page,/كاشير التوصيل/); assert.match(page,/app12\.js/);
     assert.match(page,/قبول الطلب|طلبات التوصيل/);
@@ -138,6 +143,10 @@ test('frontend assets: delivery cashier dropdown + courier push handlers',()=>{
   const pub=path.join(__dirname,'..','public');
   const app12=fs.readFileSync(path.join(pub,'app12.js'),'utf8');
   assert.match(app12,/data-dc-courier/); assert.match(app12,/قبول وإسناد/);
+  assert.doesNotMatch(app12,/dcCreateManual|إنشاء طلب توصيل يدوي/,'no manual order creation in cashier');
+  const index=fs.readFileSync(path.join(pub,'index.html'),'utf8');
+  assert.doesNotMatch(index,/إنشاء طلب توصيل يدوي|id="posSell"|id="dcName"/,'manual order UI removed from cashier tab');
+  assert.match(index,/أرشيف مبيعات كاشير سابقة/,'previous sales archive kept');
   assert.match(app12,/رفض بسبب/); assert.match(app12,/assignment-suggestion/);
   const sw=fs.readFileSync(path.join(pub,'courier-sw.js'),'utf8');
   assert.match(sw,/addEventListener\('push'/); assert.match(sw,/notificationclick/);

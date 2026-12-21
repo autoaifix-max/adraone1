@@ -66,7 +66,7 @@ test('redesign: clean compact card, readable Arabic, 48px targets', () => {
 
 test('redesign: fresh assets reach the phone (cache v13)', () => {
   const sw = pub('sw.js');
-  assert.match(sw, /const C = 'adra-v18';/);
+  assert.match(sw, /const C = 'adra-v19';/);
   assert.ok(sw.includes("'store.css?v=store7'") && sw.includes("'store.js?v=store7'"));
   assert.match(sw, /cache: 'no-cache'/);
 });

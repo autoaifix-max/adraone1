@@ -60,11 +60,6 @@ function dcOrderCard(o){
    ${wa?`<a class="button" target="_blank" rel="noopener" href="${wa}">واتساب العميل (يدوي)</a>`:''}
    </div></article>`;
 }
-function dcRenderManualCouriers(){
-  const sel=$12('dcCourier'); if(!sel) return;
-  const prev=sel.value;
-  sel.innerHTML=dcCourierOptions(dcBranchId(),prev);
-}
 async function dcLoad(silent=false){
   if(!$12('dcOrders')) return;
   try{
@@ -100,7 +95,6 @@ async function dcLoad(silent=false){
         if(sel&&!sel.value&&s.suggested) sel.value=s.suggested.key;
       }).catch(()=>{});
     }
-    dcRenderManualCouriers();
     if(!silent) $12('dcOut').textContent='آخر تحديث: '+new Date().toLocaleTimeString('ar-SA')+' — '+rows.length+' طلباً';
   }catch(e){ if(!silent) $12('dcOut').textContent=e.message; }
 }
@@ -179,32 +173,6 @@ if($12('dcAlerts')) $12('dcAlerts').onclick=async()=>{
   const p=await Notification.requestPermission();
   alert(p==='granted'?'تنبيه الطلب الجديد مفعّل':'لم يُسمح بالإشعارات؛ الصوت والتحديث التلقائي يعملان داخل الصفحة');
 };
-/* طلب توصيل يدوي من سلة app5 */
-async function dcCreateManual(){
-  const branch=dcBranchId();
-  if(!branch) return alert('اختر الفرع');
-  const items=[...posCart.entries()].map(([product_id,qty])=>({product_id,qty}));
-  if(!items.length) return alert('اختر صنفاً واحداً على الأقل');
-  const name=$12('dcName').value.trim(),phone=$12('dcPhone').value.trim();
-  if(!name||!phone) return alert('اسم العميل وجواله مطلوبان لطلب التوصيل');
-  try{
-    const order=await api('/api/orders',{method:'POST',body:JSON.stringify({
-      branch_id:branch,customer_name:name,customer_phone:phone,
-      customer_neighborhood:$12('dcNeighborhood').value.trim(),
-      customer_address:$12('dcAddress').value.trim(),
-      note:$12('dcNote').value.trim()||null,
-      fulfillment:'delivery',channel:'admin',items})});
-    await api(`/api/orders/${order.id}/transition`,
-      {method:'POST',body:JSON.stringify({status:'confirmed'})});
-    let assigned=null;
-    if($12('dcCourier').value) assigned=await dcAssign(order.id,$12('dcCourier').value);
-    posCart.clear(); if(typeof renderPosCart==='function') renderPosCart();
-    $12('posReceipt').innerHTML=`<p class="status">أُنشئ وقُبل طلب التوصيل ${esc12(order.code)} — ${Number(order.total_sar)} ر.س${assigned?' وأُسند إلى '+esc12(assigned.courier_name):' — اختر مندوبه من القائمة أعلاه'}.</p>`;
-    await dcLoad(true);
-  }catch(e){ alert(e.message); }
-}
-if($12('posSell')) $12('posSell').onclick=dcCreateManual;
-if($12('posStickySell')) $12('posStickySell').onclick=dcCreateManual;
 /* فتح التبويب + تحديث دوري أثناء فتحه */
 document.addEventListener('click',e=>{
   if(e.target.closest('[data-tab="pos"]')) setTimeout(()=>dcLoad(),50);

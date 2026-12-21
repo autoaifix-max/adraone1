@@ -49,7 +49,7 @@ test('speed UI: lazy leaflet, day bottom-nav, sticky POS, quick qty, toasts, per
   assert.ok(!store.includes('vendor/leaflet'),'store must not preload leaflet');
   assert.ok(html.includes('data-nav="day"'),'bottom nav has اليوم');
   assert.ok(!html.includes('data-nav="settings"'),'bottom nav drops rare settings');
-  assert.ok(html.includes('id="posSticky"')&&html.includes('id="posStickySell"'),'sticky POS bar');
+  assert.ok(!html.includes('إنشاء طلب توصيل يدوي'),'manual delivery order removed from cashier');
   assert.ok(html.includes('id="closeZeroBtn"')&&html.includes('id="closeSuggestBtn"'),'smart closing buttons');
   const ui=pub('ui.js');
   assert.ok(ui.includes('window.toast')&&ui.includes('ensureLeaflet')&&ui.includes('window.persist'));
@@ -60,9 +60,7 @@ test('speed UI: lazy leaflet, day bottom-nav, sticky POS, quick qty, toasts, per
     'remaining column right after sticky product');
   assert.ok(app.includes('smartCloseFill'));
   const app5=pub('app5.js');
-  assert.ok(app5.includes('[5,10,20]'),'quick qty +5/+10/+20');
-  assert.ok(app5.includes('posSetQty'),'qty field on card');
-  assert.ok(app5.includes("persist.set('adra_pos_cart'")||app5.includes('adra_pos_cart'));
+  assert.ok(!app5.includes('posCart'),'cashier manual cart removed');
   assert.ok(app5.includes('adra_factory_qty'),'factory qty persistence');
   const storeJs=pub('store.js');
   assert.ok(storeJs.includes('adra_store_cart')&&storeJs.includes('adra_store_customer'));
