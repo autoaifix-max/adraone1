@@ -21,7 +21,7 @@
 <link rel="apple-touch-startup-image" media="(device-width:414px) and (device-height:896px) and (-webkit-device-pixel-ratio:2) and (orientation:portrait)" href="/api/store/splash/828x1792.png">
 <link rel="apple-touch-startup-image" media="(device-width:414px) and (device-height:736px) and (-webkit-device-pixel-ratio:3) and (orientation:portrait)" href="/api/store/splash/1242x2208.png">
 <link rel="apple-touch-startup-image" media="(device-width:375px) and (device-height:667px) and (-webkit-device-pixel-ratio:2) and (orientation:portrait)" href="/api/store/splash/750x1334.png">
-<link rel="stylesheet" href="store.css?v=store4"></head>
+<link rel="stylesheet" href="store.css?v=store5"></head>
 <body class="store-body">
 <a class="skip-link" href="#catalogSection">تخطَّ إلى المنتجات</a>
 <header class="store-hero">
@@ -44,6 +44,7 @@
       <a class="hero-btn primary" href="#catalogSection">اطلب الآن</a>
       <a class="hero-btn" href="#trackSection">تتبع طلبي</a>
       <button class="hero-btn" id="installBtn" type="button">📲 ثبّت المتجر على جوالك</button>
+      <button class="hero-btn" id="pushEnableBtn" type="button">🔔 تفعيل إشعارات الجوال</button>
       <a class="hero-btn" id="callBtn" hidden>📞 اتصال بالمتجر</a>
       <a class="hero-btn wa" id="waBtn" target="_blank" rel="noopener" hidden>واتساب المتجر</a>
     </div>
@@ -57,6 +58,7 @@
   </div>
 </div>
 <main class="store-main">
+<section class="incentive-strip" id="incentiveStrip" hidden aria-label="حوافز الطلب من المتجر"></section>
 <section class="card store-card" id="featuredSection" hidden>
   <div class="section-head"><h2>⭐ بوكسات العائلة والجمعات</h2><p class="hint">الأبرز للمناسبات — بالأسعار المعتمدة</p></div>
   <div id="featured" class="featured-grid"></div>
@@ -149,6 +151,10 @@
   <div class="section-head"><h2>تتبع طلبك</h2><p class="hint">تتحدث الحالة تلقائياً كل ٣٠ ثانية أثناء التتبع.</p></div>
   <div class="row wrap"><label>رقم الطلب<input id="trCode" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="next" dir="ltr" class="ltr-input" placeholder="AD-XXXXXX"></label>
   <label>رمز التتبع<input id="trToken" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" dir="ltr" class="ltr-input"></label><button id="trBtn" type="button">تتبع</button></div>
+  <div class="row wrap"><button type="button" id="pushEnableTrackBtn">🔔 تفعيل إشعارات الجوال لحالة طلبي</button>
+  <button type="button" id="pushDisableBtn" hidden>إيقاف إشعارات الجوال</button>
+  <button type="button" id="pushTestBtn" hidden>إشعار تجريبي</button></div>
+  <p id="pushState" class="hint" role="status">إشعارات المتجر لحالة طلبك فقط وبموافقتك؛ لا إشعارات تسويقية دون موافقة منفصلة. عند الضغط على الزر تظهر نافذة إذن المتصفح — لا تظهر إلا من ضغطتك، وبعض المتصفحات (خصوصاً آيفون) تشترط تثبيت المتجر على الشاشة الرئيسية أولاً.</p>
   <div id="trOut" aria-live="polite"></div><div id="trackMap" class="map-box" hidden></div>
   <p class="hint">عند خروج الطلب للتوصيل وتفعيل الإدارة، يظهر موقع المندوب هنا لطلبك فقط. © OpenStreetMap contributors.</p>
   <details class="optional-box" id="feedbackBox">
@@ -172,6 +178,10 @@
   <button id="stickyGo" type="button">إتمام الطلب ←</button>
 </div>
 
+<div class="incentive-card" id="incentiveCard" hidden role="complementary" aria-label="تشجيع الطلب من المتجر">
+  <button type="button" class="incentive-close" id="incentiveClose" aria-label="إغلاق بطاقة التشجيع">×</button>
+  <div id="incentiveCardBody"></div>
+</div>
 <nav id="storeBottomNav" class="bottom-nav" aria-label="تنقل المتجر السفلي">
   <button type="button" class="bottom-nav-item on" data-nav="products" data-target="catalogSection" aria-current="page">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5.5 9v11h13V9"/><path d="M9.5 20v-6h5v6"/></svg>
@@ -193,4 +203,4 @@
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.8a9 9 0 0 1-13.2 7.9L3 21l1.4-4.6A9 9 0 1 1 21 11.8Z"/><path d="M8.8 8.6c.3 3.4 3.2 6.3 6.6 6.6l1.2-1.7 2.6 1.2c-.4 1.6-1.5 2.3-3.1 2.1C11.4 16.2 7.8 12.6 7.2 7.9 7 6.3 7.7 5.2 9.3 4.8l1.2 2.6Z"/></svg>
     <span>واتساب</span></a>
 </nav>
-<script src="ui.js?v=store3"></script><script src="store.js?v=store4"></script></body></html>
+<script src="ui.js?v=store3"></script><script src="store.js?v=store5"></script></body></html>

@@ -26,6 +26,7 @@ const restaurant = require('./restaurant');
 const platform = require('./platform');
 const modern = require('./modern');
 const launch = require('./launch');
+const marketing = require('./marketing');
 const { toCsv, toXlsx, toCsvRows, toXlsxRows } = require('./exporter');
 const { backupDb, verifyBackup, POSTGRES_BACKUP_MSG } = require('./backup');
 const { createLoginLimiter } = require('./ratelimit');
@@ -163,6 +164,42 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
           return send(res, 201, r, undefined, {}, env);
         } catch (e) { limiter.recordFailure(key); throw e; }
       }
+      if (url.pathname === '/api/store/push/config' && req.method === 'GET') {
+        const oid = (await ops.orgBySlug(db, q.restaurant||null))?.id;
+        if (!oid) return send(res, 404, { error: 'متجر غير موجود' }, undefined, {}, env);
+        return send(res, 200, await push.storePushConfig(db, oid, env), undefined, {}, env);
+      }
+      if (['/api/store/push/subscribe','/api/store/push/unsubscribe','/api/store/push/test']
+          .includes(url.pathname) && req.method === 'POST') {
+        const key = `${clientIp(req, env)}|store-push`;
+        const gate = limiter.check(key);
+        if (!gate.allowed) return send(res, 429, { error: 'محاولات كثيرة؛ انتظر ثم حاول مجدداً' }, undefined, {}, env);
+        try {
+          const body = await json(req);
+          const oid = (await ops.orgBySlug(db, body.restaurant_slug||null))?.id;
+          if (!oid) return send(res, 404, { error: 'متجر غير موجود' }, undefined, {}, env);
+          const r = url.pathname.endsWith('/subscribe') ? await push.subscribeStore(db, oid, body)
+            : url.pathname.endsWith('/unsubscribe') ? await push.unsubscribeStore(db, oid, body)
+            : await push.testStorePush(db, oid, body, env);
+          limiter.recordSuccess(key);
+          return send(res, 200, r, undefined, {}, env);
+        } catch (e) { limiter.recordFailure(key); throw e; }
+      }
+      if (url.pathname === '/api/store/incentives' && req.method === 'GET') {
+        const oid = (await ops.orgBySlug(db, q.restaurant||null))?.id;
+        if (!oid) return send(res, 404, { error: 'متجر غير موجود' }, undefined, {}, env);
+        return send(res, 200, await marketing.storeIncentives(db, oid, await ops.getSettings(db, oid)), undefined, {}, env);
+      }
+      if (url.pathname === '/api/store/incentive-events' && req.method === 'POST') {
+        const key = `${clientIp(req, env)}|incentive-event`;
+        const gate = limiter.check(key);
+        if (!gate.allowed) return send(res, 429, { error: 'أحداث كثيرة' }, undefined, {}, env);
+        const body = await json(req);
+        const oid = (await ops.orgBySlug(db, body.restaurant_slug||null))?.id;
+        if (!oid) return send(res, 404, { error: 'متجر غير موجود' }, undefined, {}, env);
+        limiter.recordSuccess(key);
+        return send(res, 201, await marketing.recordIncentiveEvent(db, oid, body), undefined, {}, env);
+      }
       const trackM = url.pathname.match(/^\/api\/store\/orders\/([A-Za-z0-9-]+)$/);
       if (trackM && req.method === 'GET')
         return send(res, 200, await ops.trackOrder(db, trackM[1], q.token), undefined, {}, env);
@@ -287,7 +324,10 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
       if (url.pathname === '/api/whatsapp/webhook' && req.method === 'POST') {
         if (!env.WHATSAPP_VERIFY_TOKEN) return send(res, 501,
           { error: 'واتساب الرسمي غير مفعّل بعد؛ روابط wa.me تعمل دون ربط' }, undefined, {}, env);
-        return send(res, 200, await modern.whatsappWebhook(db, await json(req), { env }), undefined, {}, env);
+        const waBody = await json(req);
+        const waResult = await modern.whatsappWebhook(db, waBody, { env });
+        waResult.marketing_optouts = await marketing.handleInboundOptouts(db, waBody).catch(()=>({recorded:0}));
+        return send(res, 200, waResult, undefined, {}, env);
       }
       if (url.pathname.startsWith('/api/')) {
         const user = await authed(req); if (!user) return send(res, 401, { error: 'يلزم تسجيل الدخول' }, undefined, {}, env);
@@ -783,6 +823,54 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
           return send(res, 200, await launch.backupExternalRun(db, user, { env }), undefined, {}, env);
         if (url.pathname === '/api/launch/morning' && req.method === 'GET')
           return send(res, 200, await launch.morningLaunch(db, user, { date:q.date||null }), undefined, {}, env);
+
+
+        /* ---- electronic marketing: campaigns / automations / suggestions ---- */
+        if (url.pathname === '/api/marketing/overview' && req.method === 'GET')
+          return send(res, 200, await marketing.overview(db, user, await ops.getSettings(db, user.org_id), env), undefined, {}, env);
+        if (url.pathname === '/api/marketing/audience/preview' && req.method === 'POST')
+          return send(res, 200, await marketing.audiencePreview(db, user, await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/marketing/campaigns' && req.method === 'GET')
+          return send(res, 200, await marketing.listCampaigns(db, user, await ops.getSettings(db, user.org_id)), undefined, {}, env);
+        if (url.pathname === '/api/marketing/campaigns' && req.method === 'POST')
+          return send(res, 201, await marketing.createCampaign(db, user, await json(req), await ops.getSettings(db, user.org_id)), undefined, {}, env);
+        const campM = url.pathname.match(/^\/api\/marketing\/campaigns\/(\d+)\/(approve|pause|resume|complete|cancel|dispatch|spend|results)$/);
+        if (campM && req.method === 'GET' && campM[2] === 'results')
+          return send(res, 200, await marketing.campaignResults(db, user, Number(campM[1]), await ops.getSettings(db, user.org_id)), undefined, {}, env);
+        if (campM && req.method === 'POST') {
+          const body = await json(req); const settings = await ops.getSettings(db, user.org_id);
+          if (campM[2] === 'dispatch')
+            return send(res, 200, await marketing.dispatchCampaign(db, user, Number(campM[1]), body,
+              { settings, env, whatsappSend: ops.whatsappSend, whatsappStatus: ops.whatsappStatus }), undefined, {}, env);
+          if (campM[2] === 'spend')
+            return send(res, 200, await marketing.recordCampaignSpend(db, user, Number(campM[1]), body, settings), undefined, {}, env);
+          return send(res, 200, await marketing.campaignAction(db, user, Number(campM[1]), campM[2], body, settings), undefined, {}, env);
+        }
+        if (url.pathname === '/api/marketing/automations' && req.method === 'GET')
+          return send(res, 200, await marketing.listAutomations(db, user, await ops.getSettings(db, user.org_id)), undefined, {}, env);
+        if (url.pathname === '/api/marketing/automations' && req.method === 'POST')
+          return send(res, 201, await marketing.createAutomation(db, user, await json(req), await ops.getSettings(db, user.org_id)), undefined, {}, env);
+        if (url.pathname === '/api/marketing/automations/run' && req.method === 'POST')
+          return send(res, 200, await marketing.runAutomations(db, user, await json(req),
+            { settings: await ops.getSettings(db, user.org_id), env,
+              whatsappSend: ops.whatsappSend, whatsappStatus: ops.whatsappStatus }), undefined, {}, env);
+        const autoM = url.pathname.match(/^\/api\/marketing\/automations\/(\d+)\/(approve|pause)$/);
+        if (autoM && req.method === 'POST')
+          return send(res, 200, await marketing.automationAction(db, user, Number(autoM[1]), autoM[2],
+            await ops.getSettings(db, user.org_id)), undefined, {}, env);
+        if (url.pathname === '/api/marketing/suggestions' && req.method === 'GET')
+          return send(res, 200, await marketing.suggestions(db, user, await ops.getSettings(db, user.org_id)), undefined, {}, env);
+        if (url.pathname === '/api/marketing/suggestions/approve' && req.method === 'POST') {
+          const body = await json(req);
+          return send(res, 201, await marketing.approveSuggestion(db, user, body.key,
+            await ops.getSettings(db, user.org_id)), undefined, {}, env);
+        }
+        if (url.pathname === '/api/marketing/optouts' && req.method === 'GET')
+          return send(res, 200, await marketing.listOptouts(db, user), undefined, {}, env);
+        if (url.pathname === '/api/marketing/optouts' && req.method === 'POST')
+          return send(res, 201, await marketing.recordOptout(db, user, await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/marketing/customer-occasion' && req.method === 'POST')
+          return send(res, 200, await marketing.setCustomerOccasion(db, user, await json(req)), undefined, {}, env);
 
         /* ---- smart decision layer: proposals execute only after owner approval ---- */
         if (url.pathname === '/api/smart/overview') return send(res, 200, await smart.overview(db, user), undefined, {}, env);

@@ -2,7 +2,9 @@
 /** Web Push (RFC 8291/8292) without external dependencies.
  * VAPID keys: env VAPID_PUBLIC_KEY/VAPID_PRIVATE_KEY win; otherwise a
  * per-org pair is generated once and kept in push_vapid_keys (private key
- * is never returned by any API). Subscriptions are per courier user. */
+ * is never returned by any API). Subscriptions are per courier user, plus
+ * store-customer subscriptions tied to an order proof (status only;
+ * marketing consent is separate and defaults off). */
 const crypto = require('node:crypto');
 const { now } = require('./db');
 const { audit } = require('./audit');
@@ -118,5 +120,87 @@ async function sendToUser(db,{orgId,userId,title,body=null,url='/courier',kind='
   }
   return {sent,failed,removed,subscriptions:subs.length};
 }
+
+/* ---------- store customer push: order-status only, proof-bound ---------- */
+const normalizePhone=p=>{let d=String(p||'').replace(/\D/g,'');
+  if(d.startsWith('966'))return d; if(d.startsWith('0'))return '966'+d.slice(1); return d;};
+async function storePushConfig(db,orgId,env=process.env){
+  const k=await vapidKeys(db,orgId,env);
+  return {enabled:true,public_key:k.public_key,scope:'order_status_only',
+    note:'إشعارات المتجر لحالة طلبك فقط وبموافقتك عند الضغط على زر التفعيل؛ لا إشعارات تسويقية دون موافقة منفصلة. نافذة إذن النظام لا تظهر إلا من ضغطة المستخدم، وبعض المتصفحات (خصوصاً آيفون) تشترط تثبيت المتجر PWA على الشاشة الرئيسية أولاً.'};
+}
+async function provenOrder(db,orgId,{phone,order_code,tracking_token}={}){
+  const code=String(order_code||'').trim().toUpperCase();
+  const token=String(tracking_token||'').trim();
+  if(!code||!token) throw err('فعّل الإشعارات برقم طلبك ورمز تتبعه حتى تصلك حالة طلبك أنت فقط');
+  const o=await db.prepare('SELECT * FROM orders WHERE org_id=? AND code=? AND tracking_token=?')
+    .get(orgId,code,token);
+  if(!o) throw err('طلب غير موجود أو رمز تتبع غير صحيح','NOT_FOUND');
+  if(phone&&normalizePhone(phone)!==normalizePhone(o.customer_phone))
+    throw err('رقم الجوال لا يطابق رقم الطلب','FORBIDDEN');
+  return o;
+}
+async function subscribeStore(db,orgId,p={}){
+  const o=await provenOrder(db,orgId,p);
+  const v=validateSubscription(p.subscription||p);
+  await vapidKeys(db,orgId);
+  await db.prepare(`INSERT INTO store_push_subscriptions(org_id,phone,order_code,endpoint,p256dh,auth,
+    consent_order_status,consent_marketing,created_at,updated_at) VALUES(?,?,?,?,?,?,1,?,?,?)
+    ON CONFLICT(endpoint) DO UPDATE SET org_id=excluded.org_id,phone=excluded.phone,
+    order_code=excluded.order_code,p256dh=excluded.p256dh,auth=excluded.auth,
+    consent_order_status=1,consent_marketing=excluded.consent_marketing,updated_at=excluded.updated_at`)
+    .run(orgId,normalizePhone(o.customer_phone),o.code,v.endpoint,v.p256dh,v.auth,
+      p.consent_marketing?1:0,now(),now());
+  return {ok:true,subscribed:true,scope:'order_status_only',
+    consent_marketing:!!p.consent_marketing,order_code:o.code};
+}
+async function unsubscribeStore(db,orgId,p={}){
+  const o=await provenOrder(db,orgId,p);
+  const r=await db.prepare('DELETE FROM store_push_subscriptions WHERE org_id=? AND phone=? AND endpoint=?')
+    .run(orgId,normalizePhone(o.customer_phone),String(p.endpoint||''));
+  return {ok:true,removed:Number(r.changes)>0};
+}
+async function sendToSubscriptions(db,{orgId,subs,title,body=null,url='/store',kind='notification',table},env=process.env,fetchImpl=fetch){
+  if(!subs.length) return {sent:0,failed:0,removed:0,subscriptions:0};
+  const keys=await vapidKeys(db,orgId,env);
+  const payload=JSON.stringify({title,body:body||'',url,kind,at:now()});
+  let sent=0,removed=0,failed=0;
+  for(const sub of subs){
+    try{
+      const r=await fetchImpl(sub.endpoint,{method:'POST',headers:{
+        Authorization:`vapid t=${vapidJwt(sub.endpoint,keys,env)}, k=${keys.public_key}`,
+        TTL:'3600',Urgency:'high','Content-Encoding':'aes128gcm',
+        'Content-Type':'application/octet-stream'},body:encryptPayload(sub,payload)});
+      if(r.status===404||r.status===410){
+        await db.prepare(`DELETE FROM ${table} WHERE id=?`).run(sub.id); removed++;
+      } else if(r.ok||r.status===201||r.status===202) sent++;
+      else failed++;
+    }catch(e){ failed++; }
+  }
+  return {sent,failed,removed,subscriptions:subs.length};
+}
+const ORDER_STATUS_PUSH={confirmed:'تأكد طلبك',preparing:'طلبك قيد التجهيز',ready:'طلبك جاهز',
+  out_for_delivery:'طلبك مع المندوب',delivered:'تم تسليم طلبك — بالعافية',cancelled:'أُلغي طلبك'};
+async function sendStoreOrderStatus(db,order,env=process.env,fetchImpl=fetch){
+  if(!order||!ORDER_STATUS_PUSH[order.status]) return {sent:0,subscriptions:0,skipped:'status_not_notified'};
+  const subs=await db.prepare(
+    `SELECT * FROM store_push_subscriptions WHERE org_id=? AND phone=? AND consent_order_status=1`)
+    .all(order.org_id,normalizePhone(order.customer_phone));
+  return sendToSubscriptions(db,{orgId:order.org_id,subs,table:'store_push_subscriptions',
+    title:`درة العنب — ${ORDER_STATUS_PUSH[order.status]}`,
+    body:`طلبك ${order.code}: ${ORDER_STATUS_PUSH[order.status]}`,
+    url:`/store?code=${encodeURIComponent(order.code)}`,kind:'order_status'},env,fetchImpl);
+}
+async function testStorePush(db,orgId,p={},env=process.env,fetchImpl=fetch){
+  const o=await provenOrder(db,orgId,p);
+  const subs=await db.prepare(
+    'SELECT * FROM store_push_subscriptions WHERE org_id=? AND phone=? AND consent_order_status=1')
+    .all(orgId,normalizePhone(o.customer_phone));
+  if(!subs.length) throw err('لا اشتراك إشعارات لهذا الجهاز بعد؛ اضغط تفعيل إشعارات الجوال ووافق على إذن المتصفح');
+  return sendToSubscriptions(db,{orgId,subs,table:'store_push_subscriptions',
+    title:'إشعارات متجر درة العنب تعمل',body:'ستصلك حالة طلبك فقط على هذا الجهاز.',
+    url:'/store',kind:'push_test'},env,fetchImpl);
+}
+
 module.exports={generateVapidKeys,vapidKeys,pushConfig,validateSubscription,subscribe,unsubscribe,
-  vapidJwt,encryptPayload,sendToUser};
+  vapidJwt,encryptPayload,sendToUser,storePushConfig,subscribeStore,unsubscribeStore,sendStoreOrderStatus,testStorePush,normalizePhone};

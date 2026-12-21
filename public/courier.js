@@ -307,21 +307,24 @@ function renderPushState(){
   const supported='serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window;
   const subs=state?.push?.subscriptions||0;
   el.textContent=!supported
-    ?'هذا المتصفح لا يدعم Web Push؛ البديل المفعّل: تحديث دوري كل 15 ثانية وصوت واهتزاز داخل التطبيق، وواتساب يدوي من الكاشير عند الحاجة.'
+    ?'هذا المتصفح لا يدعم Web Push؛ البديل المفعّل: تحديث دوري كل 15 ثانية وصوت واهتزاز داخل التطبيق، وواتساب يدوي من الكاشير عند الحاجة. على آيفون ثبّت التطبيق على الشاشة الرئيسية وافتحه من الأيقونة ثم فعّل الإشعارات.'
     :Notification.permission==='denied'
-      ?'إشعارات الجوال محظورة من إعدادات المتصفح؛ اسمح بها لهذا الموقع، وحتى ذلك يعمل التحديث الدوري والصوت والاهتزاز داخل التطبيق.'
+      ?'إشعارات الجوال مرفوضة/محظورة لهذا الموقع. لفتحها: أيقونة القفل أو إعدادات الموقع بجانب العنوان ← الإشعارات ← سماح، ثم حدّث الصفحة واضغط زر التفعيل. على آيفون: ثبّت التطبيق على الشاشة الرئيسية ثم الإعدادات ← الإشعارات ← مناديب درة العنب ← سماح. حتى ذلك يعمل التحديث الدوري والصوت والاهتزاز.'
       :subs?'إشعارات الجوال مفعّلة على هذا الجهاز/الحساب، مع تحديث دوري وصوت واهتزاز داخل التطبيق.'
-        :'فعّل إشعارات الجوال لتصلك طلبات الإسناد والتأخر عند إغلاق الصفحة إن دعمها جهازك.';
+        :'اضغط «🔔 تفعيل إشعارات الجوال» فتظهر نافذة إذن المتصفح للقبول؛ لا تظهر إلا من ضغطتك. إشعاراتك للإسناد والجاهزية والتأخر فقط.';
   if($('pushTest')) $('pushTest').hidden=!subs;
+  if($('pushDisable')) $('pushDisable').hidden=!subs;
   if($('pushEnable')) $('pushEnable').textContent=subs?'🔔 الإشعارات مفعّلة':'🔔 تفعيل إشعارات الجوال';
 }
 async function enablePush(){
+  /* Permission window first, synchronously from the courier's tap. */
+  if(!('serviceWorker' in navigator)||!('PushManager' in window)||!('Notification' in window)){
+    toast('المتصفح لا يدعم Web Push؛ يعمل التحديث الدوري والصوت والاهتزاز'); renderPushState(); return;
+  }
+  const permissionPromise=Notification.requestPermission();
   try{
-    if(!('serviceWorker' in navigator)||!('PushManager' in window)||!('Notification' in window)){
-      toast('المتصفح لا يدعم Web Push؛ يعمل التحديث الدوري والصوت والاهتزاز'); renderPushState(); return;
-    }
-    const perm=await Notification.requestPermission();
-    if(perm!=='granted'){ toast('لم يُسمح بالإشعارات'); renderPushState(); return; }
+    const perm=await permissionPromise;
+    if(perm!=='granted'){ toast('لم يُسمح بالإشعارات — خطوات فتح الإذن ظاهرة أسفل الزر'); renderPushState(); return; }
     const reg=await navigator.serviceWorker.ready;
     const cfg=await api('/api/courier-app/push/config');
     let sub=await reg.pushManager.getSubscription();
@@ -329,7 +332,10 @@ async function enablePush(){
       applicationServerKey:urlB64ToUint8(cfg.public_key)});
     await api('/api/courier-app/push/subscribe',{method:'POST',body:JSON.stringify(sub.toJSON())});
     localStorage.setItem(LS.sound,'1'); $('soundToggle').checked=true;
-    toast('فُعّلت إشعارات الجوال'); await refresh({silent:true});
+    const test=await api('/api/courier-app/push/test',{method:'POST',body:'{}'}).catch(()=>null);
+    toast(test?'✅ فُعّلت إشعارات الجوال وأُرسل إشعار تجريبي':'✅ فُعّلت إشعارات الجوال');
+    if(navigator.vibrate) navigator.vibrate(120);
+    await refresh({silent:true});
   }catch(e){ toast('تعذر تفعيل الإشعارات: '+e.message); renderPushState(); }
 }
 if($('pushEnable')) $('pushEnable').onclick=enablePush;
@@ -338,3 +344,18 @@ if($('pushTest')) $('pushTest').onclick=async()=>{ try{
   toast('أُرسل إشعار تجريبي'); refresh({silent:true});
 }catch(e){toast(e.message);} };
 document.addEventListener('visibilitychange',()=>{ if(!document.hidden&&state) refresh({silent:true}); });
+
+async function disablePush(){
+  try{
+    const reg=await navigator.serviceWorker.ready;
+    const sub=await reg.pushManager.getSubscription();
+    if(sub){
+      await api('/api/courier-app/push/unsubscribe',{method:'POST',
+        body:JSON.stringify({endpoint:sub.endpoint})}).catch(()=>null);
+      await sub.unsubscribe();
+    }
+    toast('أُوقفت إشعارات الجوال على هذا الجهاز');
+    await refresh({silent:true}); renderPushState();
+  }catch(e){ toast(e.message); }
+}
+if($('pushDisable')) $('pushDisable').onclick=disablePush;

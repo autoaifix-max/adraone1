@@ -189,6 +189,19 @@ const SQLITE_SCHEMA = `
   CREATE INDEX IF NOT EXISTS idx_trial_clients_org_followup ON trial_clients(org_id,next_followup_at);
   CREATE INDEX IF NOT EXISTS idx_trial_followups_client ON trial_followups(trial_client_id,id);
   CREATE INDEX IF NOT EXISTS idx_product_images_org ON product_images(org_id,product_id);
+
+  CREATE TABLE IF NOT EXISTS marketing_campaigns(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,branch_id INTEGER,product_id INTEGER,title TEXT NOT NULL,channel TEXT NOT NULL DEFAULT 'whatsapp' CHECK(channel IN ('whatsapp','instagram','store','sms')),audience TEXT NOT NULL DEFAULT 'all_consented',goal TEXT,budget_sar REAL,spent_sar REAL NOT NULL DEFAULT 0,message TEXT,coupon_code TEXT,coupon_kind TEXT,coupon_value REAL,coupon_min_subtotal REAL NOT NULL DEFAULT 0,coupon_max_uses INTEGER,max_messages INTEGER NOT NULL DEFAULT 100,sent_count INTEGER NOT NULL DEFAULT 0,scheduled_at TEXT,ends_at TEXT,status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','approved','scheduled','running','paused','completed','cancelled')),baseline_json TEXT,created_by INTEGER,approved_by INTEGER,approved_at TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS marketing_automations(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,branch_id INTEGER,trigger_key TEXT NOT NULL,title TEXT NOT NULL,channel TEXT NOT NULL DEFAULT 'whatsapp',audience TEXT NOT NULL DEFAULT 'all_consented',message TEXT NOT NULL,coupon_code TEXT,delay_days INTEGER NOT NULL DEFAULT 0,inactivity_days INTEGER NOT NULL DEFAULT 30,max_per_customer INTEGER NOT NULL DEFAULT 3,cooldown_days INTEGER NOT NULL DEFAULT 14,monthly_limit INTEGER NOT NULL DEFAULT 200,cost_per_message_sar REAL,status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','active','paused')),last_run_at TEXT,created_by INTEGER,approved_by INTEGER,approved_at TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS marketing_messages(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,campaign_id INTEGER,automation_id INTEGER,customer_id INTEGER,phone TEXT NOT NULL,channel TEXT NOT NULL,body TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'queued',dedupe_key TEXT UNIQUE NOT NULL,cost_sar REAL,created_at TEXT NOT NULL,sent_at TEXT);
+  CREATE TABLE IF NOT EXISTS marketing_optouts(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,phone TEXT NOT NULL,channel TEXT NOT NULL DEFAULT 'all',reason TEXT,created_at TEXT NOT NULL,UNIQUE(org_id,phone,channel));
+  CREATE INDEX IF NOT EXISTS idx_marketing_campaigns_org ON marketing_campaigns(org_id,status);
+  CREATE INDEX IF NOT EXISTS idx_marketing_messages_org ON marketing_messages(org_id,created_at);
+  CREATE TABLE IF NOT EXISTS store_incentive_events(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,incentive_key TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN ('view','click','dismiss','order','coupon')),order_code TEXT,coupon_code TEXT,created_at TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS idx_incentive_events_org ON store_incentive_events(org_id,incentive_key,kind);
+  CREATE TABLE IF NOT EXISTS store_incentive_events(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,incentive_key TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN ('view','click','dismiss','order','coupon')),order_code TEXT,coupon_code TEXT,created_at TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS idx_incentive_events_org ON store_incentive_events(org_id,incentive_key,kind);
+  CREATE TABLE IF NOT EXISTS store_push_subscriptions(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,phone TEXT NOT NULL,order_code TEXT,endpoint TEXT UNIQUE NOT NULL,p256dh TEXT NOT NULL,auth TEXT NOT NULL,consent_order_status BIGINT NOT NULL DEFAULT 1,consent_marketing BIGINT NOT NULL DEFAULT 0,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS store_push_subscriptions(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,phone TEXT NOT NULL,order_code TEXT,endpoint TEXT UNIQUE NOT NULL,p256dh TEXT NOT NULL,auth TEXT NOT NULL,consent_order_status INTEGER NOT NULL DEFAULT 1,consent_marketing INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
 `;
 
 function migrateSqlite(raw) {
@@ -208,7 +221,7 @@ function migrateSqlite(raw) {
     subtotal_sar:'REAL',discount_sar:'REAL NOT NULL DEFAULT 0',coupon_code:'TEXT',scheduled_slot:'TEXT',
     customer_id:'INTEGER',loyalty_redeemed:'INTEGER NOT NULL DEFAULT 0',loyalty_earned:'INTEGER NOT NULL DEFAULT 0',rating_token:'TEXT',customer_neighborhood:'TEXT',payment_method:'TEXT',payment_provider:'TEXT',payment_ref:'TEXT',external_ref:'TEXT',integration_provider:'TEXT',assigned_at:'TEXT',picked_up_at:'TEXT',delivery_failure_reason:'TEXT',delivery_failed_at:'TEXT',rejection_reason:'TEXT',customer_lat:'REAL',customer_lng:'REAL',courier_profile_id:'INTEGER',delivery_fee_reason:'TEXT',delivery_near:'INTEGER',delivery_distance_km:'REAL',delivery_eta_minutes:'REAL',delivery_proximity_source:'TEXT',delivery_needs_confirmation:"INTEGER NOT NULL DEFAULT 0"};
   for (const [c,t] of Object.entries(orderCols)) if (!cols('orders').includes(c)) raw.exec(`ALTER TABLE orders ADD COLUMN ${c} ${t}`);
-  const customerCols={marketing_consent:"INTEGER NOT NULL DEFAULT 0",whatsapp_consent:"INTEGER NOT NULL DEFAULT 0",preferred_channel:'TEXT',tags_json:"TEXT NOT NULL DEFAULT '[]'",last_seen_at:'TEXT'};
+  const customerCols={marketing_consent:"INTEGER NOT NULL DEFAULT 0",whatsapp_consent:"INTEGER NOT NULL DEFAULT 0",preferred_channel:'TEXT',tags_json:"TEXT NOT NULL DEFAULT '[]'",last_seen_at:'TEXT',birthday_md:'TEXT',occasion_date:'TEXT',occasion_label:'TEXT'};
   for (const [c,t] of Object.entries(customerCols)) if (!cols('customers').includes(c)) raw.exec(`ALTER TABLE customers ADD COLUMN ${c} ${t}`);
   if (!cols('conversation_sessions').includes('delivery_near'))
     raw.exec('ALTER TABLE conversation_sessions ADD COLUMN delivery_near INTEGER');
@@ -362,6 +375,13 @@ const POSTGRES_SCHEMA = `
   CREATE INDEX IF NOT EXISTS idx_trial_followups_client ON trial_followups(trial_client_id,id);
   CREATE INDEX IF NOT EXISTS idx_product_images_org ON product_images(org_id,product_id);
 
+  CREATE TABLE IF NOT EXISTS marketing_campaigns(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,branch_id BIGINT,product_id BIGINT,title TEXT NOT NULL,channel TEXT NOT NULL DEFAULT 'whatsapp' CHECK(channel IN ('whatsapp','instagram','store','sms')),audience TEXT NOT NULL DEFAULT 'all_consented',goal TEXT,budget_sar DOUBLE PRECISION,spent_sar DOUBLE PRECISION NOT NULL DEFAULT 0,message TEXT,coupon_code TEXT,coupon_kind TEXT,coupon_value DOUBLE PRECISION,coupon_min_subtotal DOUBLE PRECISION NOT NULL DEFAULT 0,coupon_max_uses BIGINT,max_messages BIGINT NOT NULL DEFAULT 100,sent_count BIGINT NOT NULL DEFAULT 0,scheduled_at TEXT,ends_at TEXT,status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','approved','scheduled','running','paused','completed','cancelled')),baseline_json TEXT,created_by BIGINT,approved_by BIGINT,approved_at TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS marketing_automations(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,branch_id BIGINT,trigger_key TEXT NOT NULL,title TEXT NOT NULL,channel TEXT NOT NULL DEFAULT 'whatsapp',audience TEXT NOT NULL DEFAULT 'all_consented',message TEXT NOT NULL,coupon_code TEXT,delay_days BIGINT NOT NULL DEFAULT 0,inactivity_days BIGINT NOT NULL DEFAULT 30,max_per_customer BIGINT NOT NULL DEFAULT 3,cooldown_days BIGINT NOT NULL DEFAULT 14,monthly_limit BIGINT NOT NULL DEFAULT 200,cost_per_message_sar DOUBLE PRECISION,status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','active','paused')),last_run_at TEXT,created_by BIGINT,approved_by BIGINT,approved_at TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS marketing_messages(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,campaign_id BIGINT,automation_id BIGINT,customer_id BIGINT,phone TEXT NOT NULL,channel TEXT NOT NULL,body TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'queued',dedupe_key TEXT UNIQUE NOT NULL,cost_sar DOUBLE PRECISION,created_at TEXT NOT NULL,sent_at TEXT);
+  CREATE TABLE IF NOT EXISTS marketing_optouts(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,phone TEXT NOT NULL,channel TEXT NOT NULL DEFAULT 'all',reason TEXT,created_at TEXT NOT NULL,UNIQUE(org_id,phone,channel));
+  CREATE INDEX IF NOT EXISTS idx_marketing_campaigns_org ON marketing_campaigns(org_id,status);
+  CREATE INDEX IF NOT EXISTS idx_marketing_messages_org ON marketing_messages(org_id,created_at);
+
   ALTER TABLE orders ADD COLUMN IF NOT EXISTS fulfillment TEXT NOT NULL DEFAULT 'pickup';
   ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_zone TEXT;
   ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_fee DOUBLE PRECISION NOT NULL DEFAULT 0;
@@ -415,6 +435,9 @@ const POSTGRES_SCHEMA = `
   ALTER TABLE customers ADD COLUMN IF NOT EXISTS preferred_channel TEXT;
   ALTER TABLE customers ADD COLUMN IF NOT EXISTS tags_json TEXT NOT NULL DEFAULT '[]';
   ALTER TABLE customers ADD COLUMN IF NOT EXISTS last_seen_at TEXT;
+  ALTER TABLE customers ADD COLUMN IF NOT EXISTS birthday_md TEXT;
+  ALTER TABLE customers ADD COLUMN IF NOT EXISTS occasion_date TEXT;
+  ALTER TABLE customers ADD COLUMN IF NOT EXISTS occasion_label TEXT;
   ALTER TABLE pos_sales ADD COLUMN IF NOT EXISTS customer_id BIGINT;
   ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
   ALTER TABLE users ADD CONSTRAINT users_role_check CHECK(role IN ('owner','branch_manager','courier','order_receiver','branch_supervisor','accountant_readonly'));

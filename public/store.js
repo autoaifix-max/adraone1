@@ -354,6 +354,7 @@ $('stLocBtn').onclick=()=>{
 $('couponBtn').onclick=async()=>{ try{
   const v=await post('/api/store/coupon/validate',{restaurant_slug:STORE_SLUG,code:$('stCoupon').value,subtotal:cartSubtotal(),phone:$('stPhone').value});
   couponState={code:$('stCoupon').value.trim(),discount:v.discount,free_delivery:v.free_delivery};
+  if(window.incentiveEvent) incentiveEvent('first_order_coupon','coupon',{coupon_code:$('stCoupon').value.trim()});
   $('couponOut').textContent=v.free_delivery?'✅ كوبون توصيل مجاني صالح — ظهر في الملخص':`✅ كوبون صالح: خصم ${fmt(v.discount)} ر.س — ظهر في الملخص`;
   renderCart();
 }catch(e){ couponState=null; $('couponOut').textContent='⚠ '+e.message; renderCart(); } };
@@ -393,6 +394,8 @@ $('stOrder').onclick=async()=>{
       · بعد التسليم قيّم من <a href="${esc(r.rating_link)}">رابط التقييم</a>
       ${r.whatsapp_link?` · <a href="${r.whatsapp_link}" target="_blank" rel="noopener">إرسال ملخص الطلب واتساب</a>`:''}${paymentNote}`;
     $('trCode').value=r.code; $('trToken').value=r.tracking_token;
+    try{ localStorage.setItem('adra_store_last_order',JSON.stringify({code:r.code,token:r.tracking_token,phone:$('stPhone').value})); }catch(e){}
+    if(window.incentiveEvent) incentiveEvent('encouragement_card','order',{order_code:r.code,coupon_code:$('stCoupon').value.trim()||undefined});
     toast('تم استلام طلبك '+r.code);
     $('stOut').scrollIntoView({behavior:'smooth',block:'center'});
   }catch(e){ alert(e.message); }
@@ -576,3 +579,173 @@ if('serviceWorker' in navigator){
       sessionStorage.setItem('adra_sw_reloaded','1'); location.reload(); }
   });
 }
+
+/* ---- 🔔 إشعارات الجوال: إذن المتصفح عند الضغط مباشرة، حالة طلب فقط ---- */
+function pushSupported(){ return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window; }
+function pushProof(){
+  const saved=(()=>{ try{return JSON.parse(localStorage.getItem('adra_store_last_order')||'null');}catch(e){return null;} })();
+  return { phone:$('stPhone')?.value||saved?.phone||'',
+    order_code:$('trCode')?.value?.trim()||saved?.code||'',
+    tracking_token:$('trToken')?.value?.trim()||saved?.token||'' };
+}
+function renderStorePushState(extra=''){
+  const el=$('pushState'); if(!el) return;
+  const supported=pushSupported();
+  const perm=supported?Notification.permission:'unsupported';
+  const subscribed=localStorage.getItem('adra_store_push')==='1';
+  el.textContent=extra||(!supported
+    ?'هذا المتصفح لا يدعم إشعارات Web Push؛ البديل: تتبع الحالة هنا يتحدث تلقائياً، وواتساب المتجر. على آيفون ثبّت المتجر على الشاشة الرئيسية أولاً ثم افتحه من الأيقونة وفعّل الإشعارات.'
+    :perm==='denied'
+      ?'إشعارات الجوال مرفوضة/محظورة لهذا الموقع. لفتحها: اضغط أيقونة القفل أو إعدادات الموقع بجانب العنوان ← الإشعارات ← سماح، ثم حدّث الصفحة واضغط زر التفعيل. على آيفون: الإعدادات ← الإشعارات ← متجر درة العنب ← سماح (بعد تثبيته على الشاشة الرئيسية). حتى ذلك يعمل تتبع الحالة والواتساب.'
+      :perm==='granted'&&subscribed
+        ?'✅ إشعارات الجوال مفعّلة على هذا الجهاز لحالة طلبك فقط؛ لا إشعارات تسويقية دون موافقة منفصلة.'
+        :perm==='granted'
+          ?'إذن الإشعارات مقبول من المتصفح؛ أكمل الاشتراك برقم طلبك ورمز تتبعه لتصلك حالته.'
+          :'اضغط «🔔 تفعيل إشعارات الجوال» فتظهر نافذة إذن المتصفح للقبول؛ لا تظهر إلا من ضغطتك. الإشعارات لحالة طلبك فقط.');
+  if($('pushDisableBtn')) $('pushDisableBtn').hidden=!(supported&&subscribed);
+  if($('pushTestBtn')) $('pushTestBtn').hidden=!(supported&&subscribed);
+  for(const id of ['pushEnableBtn','pushEnableTrackBtn'])
+    if($(id)) $(id).textContent=subscribed&&perm==='granted'?'🔔 الإشعارات مفعّلة':'🔔 تفعيل إشعارات الجوال';
+}
+function urlB64ToUint8Store(base64){
+  const pad='='.repeat((4-base64.length%4)%4);
+  const raw=atob((base64+pad).replace(/-/g,'+').replace(/_/g,'/'));
+  return Uint8Array.from(raw,c=>c.charCodeAt(0));
+}
+async function enableStorePush(){
+  /* Notification.requestPermission is called first, synchronously from the
+     user's tap, so the browser permission window can appear. */
+  if(!pushSupported()){ renderStorePushState(); toast('المتصفح لا يدعم إشعارات الجوال؛ يعمل تتبع الحالة والواتساب'); return; }
+  const permissionPromise=Notification.requestPermission();
+  try{
+    const perm=await permissionPromise;
+    if(perm!=='granted'){ renderStorePushState(); toast('لم يُسمح بالإشعارات — خطوات فتح الإذن ظاهرة أسفل زر التفعيل'); return; }
+    const proof=pushProof();
+    if(!proof.order_code||!proof.tracking_token){
+      renderStorePushState('✅ قبلت إذن الإشعارات. لإتمام الاشتراك اكتب رقم طلبك ورمز تتبعه في قسم التتبع ثم اضغط زر التفعيل مرة أخرى؛ هكذا تصلك حالة طلبك أنت فقط.');
+      $('trackSection').scrollIntoView({behavior:'smooth'}); $('trCode').focus(); return;
+    }
+    const reg=await navigator.serviceWorker.ready;
+    const cfg=await api('/api/store/push/config'+(STORE_SLUG?'?restaurant='+encodeURIComponent(STORE_SLUG):''));
+    let sub=await reg.pushManager.getSubscription();
+    if(!sub) sub=await reg.pushManager.subscribe({userVisibleOnly:true,
+      applicationServerKey:urlB64ToUint8Store(cfg.public_key)});
+    await post('/api/store/push/subscribe',{restaurant_slug:STORE_SLUG||undefined,
+      ...proof,subscription:sub.toJSON(),consent_marketing:false});
+    localStorage.setItem('adra_store_push','1');
+    renderStorePushState();
+    const test=await post('/api/store/push/test',{restaurant_slug:STORE_SLUG||undefined,...proof})
+      .catch(e=>({sent:0,error:e.message}));
+    toast(test.sent?'✅ فُعّلت إشعارات الجوال وأُرسل إشعار تجريبي':'✅ فُعّلت إشعارات الجوال لحالة طلبك');
+    if(navigator.vibrate) navigator.vibrate(120);
+  }catch(e){ renderStorePushState('تعذر تفعيل الإشعارات: '+e.message); toast(e.message); }
+}
+async function disableStorePush(){
+  try{
+    const reg=await navigator.serviceWorker.ready;
+    const sub=await reg.pushManager.getSubscription();
+    if(sub){
+      await post('/api/store/push/unsubscribe',{restaurant_slug:STORE_SLUG||undefined,
+        ...pushProof(),endpoint:sub.endpoint}).catch(()=>null);
+      await sub.unsubscribe();
+    }
+    localStorage.removeItem('adra_store_push');
+    renderStorePushState('أُوقفت إشعارات الجوال على هذا الجهاز. يمكنك إعادة تفعيلها بزر التفعيل وموافقة المتصفح.');
+    toast('أُوقفت إشعارات الجوال');
+  }catch(e){ toast(e.message); }
+}
+for(const id of ['pushEnableBtn','pushEnableTrackBtn'])
+  if($(id)) $(id).onclick=enableStorePush;
+if($('pushDisableBtn')) $('pushDisableBtn').onclick=disableStorePush;
+if($('pushTestBtn')) $('pushTestBtn').onclick=async()=>{ try{
+  const r=await post('/api/store/push/test',{restaurant_slug:STORE_SLUG||undefined,...pushProof()});
+  toast(r.sent?'أُرسل إشعار تجريبي':'تعذر إرسال الإشعار التجريبي');
+}catch(e){ toast(e.message); } };
+renderStorePushState();
+
+/* ---- حوافز تشجيع الطلب: بلا خصم مخترع، بطاقة خفيفة قابلة للإغلاق ---- */
+function incentiveEvent(key,kind,extra={}){
+  try{ fetch('/api/store/incentive-events',{method:'POST',keepalive:true,
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({restaurant_slug:STORE_SLUG||undefined,incentive_key:key,kind,...extra})}).catch(()=>{}); }catch(e){}
+}
+window.incentiveEvent=incentiveEvent;
+function incentiveChips(){
+  const inc=catalog.incentives; if(!inc||!inc.enabled) return [];
+  const chips=[];
+  if(inc.free_delivery) chips.push({key:'free_delivery',
+    label:`🚚 توصيل مجاني لطلب ${fmt(inc.free_over_sar)} ر.س فأكثر`,
+    act:()=>{ $('checkoutSection').scrollIntoView({behavior:'smooth'}); }});
+  if(inc.boxes) chips.push({key:'boxes',label:'🎁 بوكسات العائلة والجمعات',
+    act:()=>goNavSection('boxes')});
+  if(inc.quick_reorder) chips.push({key:'quick_reorder',label:'🔁 إعادة طلبك السابق بسرعة',
+    act:()=>goNavSection('account')});
+  if(inc.loyalty) chips.push({key:'loyalty',label:'⭐ نقاط ولاء على طلباتك',
+    act:()=>goNavSection('account')});
+  if(inc.first_order_coupon) chips.push({key:'first_order_coupon',
+    label:'🎟 '+inc.first_order_coupon.label,
+    act:()=>{ $('stCoupon').value=inc.first_order_coupon.code;
+      $('checkoutSection').scrollIntoView({behavior:'smooth'});
+      toast('وُضع كوبون أول طلب في خانة الكوبون — تحقق منه قبل التأكيد'); }});
+  if(inc.tracking_push) chips.push({key:'tracking_push',label:'🔔 تتبع حي وإشعارات حالة طلبك',
+    act:()=>{ enableStorePush(); }});
+  chips.push({key:'quick_reorder',label:'⚡ اطلب بثلاث نقرات: اختر، أضف، أكّد',
+    act:()=>$('catalogSection').scrollIntoView({behavior:'smooth'})});
+  return chips;
+}
+function renderIncentives(){
+  const strip=$('incentiveStrip'); if(!strip) return;
+  const chips=incentiveChips();
+  strip.hidden=!chips.length;
+  strip.innerHTML=chips.map((c,i)=>
+    `<button type="button" class="incentive-chip" data-incentive-chip="${i}">${esc(c.label)}</button>`).join('');
+  strip.querySelectorAll('[data-incentive-chip]').forEach(btn=>{
+    btn.onclick=()=>{ const c=chips[Number(btn.dataset.incentiveChip)];
+      incentiveEvent(c.key,'click'); c.act(); };
+  });
+  if(chips.length) incentiveEvent('encouragement_card','view');
+  maybeShowIncentiveCard();
+}
+function maybeShowIncentiveCard(){
+  const inc=catalog.incentives; const card=$('incentiveCard');
+  if(!card||!inc||!inc.enabled||!inc.card?.enabled) return;
+  const dismissedAt=Number(localStorage.getItem('adra_incentive_dismissed_at')||0);
+  const cooldownMs=(inc.card.cooldown_days||7)*864e5;
+  if(dismissedAt&&Date.now()-dismissedAt<cooldownMs) return;
+  if(sessionStorage.getItem('adra_incentive_shown')) return;
+  setTimeout(()=>{
+    if(!card.hidden) return;
+    const suggestion=typeof freeDeliverySuggestion==='function'?freeDeliverySuggestion():null;
+    let title,body,cta,key,act;
+    if(inc.first_order_coupon){
+      key='first_order_coupon'; title='🎟 أول طلب من المتجر؟';
+      body=inc.first_order_coupon.label+' — يظهر الخصم في ملخص طلبك قبل التأكيد.';
+      cta='استخدم الكوبون';
+      act=()=>{ $('stCoupon').value=inc.first_order_coupon.code;
+        $('checkoutSection').scrollIntoView({behavior:'smooth'}); };
+    }else if(suggestion){
+      key='free_delivery'; title='🚚 توصيلك يقترب من المجاني';
+      body=`أضف ${suggestion.p.name} ×${suggestion.qty} بـ${fmt(suggestion.added)} ر.س ويصير توصيلك مجانياً بدل دفع رسوم التوصيل.`;
+      cta='أضف واجعل التوصيل مجانياً'; act=()=>window.applySuggestion();
+    }else if(inc.boxes){
+      key='boxes'; title='🎁 جمعة قريبة؟';
+      body='بوكسات العائلة والجمعات جاهزة بالأسعار المعتمدة، والتوصيل مجاني لطلب '+fmt(inc.free_over_sar)+' ر.س فأكثر.';
+      cta='شاهد البوكسات'; act=()=>goNavSection('boxes');
+    }else return;
+    $('incentiveCardBody').innerHTML=
+      `<b>${esc(title)}</b><p>${esc(body)}</p><button type="button" class="incentive-cta" id="incentiveCta">${esc(cta)}</button>`;
+    card.hidden=false;
+    sessionStorage.setItem('adra_incentive_shown','1');
+    incentiveEvent(key,'view');
+    $('incentiveCta').onclick=()=>{ incentiveEvent(key,'click'); card.hidden=true; act(); };
+    $('incentiveClose').onclick=()=>{
+      card.hidden=true;
+      localStorage.setItem('adra_incentive_dismissed_at',String(Date.now()));
+      incentiveEvent('encouragement_card','dismiss');
+    };
+  },1200);
+}
+(function waitCatalogIncentives(){
+  if(catalog.products&&catalog.products.length){ renderIncentives(); return; }
+  setTimeout(waitCatalogIncentives,400);
+})();

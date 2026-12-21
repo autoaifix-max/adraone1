@@ -261,3 +261,22 @@ input[type=checkbox]{width:24px;height:24px;min-height:0;-webkit-appearance:auto
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 
 .p-photo{width:100%;height:100%;object-fit:cover;display:block}
+
+/* حوافز تشجيع الطلب: شريط خفيف وبطاقة فوق الشريط السفلي لا تغطيه */
+.incentive-strip{display:flex;gap:8px;overflow-x:auto;padding:10px 2px 2px;scrollbar-width:none}
+.incentive-strip::-webkit-scrollbar{display:none}
+.incentive-chip{flex:0 0 auto;border:1.5px solid #bbf7d0;background:#f0fdf4;color:#14532d;
+  border-radius:999px;padding:9px 14px;font-size:14px;font-weight:700;min-height:44px;cursor:pointer}
+.incentive-chip:active{background:#dcfce7}
+.incentive-card{position:fixed;inset-inline:12px;z-index:85;background:#fffdf5;color:#1c1917;
+  border:1.5px solid #facc15;border-radius:18px;padding:14px 16px;
+  bottom:calc(var(--nav-h) + env(safe-area-inset-bottom) + 12px);
+  box-shadow:0 14px 38px rgba(60,45,10,.25);max-width:520px;margin-inline:auto}
+.incentive-card[hidden]{display:none}
+.incentive-card b{font-size:16px}
+.incentive-card p{margin:6px 0;font-size:14px}
+.incentive-card .incentive-cta{background:#14532d;color:#fff;border:0;border-radius:12px;
+  padding:11px 16px;font-weight:800;min-height:48px;cursor:pointer}
+.incentive-close{position:absolute;inset-inline-end:8px;top:6px;border:0;background:transparent;
+  font-size:24px;line-height:1;min-width:44px;min-height:44px;cursor:pointer;color:#57534e}
+body.has-cart .incentive-card{bottom:calc(var(--nav-h) + env(safe-area-inset-bottom) + 92px)}

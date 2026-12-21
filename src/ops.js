@@ -11,6 +11,8 @@ const growth = require('./growth');
 const { audit } = require('./audit');
 const mv = require('./movement');
 const delivery = require('./delivery');
+const push = require('./push');
+const marketing = require('./marketing');
 
 const err = (m, code='VALIDATION') => { const e=new Error(m); e.code=code; return e; };
 const num = (v,name) => { const n=Number(v??0); if(!Number.isFinite(n)||n<0) throw err(`قيمة غير صالحة: ${name}`); return n; };
@@ -64,7 +66,15 @@ const DEFAULT_SETTINGS = { close_time:'23:00', escalation_minutes:'60', waste_li
   // Launch batch (2026-12-21): owner confirmations/schedules, empty/0 = not done.
   first_day_store_confirmed_at:'', weekly_report_enabled:'0',
   weekly_report_day:'saturday', weekly_report_time:'09:00',
-  haseem_enabled:'0', backup_external_enabled:'0' };
+  haseem_enabled:'0', backup_external_enabled:'0',
+  // Marketing batch (2026-12-21): discount cap + optional entered cost.
+  marketing_max_discount_pct:'20', marketing_cost_per_message_sar:'', marketing_store_url:'',
+  // Store incentives (2026-12-21): each toggle owner-controlled; first-order
+  // coupon is OFF until the owner approves a real coupon and enables it.
+  store_incentives_enabled:'1', incentive_free_delivery:'1', incentive_quick_reorder:'1',
+  incentive_boxes:'1', incentive_loyalty:'1', incentive_tracking_push:'1',
+  incentive_card_enabled:'1', incentive_card_cooldown_days:'7',
+  incentive_first_order_enabled:'0', incentive_first_order_coupon_code:'' };
 async function getSettings(db, orgId) {
   const rows = await db.prepare('SELECT key,value FROM settings WHERE org_id=?').all(orgId);
   const settings = { ...DEFAULT_SETTINGS, ...Object.fromEntries(rows.map(r=>[r.key,r.value])) };
@@ -101,6 +111,12 @@ async function setSettings(db, user, patch={}) {
     if (['ai_max_discount_percent','ai_max_coupon_uses','ai_max_transfer_qty','ai_max_prep_qty'].includes(k) && (!Number.isFinite(Number(v))||Number(v)<0)) throw err('حد صلاحية ذكاء غير صالح');
     if (k==='courier_location_stale_minutes' && (!Number.isInteger(Number(v))||Number(v)<1)) throw err('حد قدم موقع المندوب دقائق صحيحة موجبة');
     if (k==='order_late_minutes' && (!Number.isInteger(Number(v))||Number(v)<1)) throw err('حد تأخر الطلب دقائق صحيحة موجبة');
+    if (['store_incentives_enabled','incentive_free_delivery','incentive_quick_reorder','incentive_boxes','incentive_loyalty','incentive_tracking_push','incentive_card_enabled','incentive_first_order_enabled'].includes(k) && v && !['0','1'].includes(v)) throw err('قيمة تفعيل الحافز: 0 أو 1');
+    if (k==='incentive_card_cooldown_days' && (!Number.isInteger(Number(v))||Number(v)<0||Number(v)>90)) throw err('تهدئة بطاقة التشجيع أيام 0-90');
+    if (k==='incentive_first_order_coupon_code' && v && !/^[A-Z0-9_-]{3,24}$/i.test(v)) throw err('رمز كوبون أول طلب غير صالح');
+    if (['marketing_max_discount_pct'].includes(k) && (!Number.isFinite(Number(v))||Number(v)<0||Number(v)>100)) throw err('حد خصم التسويق نسبة 0-100');
+    if (k==='marketing_cost_per_message_sar' && v!=='' && (!Number.isFinite(Number(v))||Number(v)<0)) throw err('تكلفة رسالة التسويق رقم غير سالب أو فارغ');
+    if (k==='marketing_store_url' && v && !/^https:\/\//.test(v)) throw err('رابط متجر التسويق يجب أن يكون https');
     if (['whatsapp_monthly_limit','health_slow_catalog_ms'].includes(k) && (!Number.isInteger(Number(v))||Number(v)<0)) throw err('قيمة عددية غير صالحة: '+k);
     if (k==='whatsapp_cost_per_message_sar' && v!=='' && (!Number.isFinite(Number(v))||Number(v)<0)) throw err('تكلفة رسالة واتساب رقم غير سالب أو فارغ');
     if (k==='payment_provider' && v && !/^[a-z0-9-]{2,40}$/i.test(v)) throw err('اسم مزود الدفع غير صالح');
@@ -414,6 +430,7 @@ async function storeCatalog(db,slug=null) {
     delivery:growth.deliveryConfig(settings, branches[0]?.city),
     delivery_by_branch:Object.fromEntries(branches.map(b=>[b.id,growth.deliveryConfig(settings,b.city)])), slots:growth.slotConfig(settings),
     slot_times:growth.slotTimes(settings),
+    incentives:await marketing.storeIncentives(db,oid,settings),
     loyalty:{points_per_10sar:Number(settings.loyalty_points_per_10sar||1),
       max_discount_pct:Number(settings.loyalty_max_discount_pct||20),
       note:'نقطة = 1 ر.س عند الاستبدال'},
@@ -638,6 +655,9 @@ async function transitionOrder(db,user,id,{status,courier_id=null,delivery_code=
       manual_link:waLink(o.customer_phone,`طلب درة العنب ${o.code}: ${ORDER_STATUS_AR[status]}`),
       note:'واتساب الرسمي غير مفعّل؛ الرابط اليدوي موسوم ولا يُرسل تلقائياً'};
   }
+  updated.customer_push=await push.sendStoreOrderStatus(db,
+    {org_id:user.org_id,code:o.code,customer_phone:o.customer_phone,status})
+    .catch(e=>({sent:0,error:e.message}));
   return updated;
 }
 async function trackOrder(db,code,token) {
