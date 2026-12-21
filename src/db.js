@@ -215,7 +215,7 @@ function migrateSqlite(raw) {
   if (!cols('products').includes('barcode')) raw.exec('ALTER TABLE products ADD COLUMN barcode TEXT');
   if (!cols('products').includes('min_qty')) raw.exec('ALTER TABLE products ADD COLUMN min_qty REAL');
   if (!cols('users').includes('phone')) raw.exec('ALTER TABLE users ADD COLUMN phone TEXT');
-  const userCols={active_org_id:'INTEGER',active:"INTEGER NOT NULL DEFAULT 1",courier_status:"TEXT NOT NULL DEFAULT 'available'",courier_max_active:"INTEGER NOT NULL DEFAULT 3",courier_zone:'TEXT',location_sharing:"INTEGER NOT NULL DEFAULT 0",location_lat:'REAL',location_lng:'REAL',location_accuracy:'REAL',location_updated_at:'TEXT',location_order_id:'INTEGER'};
+  const userCols={active_org_id:'INTEGER',active:"INTEGER NOT NULL DEFAULT 1",courier_status:"TEXT NOT NULL DEFAULT 'available'",courier_max_active:"INTEGER NOT NULL DEFAULT 3",courier_zone:'TEXT',location_sharing:"INTEGER NOT NULL DEFAULT 0",location_lat:'REAL',location_lng:'REAL',location_accuracy:'REAL',location_updated_at:'TEXT',location_order_id:'INTEGER',must_change_password:"INTEGER NOT NULL DEFAULT 0"};
   for (const [c,t] of Object.entries(userCols)) if (!cols('users').includes(c)) raw.exec(`ALTER TABLE users ADD COLUMN ${c} ${t}`);
   const orderCols={fulfillment:"TEXT NOT NULL DEFAULT 'pickup'",delivery_zone:'TEXT',delivery_fee:'REAL NOT NULL DEFAULT 0',
     subtotal_sar:'REAL',discount_sar:'REAL NOT NULL DEFAULT 0',coupon_code:'TEXT',scheduled_slot:'TEXT',
@@ -402,6 +402,7 @@ const POSTGRES_SCHEMA = `
   ALTER TABLE orders ADD COLUMN IF NOT EXISTS rejection_reason TEXT;
   ALTER TABLE users ADD COLUMN IF NOT EXISTS active_org_id BIGINT;
   ALTER TABLE users ADD COLUMN IF NOT EXISTS active BIGINT NOT NULL DEFAULT 1;
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password BIGINT NOT NULL DEFAULT 0;
   ALTER TABLE users ADD COLUMN IF NOT EXISTS courier_status TEXT NOT NULL DEFAULT 'available';
   ALTER TABLE users ADD COLUMN IF NOT EXISTS courier_max_active BIGINT NOT NULL DEFAULT 3;
   ALTER TABLE users ADD COLUMN IF NOT EXISTS courier_zone TEXT;

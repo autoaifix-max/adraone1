@@ -15,10 +15,20 @@
 </section>
 <section id="loginBox" class="card">
   <h2>تسجيل الدخول</h2>
-  <label>البريد<input id="email" type="email" value="admin@durat.local" autocomplete="username"></label>
+  <label>المدينة<select id="loginCity"><option value="">المالك — دخول حالي</option></select></label>
+  <label>الفرع<select id="loginBranch"><option value="">اختر مدينة أولاً</option></select></label>
+  <label>اسم المستخدم أو البريد<input id="email" type="text" value="admin@durat.local" autocomplete="username"></label>
   <label>كلمة المرور<input id="password" type="password" autocomplete="current-password"></label>
   <button id="loginBtn" class="big">دخول</button>
-  <p class="hint">سجّل الدخول بحساب الإدارة أو مدير فرعك.</p>
+  <p class="hint">المالك يدخل بحسابه الحالي. موظف الفرع يختار المدينة والفرع فيظهر اسم مستخدمه admin.&lt;branch&gt; ويدخل كلمة مرور يضبطها المالك؛ لا توجد كلمة مرور افتراضية.</p>
+</section>
+<section id="changePwBox" class="card" hidden>
+  <h2>تغيير كلمة المرور المؤقتة</h2>
+  <p class="hint">هذا أول دخول لحساب الفرع؛ غيّر كلمة المرور المؤقتة قبل استخدام النظام.</p>
+  <label>كلمة المرور المؤقتة<input id="curPw" type="password" autocomplete="current-password"></label>
+  <label>كلمة المرور الجديدة (12 حرفاً فأكثر)<input id="newPw" type="password" autocomplete="new-password"></label>
+  <button id="changePwBtn" class="big">تغيير ودخول النظام</button>
+  <p id="changePwError" class="error"></p>
 </section>
 <section id="app" hidden>
   <div class="topbar">
@@ -591,6 +601,9 @@
   </div>
   <div class="card tab" id="tab-settings" hidden>
     <h3>الإعدادات (الإدارة العليا)</h3>
+    <h4>كلمات مرور دخول الفروع (المالك يضبطها بنفسه هنا)</h4>
+    <p class="hint">اسم مستخدم كل فرع بصيغة مدينة.فرع. اضبط كلمة مؤقتة 12 حرفاً فأكثر لكل فرع، وسيُجبر الفرع على تغييرها عند أول دخول. لا ترسل كلمات المرور في المحادثة.</p>
+    <div id="branchLoginsList"><p class="hint">جارٍ تحميل الفروع…</p></div>
     <label>وقت تنبيه الإغلاق المتأخر<input id="setClose" type="time"></label>
     <label>التصعيد بعد (دقيقة)<input id="setEsc" type="number" min="5"></label>
     <label>حد الهدر الافتراضي % من المتاح<input id="setWaste" type="number" min="0" step="any"></label>

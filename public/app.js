@@ -29,6 +29,29 @@ $('setupBtn').onclick=async()=>{
   }catch(e){ $('setupError').textContent=e.message; }
 };
 checkSetup();
+/* Branch login picker: city -> branch fills admin.<branch> username.
+   Owner keeps existing login; no default password exists. */
+let loginBranches=[];
+async function loadLoginBranches(){
+  try{ const r=await fetch('/api/login/branches').then(x=>x.json());
+    loginBranches=r.branches||[];
+    const cities=[...new Set(loginBranches.map(b=>b.city))];
+    $('loginCity').innerHTML='<option value="">المالك — دخول حالي</option>'
+      +cities.map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join('');
+  }catch(e){}
+}
+$('loginCity').onchange=()=>{
+  const city=$('loginCity').value;
+  const list=loginBranches.filter(b=>b.city===city);
+  $('loginBranch').innerHTML=list.length
+    ? list.map(b=>`<option value="${esc(b.username||'')}" ${b.coming_soon?'disabled':''}>${esc(b.name_ar)}${b.district?' — '+esc(b.district):''}${b.coming_soon?' (قريباً)':''}</option>`).join('')
+    : '<option value="">اختر مدينة أولاً</option>';
+  if(list.length&&list[0].username&&!list[0].coming_soon) $('email').value=list[0].username;
+  if(!city) $('email').value='admin@durat.local';
+};
+$('loginBranch').onchange=()=>{ if($('loginBranch').value) $('email').value=$('loginBranch').value; };
+loadLoginBranches();
+
 $('loginBtn').onclick=async()=>{
   try{ const r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({email:$('email').value,password:$('password').value})}).then(x=>x.json());
@@ -38,6 +61,7 @@ $('loginBtn').onclick=async()=>{
 };
 async function startApp(){
   if(!me) me=(await api('/api/me')).user;
+  if(me.must_change_password){ $('loginBox').hidden=true; $('changePwBox').hidden=false; return; }
   $('loginBox').hidden=true; $('app').hidden=false;
   $('who').textContent=`${me.name} — ${me.branches.map(b=>b.name_ar).join('، ')}`;
   const opts=me.branches.map(b=>`<option value="${b.id}">${esc(b.name_ar)}</option>`).join('');
@@ -251,3 +275,32 @@ function smartCloseFill(mode){
 }
 if($('closeZeroBtn')) $('closeZeroBtn').onclick=()=>smartCloseFill('zero');
 if($('closeSuggestBtn')) $('closeSuggestBtn').onclick=()=>smartCloseFill('suggest');
+
+$('changePwBtn').onclick=async()=>{
+  try{ await api('/api/change-password',{method:'POST',body:JSON.stringify({
+    current_password:$('curPw').value,new_password:$('newPw').value})});
+    $('curPw').value=''; $('newPw').value='';
+    me=(await api('/api/me')).user; $('changePwBox').hidden=true; startApp();
+  }catch(e){ $('changePwError').textContent=e.message; }
+};
+/* Owner branch-password setup (settings tab) */
+async function loadBranchLogins(){
+  const box=$('branchLoginsList'); if(!box||!me||me.role!=='owner') return;
+  try{ const r=await api('/api/branch-logins');
+    box.innerHTML=r.branches.map(b=>`<div class="line"><div><b>${esc(b.city)} — ${esc(b.name_ar)}</b>
+      <small>${esc(b.district||'')} · ${esc(b.lab_name||'بلا معمل مضبوط')} · اسم المستخدم: <b>${esc(b.username||'—')}</b>
+      · ${b.has_account?(b.must_change_password?'حساب مؤقت بانتظار تغيير الفرع':'حساب مفعّل'):'لا حساب بعد'}${b.coming_soon?' · قريباً':''}</small></div>
+      <span class="row"><input type="password" autocomplete="new-password" placeholder="كلمة مؤقتة 12+" data-branch-pw="${b.branch_id}" aria-label="كلمة مرور ${esc(b.name_ar)}">
+      <button type="button" data-branch-set="${b.branch_id}">ضبط</button></span></div>`).join('');
+    box.querySelectorAll('[data-branch-set]').forEach(btn=>btn.onclick=async()=>{
+      const inp=box.querySelector(`[data-branch-pw="${btn.dataset.branchSet}"]`);
+      try{ const r2=await api('/api/branch-logins',{method:'POST',body:JSON.stringify({
+        branch_id:Number(btn.dataset.branchSet),password:inp.value})});
+        inp.value=''; toast('ضُبط حساب '+r2.username+' وسيُجبر الفرع على تغيير كلمته عند أول دخول');
+        loadBranchLogins();
+      }catch(e){ alert(e.message); }
+    });
+  }catch(e){ box.innerHTML='<p class="error">'+esc(e.message)+'</p>'; }
+}
+document.querySelectorAll('#tabs button').forEach(b=>b.addEventListener('click',()=>{
+  if(b.dataset.tab==='settings') loadBranchLogins(); }));

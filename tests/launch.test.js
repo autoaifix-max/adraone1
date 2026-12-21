@@ -53,7 +53,7 @@ test('launch first-day: one branch checklist, courier link, Groq, costs x/y, own
 
   // Courier profile without login/branch is honestly pending, then ready.
   const profile = await delivery.createCourierProfile(db, owner,
-    { name: 'مندوب إطلاق', phone: '966500000777', branch_ids: [] });
+    { name: 'مندوب إطلاق', phone: '966500000777', branch_ids: [branch.id] });
   view = await launch.firstDay(db, owner, { branch_id: branch.id, env: {} });
   assert.equal(view.items.find(i => i.key === 'courier_accounts').done, false);
   assert.match(view.couriers[0].note, /بلا حساب دخول/);

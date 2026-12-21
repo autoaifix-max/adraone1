@@ -310,7 +310,8 @@ async function load(){
   if(savedBranch&&catalog.branches.some(b=>b.id===savedBranch)) $('stBranch').value=String(savedBranch);
   const kicker=document.querySelector('.hero-kicker');
   if(kicker) kicker.textContent=[...new Set(catalog.branches.map(b=>b.city))].join(' وال')
-    +' · '+catalog.branches.map(b=>b.name_ar).join(' · ');
+    +' · '+catalog.branches.map(b=>b.name_ar).join(' · ')
+      +((catalog.coming_soon_branches||[]).length?' · قريباً: '+catalog.coming_soon_branches.map(b=>b.city).join('، '):'');
   updateBranchContact();
   if(catalog.delivery?.near_free){
     const n=catalog.delivery.near_minutes??5;
@@ -369,7 +370,19 @@ $('stLocBtn').onclick=()=>{
   navigator.geolocation.getCurrentPosition(pos=>{
     btn.disabled=false;
     customerLocation={lat:pos.coords.latitude,lng:pos.coords.longitude};
-    $('stLocOut').textContent=`أُرفق موقعك الحالي للتوصيل · دقة تقريبية ${Math.round(pos.coords.accuracy||0)}م. حُسب قربك من الفرع في ملخص الطلب.`;
+    /* متجر واحد: أقرب فرع مفتوح يحدد مدينة العميل وفرعه آلياً بإذن
+       موقعه؛ الاختيار اليدوي من قائمة الفرع يبقى متاحاً دائماً. */
+    const ranked=(catalog.branches||[]).filter(b=>b.lat!=null&&b.lng!=null)
+      .map(b=>({b,km:haversineKm(b.lat,b.lng,customerLocation.lat,customerLocation.lng)}))
+      .sort((a,b)=>a.km-b.km);
+    let autoNote='';
+    if(ranked.length){ const {b,km}=ranked[0];
+      $('stBranch').value=String(b.id);
+      persist.set('adra_store_branch'+(STORE_SLUG?'_'+STORE_SLUG:''),Number(b.id));
+      updateBranchContact(); loadSlots(); renderCatalog();
+      autoNote=` حددنا مدينتك آلياً: ${b.city} — أقرب فرع ${b.name_ar} (نحو ${km.toFixed(1)} كم)، ويمكنك تغييره يدوياً.`;
+    }
+    $('stLocOut').textContent=`أُرفق موقعك الحالي للتوصيل · دقة تقريبية ${Math.round(pos.coords.accuracy||0)}م.${autoNote} حُسب قربك من الفرع في ملخص الطلب.`;
     renderCart();
   },e=>{ btn.disabled=false;
     const why=e.code===1?'رفضت إذن الموقع — فعّله من إعدادات المتصفح لهذا الموقع أو اكتب الحي والعنوان يدوياً'

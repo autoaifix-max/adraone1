@@ -425,7 +425,9 @@ function branchHours(settings,branchId) {
     lng:delivery.validLatLng(b.lat,b.lng)?Number(b.lng):null,
     maps_url:b.maps_url||null,phone:b.phone||null,
     whatsapp_number:branchWhatsapp(settings,branchId)||null,
-    manager_name:b.manager_name||null };
+    manager_name:b.manager_name||null,district:b.district||null,
+    lab_key:b.lab_key||null,lab_name:b.lab_name||null,username:b.username||null,
+    coming_soon:b.coming_soon===true };
 }
 function assertWorkHours(settings,branchId,scheduledSlot=null,at=new Date()) {
   const h=branchHours(settings,branchId);
@@ -459,19 +461,23 @@ async function storeCatalog(db,slug=null) {
       // store highlights them, it never invents an offer or a discount.
       featured:/بوكس/.test(p.category||'')&&p.reference_price!==null&&p.reference_price>=50,
       min_qty:p.min_qty??(/حد أدنى 5/.test(p.notes||'')?5:1)}));
+  const openBranches=branches.filter(b=>!branchHours(settings,b.id).coming_soon);
+  const comingSoon=branches.filter(b=>branchHours(settings,b.id).coming_soon)
+    .map(b=>({id:b.id,name_ar:b.name_ar,city:b.city,slug:b.slug,coming_soon:true}));
   const availability={};
-  await Promise.all(branches.map(async b=>{ availability[b.id]=await branchAvailability(db,oid,b.id); }));
-  for (const p of products) p.availability=Object.fromEntries(branches.map(b=>{
+  await Promise.all(openBranches.map(async b=>{ availability[b.id]=await branchAvailability(db,oid,b.id); }));
+  for (const p of products) p.availability=Object.fromEntries(openBranches.map(b=>{
     const a=availability[b.id]; const line=a.by_product[p.id];
     return [b.id,a.known?{known:true,remaining_est:line?.remaining_est??0}
       :{known:false,remaining_est:null}];}));
-  return { branches:branches.map(b=>({...b,...branchHours(settings,b.id),
+  return { branches:openBranches.map(b=>({...b,...branchHours(settings,b.id),
       day_status:availability[b.id].status,availability_known:availability[b.id].known})),
     products,categories:[...new Set(products.map(p=>p.category))],
     whatsapp_number:settings.whatsapp_number||'',
     customer_location_tracking_enabled:settings.customer_location_tracking_enabled==='1',
     delivery:growth.deliveryConfig(settings, branches[0]?.city),
-    delivery_by_branch:Object.fromEntries(branches.map(b=>[b.id,growth.deliveryConfig(settings,b.city)])), slots:growth.slotConfig(settings),
+    delivery_by_branch:Object.fromEntries(openBranches.map(b=>[b.id,growth.deliveryConfig(settings,b.city)])),
+    coming_soon_branches:comingSoon, slots:growth.slotConfig(settings),
     slot_times:growth.slotTimes(settings),
     incentives:await marketing.storeIncentives(db,oid,settings),
     loyalty:{points_per_10sar:Number(settings.loyalty_points_per_10sar||1),
@@ -508,6 +514,8 @@ async function createOrder(db,{branch_id,customer_name,customer_phone,customer_a
   }
   subtotal=growth.round2(subtotal);
   const settings=await getSettings(db,oid);
+  if (branchHours(settings,branch_id).coming_soon)
+    throw err(`فرع ${branch.city} قريباً وغير مفتوح للطلب بعد؛ اختر مدينة أخرى`);
   // No address + no explicit fulfillment = pickup (legacy/admin orders unchanged).
   const fulfil = fulfillment==='delivery' ? 'delivery'
     : fulfillment==='pickup' ? 'pickup' : (customer_address ? 'delivery' : 'pickup');

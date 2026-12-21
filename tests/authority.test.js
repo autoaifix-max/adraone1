@@ -15,7 +15,7 @@ test('AI authority: default proposals, max needs explicit confirm, hard limits, 
   const {db,owner,branches,byName}=await fixture();
   let state=await authority.authorityState(db,owner);
   assert.equal(state.level,'proposals','safe default');
-  const prof=await delivery.createCourierProfile(db,owner,{name:'مندوب صلاحية',phone:'+966500000888',branch_ids:[]});
+  const prof=await delivery.createCourierProfile(db,owner,{name:'مندوب صلاحية',phone:'+966500000888',branch_ids:[branches[0].id]});
   const o=await ops.createOrder(db,{branch_id:branches[0].id,customer_name:'عميل',customer_phone:'0500000002',
     customer_neighborhood:'القادسية',customer_address:'شارع اختبار',fulfillment:'delivery',items:[{product_id:byName('كبة').id,qty:10}]});
   for(const s of ['confirmed','preparing','ready']) await ops.transitionOrder(db,owner,o.id,{status:s});

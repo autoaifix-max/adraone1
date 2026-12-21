@@ -28,6 +28,7 @@ function injectOpsUi(){
       <div class="row wrap"><label>اسم المندوب<input id="profName"></label>
       <label>واتساب<input id="profPhone" placeholder="+9665..."></label>
       <label>حي/منطقة<input id="profZone" placeholder="اختياري"></label>
+      <label>مدينة وفرع المندوب<select id="profBranch"></select></label>
       <button type="button" id="profCreate">إضافة ملف بلا حساب دخول</button></div>
       <h4>أداء المناديب اليوم</h4><button type="button" id="perfLoad">تحديث الأداء والتقارير اليومية</button>
       <div id="perfList"></div>`;
@@ -116,10 +117,12 @@ async function loadCourierMgmt7(){
   injectOpsUi();
   try{ const {rows}=await api('/api/couriers'); couriers=rows;
     window.courierProfiles=await api('/api/courier-profiles').catch(()=>[]);
+    if($7('profBranch')&&typeof me!=='undefined'&&me)
+      $7('profBranch').innerHTML=me.branches.map(b=>`<option value="${b.id}">${esc(b.city||'')} — ${esc(b.name_ar)}</option>`).join('');
     if($7('profileList')) $7('profileList').innerHTML=window.courierProfiles.length
       ?window.courierProfiles.map(pr=>`<div class="line courier-card"><div><b>${esc(pr.name)}</b>
         <span class="badge">${esc(pr.status_ar)}</span> <span class="badge">${pr.has_login?'مرتبط بحساب دخول':'بلا حساب دخول'}</span>
-        <small>${esc(pr.phone)} · ${pr.branch_ids.length?esc(pr.branches.map(b=>b.name_ar||b.name).join('، ')):'الفرعان (لم يُحدد فرع بعد)'} · نشط ${pr.active_orders}/${pr.max_active}</small></div>
+        <small>${esc(pr.phone)} · ${pr.branch_ids.length?esc(pr.branches.map(b=>(b.city?b.city+' — ':'')+(b.name_ar||b.name)).join('، ')):'مدينة وفرع غير محددين — حددهما قبل الإسناد'} · نشط ${pr.active_orders}/${pr.max_active}</small></div>
         <span class="ops-actions"><a href="${pr.whatsapp_link}" target="_blank" rel="noopener"><button type="button">واتساب</button></a>
         <label>فرعه<select id="pb${pr.id}"><option value="">غير محدد</option>${(typeof me!=='undefined'&&me?me.branches:[]).map(b=>`<option value="${b.id}" ${pr.branch_ids.includes(b.id)?'selected':''}>${esc(b.name_ar)}</option>`).join('')}</select></label>
         <button onclick="saveProfileBranch7(${pr.id})">حفظ الفرع</button>
@@ -247,7 +250,7 @@ function bindCourierOps(){
   }catch(e){ alert(e.message); } };
   if($7('profCreate')) $7('profCreate').onclick=async()=>{ try{
     await api('/api/courier-profiles',{method:'POST',body:JSON.stringify({
-      name:$7('profName').value,phone:$7('profPhone').value,zone:$7('profZone').value||null,branch_ids:[]})});
+      name:$7('profName').value,phone:$7('profPhone').value,zone:$7('profZone').value||null,branch_ids:$7('profBranch')?.value?[Number($7('profBranch').value)]:[]})});
     loadCourierMgmt7(); toast('أُضيف ملف المندوب بلا حساب دخول');
   }catch(e){ alert(e.message); } };
   if($7('mapLoad')) $7('mapLoad').onclick=loadCourierMap;

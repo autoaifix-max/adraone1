@@ -92,8 +92,9 @@ async function courierRows(db,user) {
   for (const c of rows) {
     c.active = Number(c.active)!==0;
     c.courier_status_ar = COURIER_STATUS[c.courier_status]||c.courier_status;
-    c.branches = await db.prepare(`SELECT b.id,b.name_ar FROM branches b
+    c.branches = await db.prepare(`SELECT b.id,b.name_ar,b.city FROM branches b
       JOIN user_branches ub ON ub.branch_id=b.id WHERE ub.user_id=? ORDER BY b.id`).all(c.id);
+    c.cities=[...new Set(c.branches.map(b=>b.city))];
     c.capacity_left = Math.max(0, Number(c.courier_max_active)-Number(c.active_deliveries));
     c.whatsapp_link = waLink(c.phone,`مرحباً ${c.name}، من إدارة درة العنب`);
   }
@@ -149,7 +150,7 @@ function profileView(r,branches,active){
   let ids=[]; try{ids=JSON.parse(r.branch_ids_json||'[]')}catch{}
   return {id:r.id,kind:'profile',user_id:r.user_id||null,has_login:!!r.user_id,
     name:r.name,phone:r.phone,whatsapp_link:waLink(r.phone,'مرحباً '+r.name),
-    zone:r.zone||null,branch_ids:ids,branches:branches.filter(b=>!ids.length||ids.includes(b.id)),
+    zone:r.zone||null,branch_ids:ids,branches:branches.filter(b=>ids.includes(b.id)),cities:[...new Set(branches.filter(b=>ids.includes(b.id)).map(b=>b.city))],
     active:!!Number(r.active),status:r.status,status_ar:COURIER_STATUS[r.status]||r.status,
     max_active:Number(r.max_active||5),active_orders:active,
     capacity_left:Math.max(0,Number(r.max_active||5)-active),
@@ -157,10 +158,13 @@ function profileView(r,branches,active){
 }
 async function profileRows(db,user){
   if(user.role==='courier') throw err('ملفات المناديب للإدارة فقط','FORBIDDEN');
-  const branches=await db.prepare('SELECT id,name_ar AS name FROM branches WHERE org_id=? ORDER BY id').all(user.org_id);
+  const branches=await db.prepare('SELECT id,name_ar AS name,city FROM branches WHERE org_id=? ORDER BY id').all(user.org_id);
   const rows=await db.prepare('SELECT * FROM courier_profiles WHERE org_id=? ORDER BY active DESC,name').all(user.org_id);
+  const allowed=user.role==='owner'?null:await allowedBranchIds(db,user);
   const out=[];
   for(const r of rows){
+    let rids=[]; try{rids=JSON.parse(r.branch_ids_json||'[]')}catch{}
+    if(allowed && !rids.some(id=>allowed.includes(id))) continue;
     const active=Number((await db.prepare(`SELECT COUNT(*) n FROM orders WHERE courier_profile_id=?
       AND status IN ('ready','out_for_delivery')`).get(r.id)).n);
     out.push(profileView(r,branches,active));
@@ -173,6 +177,7 @@ async function createCourierProfile(db,user,{name,phone,zone=null,branch_ids=[],
   if(!name||phone.replace(/\D/g,'').length<9) throw err('اسم المندوب ورقم واتساب صحيح مطلوبان');
   if(!COURIER_STATUS[status]) throw err('حالة مندوب غير صحيحة');
   const ids=(branch_ids||[]).map(Number).filter(Boolean);
+  if(!ids.length) throw err('حدد مدينة وفرع المندوب؛ لا مندوب بلا فرع');
   for(const id of ids) await assertBranchAccess(db,user,id);
   const t=now();
   const r=await db.prepare(`INSERT INTO courier_profiles(org_id,name,phone,zone,branch_ids_json,active,status,max_active,created_at,updated_at)
@@ -222,7 +227,7 @@ async function assignmentSuggestion(db,user,orderId) {
     if (c.capacity_left<=0 && c.id!==o.courier_id) { eligible=false; reasons.push('بلغ حد الطلبات المتزامنة'); }
     if (c.branches.some(b=>b.id===o.branch_id)) { score+=40; reasons.push('نفس الفرع'); }
     else if (c.branches.length && user.role==='owner') { score+=5; reasons.push('فرع آخر — إسناد عبر فرع بصلاحية الإدارة العليا'); }
-    else if (c.branches.length) { eligible=false; reasons.push('فرع آخر'); }
+    else { eligible=false; reasons.push(c.branches.length?'فرع آخر':'فرع المندوب غير محدد'); }
     const zoneText = `${o.customer_neighborhood||''} ${o.delivery_zone||''} ${o.customer_address||''}`;
     if (c.courier_zone && zoneText.includes(c.courier_zone)) { score+=30; reasons.push('نفس الحي/المنطقة'); }
     if (c.courier_status==='available') { score+=15; reasons.push('متاح'); }
@@ -241,7 +246,7 @@ async function assignmentSuggestion(db,user,orderId) {
     if(pr.status==='unavailable'){eligible=false;reasons.push('غير متاح');}
     if(pr.capacity_left<=0&&pr.id!==o.courier_profile_id){eligible=false;reasons.push('بلغ حد الطلبات المتزامنة');}
     if(pr.branch_ids.includes(o.branch_id)){score+=40;reasons.push('نفس الفرع');}
-    else if(!pr.branch_ids.length){score+=25;reasons.push('فرع غير محدد بعد — متاح للفرعين');}
+    else if(!pr.branch_ids.length){eligible=false;reasons.push('فرع المندوب غير محدد — حدده من إدارة المناديب');}
     else if(user.role==='owner'){score+=5;reasons.push('فرع آخر — إسناد عبر فرع بصلاحية الإدارة العليا');}
     else {eligible=false;reasons.push('فرع آخر');}
     const zoneText=`${o.customer_neighborhood||''} ${o.delivery_zone||''} ${o.customer_address||''}`;
@@ -277,7 +282,8 @@ async function assignCourier(db,user,orderId,courierId,{note=null}={}) {
     if(!prof) throw err('ملف مندوب غير موجود','NOT_FOUND');
     if(!prof.active) throw err('ملف المندوب موقوف');
     if(prof.status==='unavailable') throw err('المندوب غير متاح حالياً');
-    if(prof.branch_ids.length&&!prof.branch_ids.includes(o.branch_id)&&user.role!=='owner') throw err('المندوب غير مرتبط بفرع هذا الطلب؛ الإسناد عبر فرع آخر للإدارة العليا فقط');
+    if(!prof.branch_ids.length) throw err('فرع هذا المندوب غير محدد؛ حدد مدينته وفرعه من إدارة المناديب أولاً');
+    if(!prof.branch_ids.includes(o.branch_id)&&user.role!=='owner') throw err('المندوب غير مرتبط بفرع هذا الطلب؛ الإسناد عبر فرع آخر للإدارة العليا فقط');
     if(prof.id===o.courier_profile_id) return {ok:true,duplicate:true,order_id:o.id,order_code:o.code,courier_id:null,courier_profile_id:prof.id,courier_name:prof.name,courier_phone:prof.phone,has_login:false,note:'الطلب مسند إلى هذا المندوب أصلاً ولم يُكرر الإسناد'};
     if(prof.id!==o.courier_profile_id&&prof.capacity_left<=0) throw err(`بلغ المندوب حد الطلبات المتزامنة (${prof.max_active})`);
     await db.prepare('UPDATE orders SET courier_id=NULL,courier_profile_id=?,assigned_at=?,updated_at=? WHERE id=?')
@@ -295,7 +301,8 @@ async function assignCourier(db,user,orderId,courierId,{note=null}={}) {
   if (!c) throw err('مندوب غير معروف','NOT_FOUND');
   if (!c.active) throw err('حساب المندوب موقوف');
   if (c.courier_status==='unavailable') throw err('المندوب غير متاح حالياً');
-  if (c.branches.length && !c.branches.some(b=>b.id===o.branch_id) && user.role!=='owner')
+  if (!c.branches.length) throw err('فرع هذا المندوب غير محدد؛ حدد مدينته وفرعه أولاً');
+  if (!c.branches.some(b=>b.id===o.branch_id) && user.role!=='owner')
     throw err('المندوب غير مرتبط بفرع هذا الطلب؛ الإسناد عبر فرع آخر للإدارة العليا فقط');
   if (c.id===o.courier_id) return {ok:true,duplicate:true,order_id:o.id,order_code:o.code,
     courier_id:c.id,courier_name:c.name,courier_phone:c.phone,has_login:true,

@@ -182,7 +182,7 @@ test('HTTP delivery routes + courier isolation + store neighborhood/location',as
 
 test('courier profile without login: assign, whatsapp privacy gate, performance',async()=>{
   const {db,owner,branches,byName}=await fixture(); const b=branches[0];
-  const prof=await delivery.createCourierProfile(db,owner,{name:'مندوب ملف اختبار',phone:'+966500000777',branch_ids:[]});
+  const prof=await delivery.createCourierProfile(db,owner,{name:'مندوب ملف اختبار',phone:'+966500000777',branch_ids:[b.id]});
   assert.equal(prof.has_login,false);
   assert.equal((await db.prepare("SELECT COUNT(*) n FROM users WHERE phone='+966500000777'").get()).n,0,'no login account created');
   const o=await readyOrder(db,owner,b,byName('كبة'));

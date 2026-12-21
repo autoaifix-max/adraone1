@@ -13,13 +13,13 @@ function dcCandidates(branchId){
   const profile=dcProfiles.filter(p=>p.active).map(p=>({key:'p:'+p.id,label:p.name,type:'بلا حساب دخول',
     branches:p.branch_ids||[],status:p.status||'available',load:Number(p.active_orders||0),phone:p.phone||''}));
   return [...account,...profile]
-    .filter(c=>!c.branches.length||c.branches.includes(branchId))
+    .filter(c=>c.branches.includes(branchId))
     .sort((a,b)=>(a.status==='unavailable')-(b.status==='unavailable')||a.load-b.load||a.label.localeCompare(b.label,'ar'));
 }
 function dcCourierOptions(branchId,selectedKey){
   const list=dcCandidates(branchId);
   const statusAr={available:'متاح',busy:'مشغول',unavailable:'غير متاح'};
-  return '<option value="">اختر مندوباً من فرع الطلب…</option>'+list.map(c=>{
+  return '<option value="">اختر مندوباً من مدينة وفرع الطلب…</option>'+list.map(c=>{
     const cross=c.branches.length&&!c.branches.includes(branchId);
     const unassignedBranch=!c.branches.length;
     return `<option value="${esc12(c.key)}" ${c.key===selectedKey?'selected':''} ${c.status==='unavailable'?'disabled':''}>${esc12(c.label)} — ${statusAr[c.status]||esc12(c.status)} — حمل ${c.load} طلب — ${esc12(c.type)}${unassignedBranch?' — فرعه غير محدد':''}${cross?' — فرع آخر (إدارة عليا)':''}</option>`;

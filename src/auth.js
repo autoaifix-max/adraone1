@@ -54,10 +54,15 @@ async function publicUser(db, row) {
     ? await db.prepare('SELECT b.* FROM branches b WHERE b.org_id=? ORDER BY b.id').all(effectiveOrgId)
     : await db.prepare('SELECT b.* FROM branches b JOIN user_branches ub ON ub.branch_id=b.id WHERE ub.user_id=? ORDER BY b.id').all(row.id);
   const org = await db.prepare('SELECT id,name,slug FROM organizations WHERE id=?').get(effectiveOrgId).catch(()=>null);
-  return { id: row.id, org_id: effectiveOrgId, home_org_id: row.org_id, org_name: org?.name||null, org_slug: org?.slug||null, email: row.email, name: row.name, role: row.role, phone:row.phone||null, active:row.active!==0, courier_status:row.courier_status||'available', courier_max_active:row.courier_max_active??3, courier_zone:row.courier_zone||null, branches };
+  return { id: row.id, org_id: effectiveOrgId, home_org_id: row.org_id, org_name: org?.name||null, org_slug: org?.slug||null, email: row.email, name: row.name, role: row.role, phone:row.phone||null, active:row.active!==0, courier_status:row.courier_status||'available', courier_max_active:row.courier_max_active??3, courier_zone:row.courier_zone||null, must_change_password:row.must_change_password===1||row.must_change_password===true, branches };
 }
 async function login(db, email, password) {
-  const row = await db.prepare('SELECT * FROM users WHERE email=?').get(String(email || '').trim().toLowerCase());
+  // Branch usernames: admin.<branch> maps to admin.<branch>@durat.local
+  // accounts the owner creates with passwords he chooses. No default
+  // admin/admin account exists in production.
+  let identifier = String(email || '').trim().toLowerCase();
+  if (/^[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*$/.test(identifier)) identifier += '@durat.local';
+  const row = await db.prepare('SELECT * FROM users WHERE email=?').get(identifier);
   if (!row || row.active===0 || !verifyPassword(String(password || ''), row.password_hash)) return null;
   return { token: await createSession(db, row.id), user: await publicUser(db, row) };
 }
@@ -88,5 +93,17 @@ async function assertBranchAccess(db, user, branchId) {
     const e = new Error('لا صلاحية للوصول إلى هذا الفرع'); e.code = 'FORBIDDEN'; throw e;
   }
 }
-module.exports = { hashPassword, verifyPassword, login, userFromToken, publicUser,
+async function changePassword(db, user, currentPassword, newPassword) {
+  const row = await db.prepare('SELECT * FROM users WHERE id=?').get(user.id);
+  if (!row || !verifyPassword(String(currentPassword||''), row.password_hash)) {
+    const e=new Error('كلمة المرور الحالية غير صحيحة'); e.code='VALIDATION'; throw e; }
+  if (String(newPassword||'').length < 12) {
+    const e=new Error('كلمة المرور الجديدة 12 حرفاً فأكثر'); e.code='VALIDATION'; throw e; }
+  if (String(newPassword)===String(currentPassword)) {
+    const e=new Error('اختر كلمة مرور جديدة مختلفة عن المؤقتة'); e.code='VALIDATION'; throw e; }
+  await db.prepare('UPDATE users SET password_hash=?, must_change_password=0 WHERE id=?')
+    .run(hashPassword(String(newPassword)), user.id);
+  return { ok:true, must_change_password:false };
+}
+module.exports = { hashPassword, verifyPassword, login, changePassword, userFromToken, publicUser,
   allowedBranchIds, assertBranchAccess, ROLES, PERMISSIONS, can, assertCan, sessionCookie, tokenFromCookieHeader, SESSION_COOKIE };

@@ -173,6 +173,12 @@ async function getFactoryOrder(db, id) {
   if (!o) return null;
   o.items = await db.prepare('SELECT * FROM factory_order_items WHERE factory_order_id=? ORDER BY id').all(id);
   o.status_ar = FACTORY_STATUS_AR[o.status] || o.status;
+  // Lab routing: Unaizah lab -> Unaizah/Buraidah/Rass, Hail lab -> Hail 3,
+  // Riyadh in-store lab -> Riyadh (branch_settings_json, owner structure).
+  const cfgRow = await db.prepare("SELECT value FROM settings WHERE org_id=? AND key='branch_settings_json'").get(o.org_id).catch(()=>null);
+  let cfg={}; try{cfg=JSON.parse(cfgRow?.value||'{}');}catch(e){}
+  o.lab_key = cfg[o.branch_id]?.lab_key || null;
+  o.lab_name = cfg[o.branch_id]?.lab_name || 'معمل غير مضبوط لهذا الفرع';
   return o;
 }
 async function createFactoryOrder(db, user, { branch_id, items=[], note=null, needed_date=null }={}) {

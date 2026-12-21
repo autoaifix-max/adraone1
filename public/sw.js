@@ -3,11 +3,11 @@
  * so a new deploy is never masked by a stale store on iOS; cache-first
  * only for immutable icons. Install tolerates individual asset
  * failures instead of failing the whole worker on slow mobile data. */
-const C = 'adra-v20';
+const C = 'adra-v21';
 /* Precise precache only: a store customer must not download the whole
    admin (15 scripts) + Leaflet (~160KB) on first visit. Everything else
    is runtime-cached by the fetch handler when actually opened. */
-const ASSETS = ['store.html', 'store.css?v=store7', 'ui.js', 'store.js?v=store7',
+const ASSETS = ['store.html', 'store.css?v=store8', 'ui.js', 'store.js?v=store8',
   'index.html', 'style.css', 'manifest.webmanifest', 'store-manifest.webmanifest',
   '/api/brand/logo.jpg', '/api/store/icon/192.png'];
 self.addEventListener('install', e => {

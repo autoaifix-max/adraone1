@@ -9,7 +9,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { openDb, now, isProduction } = require('./db');
 const { seed, needsSetup, completeSetup, ensureCatalog } = require('./seed');
-const { login, userFromToken, sessionCookie, tokenFromCookieHeader, SESSION_COOKIE } = require('./auth');
+const { login, changePassword, hashPassword, userFromToken, sessionCookie, tokenFromCookieHeader, SESSION_COOKIE } = require('./auth');
 const { runAgent } = require('./agents');
 const { audit } = require('./audit');
 const mv = require('./movement');
@@ -115,6 +115,19 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
           await audit(db, { orgId: r.orgId, userId: r.users.owner, action: 'setup.complete' });
           return send(res, 201, { ok: true }, undefined, {}, env);
         } catch (e) { limiter.recordFailure(key); throw e; }
+      }
+      if (url.pathname === '/api/login/branches' && req.method === 'GET') {
+        // Public branch picker for login: city/branch/username only, no
+        // phones or personal data. Owner keeps his existing login.
+        await seed(db).catch(()=>{});
+        const org = await db.prepare("SELECT id FROM organizations WHERE slug='durat-alenab'").get();
+        const rows = org ? await db.prepare('SELECT id,name_ar,city,slug FROM branches WHERE org_id=? ORDER BY id').all(org.id) : [];
+        const cfgRow = org ? await db.prepare("SELECT value FROM settings WHERE org_id=? AND key='branch_settings_json'").get(org.id) : null;
+        let cfg={}; try{cfg=JSON.parse(cfgRow?.value||'{}');}catch(e){}
+        return send(res, 200, { branches: rows.map(b=>({ id:b.id, name_ar:b.name_ar, city:b.city, slug:b.slug,
+          district:cfg[b.id]?.district||null, username:cfg[b.id]?.username||null,
+          lab_name:cfg[b.id]?.lab_name||null, coming_soon:cfg[b.id]?.coming_soon===true })),
+          note:'المالك يدخل بحسابه الحالي؛ حساب الفرع admin.<branch> ينشئه المالك بكلمة مرور يختارها، ولا توجد كلمة مرور افتراضية.' }, undefined, {}, env);
       }
       if (url.pathname === '/api/login' && req.method === 'POST') {
         const { email, password } = await json(req);
@@ -353,7 +366,53 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
         if (user.role === 'order_receiver' && url.pathname === '/api/settings' && req.method !== 'GET')
           return send(res, 403, { error: 'الإعدادات للإدارة العليا' }, undefined, {}, env);
         const date = q.date || mv.today();
+        if (user.must_change_password && !['/api/me','/api/logout','/api/change-password'].includes(url.pathname))
+          return send(res, 403, { error:'يجب تغيير كلمة المرور المؤقتة عند أول دخول قبل استخدام النظام', code:'MUST_CHANGE_PASSWORD' }, undefined, {}, env);
         if (url.pathname === '/api/me') return send(res, 200, { user }, undefined, {}, env);
+        if (url.pathname === '/api/change-password' && req.method === 'POST') {
+          const body = await json(req);
+          const r = await changePassword(db, user, body.current_password, body.new_password);
+          await audit(db, { orgId:user.org_id, userId:user.id, action:'auth.password.change' });
+          return send(res, 200, r, undefined, {}, env);
+        }
+        if (url.pathname === '/api/branch-logins' && req.method === 'GET') {
+          if (user.role!=='owner') return send(res,403,{error:'ضبط كلمات مرور الفروع للمالك فقط'},undefined,{},env);
+          const rows = await db.prepare('SELECT id,name_ar,city,slug FROM branches WHERE org_id=? ORDER BY id').all(user.org_id);
+          const cfgRow = await db.prepare("SELECT value FROM settings WHERE org_id=? AND key='branch_settings_json'").get(user.org_id);
+          let cfg={}; try{cfg=JSON.parse(cfgRow?.value||'{}');}catch(e){}
+          const out=[];
+          for (const b of rows) { const username=cfg[b.id]?.username||null;
+            const acct=username?await db.prepare('SELECT id,must_change_password,active FROM users WHERE email=?').get(username+'@durat.local'):null;
+            out.push({branch_id:b.id,name_ar:b.name_ar,city:b.city,slug:b.slug,district:cfg[b.id]?.district||null,
+              lab_name:cfg[b.id]?.lab_name||null,username,coming_soon:cfg[b.id]?.coming_soon===true,
+              has_account:!!acct, must_change_password:!!acct&&Number(acct.must_change_password)===1}); }
+          return send(res,200,{branches:out,note:'اضبط كلمة مؤقتة لكل فرع بنفسك هنا؛ سيُجبر الفرع على تغييرها عند أول دخول. لا ترسل كلمات المرور في المحادثة.'},undefined,{},env);
+        }
+        if (url.pathname === '/api/branch-logins' && req.method === 'POST') {
+          if (user.role!=='owner') return send(res,403,{error:'ضبط كلمات مرور الفروع للمالك فقط'},undefined,{},env);
+          const body = await json(req);
+          const branch = await db.prepare('SELECT * FROM branches WHERE id=? AND org_id=?').get(Number(body.branch_id),user.org_id);
+          if (!branch) return send(res,404,{error:'فرع غير معروف'},undefined,{},env);
+          if (String(body.password||'').length<12) return send(res,400,{error:'كلمة المرور المؤقتة 12 حرفاً فأكثر'},undefined,{},env);
+          const cfgRow = await db.prepare("SELECT value FROM settings WHERE org_id=? AND key='branch_settings_json'").get(user.org_id);
+          let cfg={}; try{cfg=JSON.parse(cfgRow?.value||'{}');}catch(e){}
+          const username=cfg[branch.id]?.username;
+          if (!username) return send(res,400,{error:'اسم مستخدم الفرع غير مضبوط بعد'},undefined,{},env);
+          const email=username+'@durat.local';
+          const existing=await db.prepare('SELECT id FROM users WHERE email=?').get(email);
+          let uid;
+          if (existing) { uid=existing.id;
+            await db.prepare("UPDATE users SET password_hash=?,must_change_password=1,active=1,role='branch_manager',org_id=? WHERE id=?")
+              .run(hashPassword(String(body.password)),user.org_id,uid);
+          } else {
+            uid=Number((await db.prepare("INSERT INTO users(org_id,email,name,role,password_hash,created_at,must_change_password) VALUES(?,?,?,'branch_manager',?,?,1)")
+              .run(user.org_id,email,'مدير '+branch.name_ar,hashPassword(String(body.password)),now())).lastInsertRowid);
+          }
+          await db.prepare('DELETE FROM user_branches WHERE user_id=?').run(uid);
+          await db.prepare('INSERT INTO user_branches(user_id,branch_id) VALUES(?,?)').run(uid,branch.id);
+          await audit(db,{orgId:user.org_id,userId:user.id,action:'branch_login.set',entity:'branch:'+branch.id,details:{username}});
+          return send(res,200,{ok:true,branch_id:branch.id,username,must_change_password:true},undefined,{},env);
+        }
         if (url.pathname === '/api/logout' && req.method === 'POST') {
           const tokenHash = crypto.createHash('sha256').update(requestToken(req) || '').digest('hex');
           await db.prepare('DELETE FROM sessions WHERE token_hash=?').run(tokenHash);

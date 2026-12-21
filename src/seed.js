@@ -141,6 +141,68 @@ async function ensureBranchLocations(db, orgId) {
       ON CONFLICT(org_id,key) DO UPDATE SET value=excluded.value`).run(orgId, JSON.stringify(cfg));
   return changed;
 }
+
+/** Durat Alenab network (owner structure 2026-12-21): Unaizah 2 branches +
+ * lab serving Unaizah/Buraidah/Rass, Buraidah 2, Rass 1, Hail 3 + lab,
+ * Riyadh 1 with in-store lab, Hafr Al-Batin coming soon (not open).
+ * Branch phone/coords/district below are from matching public place
+ * records found 2026-12-21 (Google Places records + public listings);
+ * Sadyan has no confirmed coordinates in the public record found, so
+ * none are invented. Existing Unaizah/Riyadh entries keep owner links.
+ * No branch login accounts/passwords are created here: owner creates
+ * <city>.<branch>@durat.local accounts with passwords he chooses. */
+const DURAT_LABS = [
+  { key:'unaizah-lab', name_ar:'معمل عنيزة', city:'عنيزة', serves:['al-fakhriyah','al-qadisiyah','buraidah-basatin','buraidah-north','rass'] },
+  { key:'hail-lab', name_ar:'معمل حائل', city:'حائل', serves:['hail-naqrah','hail-sadyan','hail-wadi'] },
+  { key:'riyadh-lab', name_ar:'معمل الرياض داخل المحل', city:'الرياض', serves:['riyadh'] },
+];
+const DURAT_BRANCHES = [
+  { slug:'al-fakhriyah', name_ar:'الفاخرية', name_en:'Al Fakhriyah', city:'عنيزة', district:'الريان (سجل عام)', username:'unaizah.fakhriyah', lab_key:'unaizah-lab', phone:'0554963032', whatsapp_number:'966554963032', lat:26.07635, lng:43.97828, maps_url:'https://maps.app.goo.gl/e6b5EmjNt8aGouA26', source:'سجل مكان عام مطابق + رابط المالك' },
+  { slug:'al-qadisiyah', name_ar:'القادسية', name_en:'Al Qadisiyah', city:'عنيزة', district:'القادسية/الأشرفية', username:'unaizah.qadisiyah', lab_key:'unaizah-lab', phone:'0502103190', whatsapp_number:'966502103190', lat:26.1059745, lng:44.0030316, maps_url:'https://maps.app.goo.gl/6hafqk9mXS4Dvuqe9?g_st=AC', source:'سجل مكان عام مطابق + رابط المالك' },
+  { slug:'buraidah-basatin', name_ar:'بريدة — البساتين', name_en:'Buraidah Al Basatin', city:'بريدة', district:'البساتين', username:'buraidah.basatin', lab_key:'unaizah-lab', phone:'0536192835', whatsapp_number:'966536192835', lat:26.318216, lng:44.016527, source:'سجل مكان عام: درة العنب بريدة حي البساتين' },
+  { slug:'buraidah-north', name_ar:'بريدة — الشمال', name_en:'Buraidah North', city:'بريدة', district:'النهضة/الشمال', username:'buraidah.north', lab_key:'unaizah-lab', phone:'0554731118', whatsapp_number:'966554731118', lat:26.412991, lng:43.923341, source:'سجل مكان عام: درة العنب فرع الشمال حي النهضة' },
+  { slug:'rass', name_ar:'الرس', name_en:'Ar Rass', city:'الرس', district:'الملك عبدالعزيز — شارع النخيل', username:'rass.main', lab_key:'unaizah-lab', phone:'0538533449', whatsapp_number:'966538533449', lat:25.863977, lng:43.492488, source:'سجل مكان عام: درة العنب الرس شارع النخيل' },
+  { slug:'hail-naqrah', name_ar:'حائل — النقرة', name_en:'Hail An Naqrah', city:'حائل', district:'النقرة — فهد العلى العريفي', username:'hail.naqrah', lab_key:'hail-lab', phone:'0539937995', whatsapp_number:'966539937995', lat:27.487485, lng:41.677104, source:'سجل مكان عام: درة العنب حائل النقرة' },
+  { slug:'hail-sadyan', name_ar:'حائل — صديان', name_en:'Hail Sadyan', city:'حائل', district:'صديان/المنتزه الشرقي', username:'hail.sadyan', lab_key:'hail-lab', phone:'0554589110', whatsapp_number:'966554589110', source:'سجل عام: درة العنب فرع صديان المنتزه الشرقي؛ إحداثيات غير مؤكدة' },
+  { slug:'hail-wadi', name_ar:'حائل — الوادي', name_en:'Hail Al Wadi', city:'حائل', district:'الوادي — سعود بن عبدالمحسن', username:'hail.wadi', lab_key:'hail-lab', phone:'0552690844', whatsapp_number:'966552690844', lat:27.434551, lng:41.603668, source:'سجل مكان عام: درة العنب فرع الوادي حائل' },
+  { slug:'riyadh', name_ar:'الرياض', name_en:'Riyadh Al Yarmuk', city:'الرياض', district:'اليرموك — شارع النجاح', username:'riyadh.yarmuk', lab_key:'riyadh-lab', phone:'0531914993', whatsapp_number:'966531914993', lat:24.812827, lng:46.799237, maps_url:'https://maps.app.goo.gl/K6NxK68H7zPsdbrP7?g_st=AC', manager_name:'أبو مانع', source:'رابط ورقم المالك + سجل مكان عام مطابق' },
+  { slug:'hafr-albatin', name_ar:'حفر الباطن — قريباً', name_en:'Hafr Al-Batin (soon)', city:'حفر الباطن', district:'قريباً — غير مفتوح', username:'hafr.main', lab_key:null, coming_soon:true, source:'إعلان المالك: قريباً؛ لا سجل مفتوح مؤكد' },
+];
+async function ensureDuratNetwork(db, orgId) {
+  const labName = Object.fromEntries(DURAT_LABS.map(l=>[l.key,l.name_ar]));
+  const insB = db.prepare('INSERT INTO branches(org_id,name_ar,name_en,city,slug) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING');
+  for (const b of DURAT_BRANCHES) await insB.run(orgId, b.name_ar, b.name_en, b.city, b.slug);
+  const branches = await db.prepare('SELECT id,slug FROM branches WHERE org_id=?').all(orgId);
+  const bySlug = Object.fromEntries(branches.map(b=>[b.slug,b.id]));
+  const owners = await db.prepare("SELECT id FROM users WHERE org_id=? AND role='owner'").all(orgId);
+  for (const o of owners) for (const bid of Object.values(bySlug))
+    await db.prepare('INSERT INTO user_branches(user_id,branch_id) VALUES(?,?) ON CONFLICT DO NOTHING').run(o.id, bid);
+  const row = await db.prepare("SELECT value FROM settings WHERE org_id=? AND key='branch_settings_json'").get(orgId);
+  let cfg = {}; try { cfg = JSON.parse(row?.value || '{}'); } catch (e) { cfg = {}; }
+  if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) cfg = {};
+  let changed = false;
+  for (const b of DURAT_BRANCHES) {
+    const id = bySlug[b.slug]; if (!id) continue;
+    const cur = (cfg[id] && typeof cfg[id]==='object') ? cfg[id] : {};
+    const next = { ...cur };
+    // Fill only missing public facts; admin corrections always win.
+    for (const k of ['district','phone','whatsapp_number','maps_url','manager_name','source'])
+      if (!next[k] && b[k]) next[k] = b[k];
+    if ((next.lat===undefined||next.lng===undefined) && b.lat!==undefined) { next.lat=b.lat; next.lng=b.lng; }
+    if (b.username && next.username!==b.username) next.username=b.username;
+    if (!next.lab_key && b.lab_key) { next.lab_key=b.lab_key; next.lab_name=labName[b.lab_key]; }
+    if (b.coming_soon && next.coming_soon===undefined) next.coming_soon=true;
+    if (JSON.stringify(next)!==JSON.stringify(cur)) { cfg[id]=next; changed=true; }
+  }
+  if (changed)
+    await db.prepare(`INSERT INTO settings(org_id,key,value) VALUES(?,'branch_settings_json',?)
+      ON CONFLICT(org_id,key) DO UPDATE SET value=excluded.value`).run(orgId, JSON.stringify(cfg));
+  const network = { labs:DURAT_LABS, branches:DURAT_BRANCHES.map(b=>({slug:b.slug,name_ar:b.name_ar,city:b.city,district:b.district,username:b.username,lab_key:b.lab_key,coming_soon:!!b.coming_soon})) };
+  await db.prepare(`INSERT INTO settings(org_id,key,value) VALUES(?,'durat_network_json',?)
+    ON CONFLICT(org_id,key) DO UPDATE SET value=excluded.value`).run(orgId, JSON.stringify(network));
+  return { branches: branches.length, labs: DURAT_LABS.length };
+}
+
 /** Owner-approved Durat Alenab delivery policy (2026-12-20): free for
  * customers within 5 drive-minutes of the fulfilling branch at any order
  * value; free for orders of 50 SAR or more anywhere in Unaizah; 10 SAR for
@@ -244,6 +306,7 @@ async function seed(db, env = process.env, { enforceWorkHours=true }={}) {
   const { orgId, created } = await ensureOrg(db);
   await seedCatalog(db, orgId);
   await ensureRiyadhBranch(db, orgId);
+  await ensureDuratNetwork(db, orgId);
   await ensureBranchLocations(db, orgId);
   await ensureDeliveryPolicy(db, orgId);
   await ensureWorkHoursPolicy(db, orgId, { enforce:enforceWorkHours });
@@ -265,4 +328,4 @@ if (require.main === module) {
     try { console.log(await seed(db)); } finally { await db.close(); }
   })().catch(e => { console.error(e.message); process.exit(1); });
 }
-module.exports = { seed, resolveSeedPasswords, needsSetup, completeSetup, ensureCatalog, ensureBranchLocations, BRANCH_LOCATIONS, ensureDeliveryPolicy, DELIVERY_POLICY, ensureWorkHoursPolicy, WORK_HOURS_POLICY, ensureRiyadhBranch, CATALOG };
+module.exports = { seed, resolveSeedPasswords, needsSetup, completeSetup, ensureCatalog, ensureBranchLocations, BRANCH_LOCATIONS, ensureDeliveryPolicy, DELIVERY_POLICY, ensureWorkHoursPolicy, WORK_HOURS_POLICY, ensureRiyadhBranch, ensureDuratNetwork, DURAT_BRANCHES, DURAT_LABS, CATALOG };

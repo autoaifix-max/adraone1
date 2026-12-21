@@ -31,7 +31,7 @@ test('speed: courier can be assigned to a brand-new delivery order',async()=>{
   const products=await mv.listProducts(db,owner);
   const kubba=products.find(p=>p.name==='كبة');
   const prof=await delivery.createCourierProfile(db,owner,
-    {name:'مندوب اختبار سرعة',phone:'966500000001',branch_ids:[]});
+    {name:'مندوب اختبار سرعة',phone:'966500000001',branch_ids:[owner.branches[0].id]});
   const o=await ops.createOrder(db,{branch_id:owner.branches[0].id,
     customer_name:'عميل اختبار',customer_phone:'0500000000',
     customer_address:'حي القادسية',fulfillment:'delivery',
@@ -72,7 +72,7 @@ test('speed UI: lazy leaflet, day bottom-nav, sticky POS, quick qty, toasts, per
   const sw=pub('sw.js');
   /* Lean precache (2026-12-21): store customers must not download admin
      scripts + Leaflet; those runtime-cache when actually opened. */
-  for(const a of ['ui.js','store.js?v=store7','store.html'])
+  for(const a of ['ui.js','store.js?v=store8','store.html'])
     assert.ok(sw.includes(a),'PWA precache includes '+a);
   assert.ok(!sw.slice(0,sw.indexOf('];')).includes('app6.js'),
     'admin scripts are not precached for store customers');

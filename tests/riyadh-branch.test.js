@@ -14,7 +14,7 @@ async function fixture(){
 
 test('Riyadh branch: seeded once, owner linked, Unaizah manager isolated, owner location/contact/manager',async()=>{
   const {db,owner,mgrF,branches}=await fixture();
-  assert.equal(branches.length,3);
+  assert.equal(branches.length,10);
   const riyadh=branches.find(b=>b.slug==='riyadh');
   assert.ok(riyadh); assert.equal(riyadh.name_ar,'الرياض'); assert.equal(riyadh.city,'الرياض');
   assert.equal(mgrF.branches.length,1);
@@ -50,7 +50,7 @@ test('Riyadh delivery scope: 50+ free inside Riyadh, far under 50 = 10, near fre
 test('acceptance order per branch in isolated test data + closing isolation',async()=>{
   const {db,owner,branches,byName}=await fixture();
   const kubba=byName('كبة');
-  for(const b of branches){
+  for(const b of branches.filter(x=>x.slug!=='hafr-albatin')){
     await mv.saveReceiving(db,owner,b.id,mv.today(),[{product_id:kubba.id,received:30}]);
     const o=await ops.createOrder(db,{branch_id:b.id,customer_name:'عميل تجريبي',
       customer_phone:'0500000099',customer_address:'حي تجريبي',fulfillment:'delivery',
@@ -66,7 +66,7 @@ test('acceptance order per branch in isolated test data + closing isolation',asy
   }
   const first=await launch.firstDay(db,owner,{branch_id:branches.find(b=>b.slug==='riyadh').id,env:{}});
   assert.equal(first.branch.city,'الرياض');
-  assert.equal(first.branches.length,3);
+  assert.equal(first.branches.length,10);
   assert.match(first.items.find(i=>i.key==='delivery_fees').detail,/داخل الرياض/);
   assert.equal(first.items.find(i=>i.key==='branch_coordinates').done,true);
   await db.close();
