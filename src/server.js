@@ -29,6 +29,8 @@ const launch = require('./launch');
 const marketing = require('./marketing');
 const storePlus = require('./store-plus');
 const owner = require('./owner');
+const opsPlus = require('./ops-plus');
+const labAccess = require('./lab-access');
 const { toCsv, toXlsx, toCsvRows, toXlsxRows } = require('./exporter');
 const { backupDb, verifyBackup, POSTGRES_BACKUP_MSG } = require('./backup');
 const { createLoginLimiter } = require('./ratelimit');
@@ -403,6 +405,18 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
           return send(res, 403, { error: 'مستلم الطلبات يصل إلى الطلبات وما يتصل بها فقط' }, undefined, {}, env);
         if (user.role === 'order_receiver' && url.pathname === '/api/settings' && req.method !== 'GET')
           return send(res, 403, { error: 'الإعدادات للإدارة العليا' }, undefined, {}, env);
+        if (user.role === 'lab_manager'
+            && !['/api/me','/api/logout','/api/change-password','/api/products','/api/notifications','/api/lab/board','/api/lab/production','/api/lab/dispatch','/api/lab/labs','/api/factory-orders','/api/purchases/board','/api/purchases','/api/suppliers','/api/home'].includes(url.pathname)
+            && !/^\/api\/factory-orders\/\d+\/transition$/.test(url.pathname)
+            && !/^\/api\/purchases\/\d+\/(ordered|receive|cancel)$/.test(url.pathname)
+            && !/^\/api\/notifications\/\d+\/ack$/.test(url.pathname))
+          return send(res, 403, { error: 'حساب المعمل يصل إلى معمله ومشترياته فقط' }, undefined, {}, env);
+        if (user.role === 'purchasing_manager'
+            && !['/api/me','/api/logout','/api/change-password','/api/products','/api/notifications','/api/purchases/board','/api/purchases','/api/suppliers','/api/purchases/material-stock/adjust','/api/modern/inventory','/api/home'].includes(url.pathname)
+            && !/^\/api\/purchases\/\d+\/(ordered|receive|cancel)$/.test(url.pathname)
+            && !/^\/api\/supplier-invoices\/\d+\/file$/.test(url.pathname)
+            && !/^\/api\/notifications\/\d+\/ack$/.test(url.pathname))
+          return send(res, 403, { error: 'حساب المشتريات يصل إلى المشتريات والمخزون فقط' }, undefined, {}, env);
         const date = q.date || mv.today();
         if (user.must_change_password && !['/api/me','/api/logout','/api/change-password'].includes(url.pathname))
           return send(res, 403, { error:'يجب تغيير كلمة المرور المؤقتة عند أول دخول قبل استخدام النظام', code:'MUST_CHANGE_PASSWORD' }, undefined, {}, env);
@@ -511,16 +525,21 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
         const prod = url.pathname.match(/^\/api\/products\/(\d+)$/);
         if (prod && req.method === 'PUT') return send(res, 200, await mv.updateProduct(db, user, Number(prod[1]), await json(req)), undefined, {}, env);
         /* branch day */
-        const dayM = url.pathname.match(/^\/api\/branches\/(\d+)\/day(?:\/(receiving|fill-receiving|ready|closing|approve|correct|attachment))?$/);
+        const dayM = url.pathname.match(/^\/api\/branches\/(\d+)\/day(?:\/(receiving|fill-receiving|ready|closing|approve|correct|attachment|financials|expenses|notify-owner))?$/);
         if (dayM) {
           const branchId = Number(dayM[1]); const action = dayM[2];
           if (!action && req.method === 'GET') return send(res, 200, await mv.dayView(db, user, branchId, date), undefined, {}, env);
+          if (action === 'financials' && req.method === 'GET')
+            return send(res, 200, await opsPlus.getClosingFinancials(db, user, branchId, date), undefined, {}, env);
           const body = await json(req); const d = body.date || date;
           if (action === 'receiving') return send(res, 200, await mv.saveReceiving(db, user, branchId, d, body.lines || []), undefined, {}, env);
           if (action === 'fill-receiving') return send(res, 200, await mv.fillReceiving(db, user, branchId, d, body.source), undefined, {}, env);
           if (action === 'ready') return send(res, 200, await mv.markReady(db, user, branchId, d), undefined, {}, env);
           if (action === 'closing') return send(res, 200, await mv.saveClosingDraft(db, user, branchId, d, body.lines || [], body.note ?? null), undefined, {}, env);
-          if (action === 'approve') return send(res, 200, await mv.approveClose(db, user, branchId, d), undefined, {}, env);
+          if (action === 'financials') return send(res, 200, await opsPlus.saveClosingFinancials(db, user, branchId, d, body), undefined, {}, env);
+          if (action === 'expenses') return send(res, 201, await opsPlus.addDayExpense(db, user, branchId, d, body), undefined, {}, env);
+          if (action === 'notify-owner') return send(res, 200, await opsPlus.notifyOwnerClosing(db, user, branchId, d, env, {force:Boolean(body.force)}), undefined, {}, env);
+          if (action === 'approve') return send(res, 200, await opsPlus.approveClosing(db, user, branchId, d, body, env), undefined, {}, env);
           if (action === 'correct') return send(res, 200, await mv.correctClosed(db, user, branchId, d, body), undefined, {}, env);
           if (action === 'attachment') return send(res, 201, await mv.saveAttachment(db, user, branchId, d, body), undefined, {}, env);
         }
@@ -532,6 +551,15 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
           return send(res, 200, att.data, att.mime,
             { 'Content-Disposition': `inline; filename="${att.filename.replace(/[^\w.\-]/g, '_')}"`,
               'Cache-Control': 'private, no-store' }, env);
+        }
+        const expM = url.pathname.match(/^\/api\/branches\/(\d+)\/day\/expenses\/(\d+)$/);
+        if (expM && req.method === 'DELETE')
+          return send(res, 200, await opsPlus.deleteDayExpense(db, user, Number(expM[1]), date, Number(expM[2])), undefined, {}, env);
+        const expReceiptM = url.pathname.match(/^\/api\/day-expenses\/(\d+)\/receipt$/);
+        if (expReceiptM && req.method === 'GET') {
+          const r = await opsPlus.getExpenseReceipt(db, user, Number(expReceiptM[1]));
+          if (!r) return send(res, 404, { error: 'إيصال غير موجود' }, undefined, {}, env);
+          return send(res, 200, r.data, r.mime, { 'Content-Disposition': `inline; filename="${r.filename.replace(/[^\w.\-]/g,'_')}"`, 'Cache-Control':'private, no-store' }, env);
         }
         /* transfers */
         if (url.pathname === '/api/transfers' && req.method === 'GET')
@@ -703,6 +731,11 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
         if (url.pathname === '/api/report/day') {
           const branchId = Number(q.branch_id || user.branches[0]?.id);
           const report = await ops.dayReport(db, user, branchId, q.date || date);
+          const closing = await opsPlus.getClosingFinancials(db, user, branchId, q.date || date).catch(()=>null);
+          if (closing) { report.text = closing.report_text; report.financials = closing.financials;
+            report.expenses = closing.expenses; report.recorded_sales = closing.recorded_sales;
+            report.variance = closing.variance; report.net = closing.net;
+            report.whatsapp_link = closing.owner_whatsapp_link || report.whatsapp_link; }
           if (q.format === 'html') return send(res, 200, report.html, 'text/html; charset=utf-8', {}, env);
           if (q.format === 'svg') return send(res, 200, report.svg, 'image/svg+xml',
             { 'Content-Disposition': 'attachment; filename="adra-day-report.svg"' }, env);
@@ -1088,6 +1121,45 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
         const facM = url.pathname.match(/^\/api\/factory-orders\/(\d+)\/transition$/);
         if (facM && req.method === 'POST')
           return send(res, 200, await apps.transitionFactoryOrder(db, user, Number(facM[1]), await json(req)), undefined, {}, env);
+        /* ---- lab app + purchasing app ---- */
+        if (url.pathname === '/api/lab/labs' && req.method === 'GET') {
+          await labAccess.ensureLabs(db,user.org_id);
+          const allowed=await labAccess.allowedLabKeys(db,user);
+          const labs=(await labAccess.listLabsRaw(db,user.org_id)).filter(l=>allowed.includes(l.lab_key));
+          return send(res,200,{labs},undefined,{},env);
+        }
+        if (url.pathname === '/api/lab/labs' && req.method === 'POST')
+          return send(res,201,await labAccess.createLab(db,user,await json(req)),undefined,{},env);
+        if (url.pathname === '/api/lab/board' && req.method === 'GET')
+          return send(res,200,await opsPlus.labBoard(db,user,{date:q.date||date,lab_key:q.lab_key||null}),undefined,{},env);
+        if (url.pathname === '/api/lab/production' && req.method === 'POST')
+          return send(res,200,await opsPlus.saveLabProduction(db,user,await json(req)),undefined,{},env);
+        if (url.pathname === '/api/lab/dispatch' && req.method === 'POST')
+          return send(res,201,await opsPlus.createLabDispatch(db,user,await json(req)),undefined,{},env);
+        if (url.pathname === '/api/purchases/board' && req.method === 'GET')
+          return send(res,200,await opsPlus.purchaseBoard(db,user),undefined,{},env);
+        if (url.pathname === '/api/suppliers' && req.method === 'GET')
+          return send(res,200,{rows:await opsPlus.listSuppliers(db,user)},undefined,{},env);
+        if (url.pathname === '/api/suppliers' && req.method === 'POST')
+          return send(res,201,await opsPlus.createSupplier(db,user,await json(req)),undefined,{},env);
+        if (url.pathname === '/api/purchases' && req.method === 'POST')
+          return send(res,201,await opsPlus.createPurchase(db,user,await json(req)),undefined,{},env);
+        if (url.pathname === '/api/purchases/material-stock/adjust' && req.method === 'POST')
+          return send(res,200,await opsPlus.adjustMaterialStock(db,user,await json(req)),undefined,{},env);
+        const purM = url.pathname.match(/^\/api\/purchases\/(\d+)\/(decide|ordered|receive|cancel)$/);
+        if (purM && req.method === 'POST') {
+          const body=await json(req); const id=Number(purM[1]);
+          if(purM[2]==='decide') return send(res,200,await opsPlus.decidePurchaseOwner(db,user,{id,...body}),undefined,{},env);
+          if(purM[2]==='ordered') return send(res,200,await opsPlus.markPurchaseOrdered(db,user,id),undefined,{},env);
+          if(purM[2]==='receive') return send(res,200,await opsPlus.receivePurchase(db,user,id,body),undefined,{},env);
+          return send(res,200,await opsPlus.cancelPurchase(db,user,id),undefined,{},env);
+        }
+        const invFileM = url.pathname.match(/^\/api\/supplier-invoices\/(\d+)\/file$/);
+        if (invFileM && req.method === 'GET') {
+          const r=await opsPlus.getSupplierInvoiceFile(db,user,Number(invFileM[1]));
+          if(!r)return send(res,404,{error:'ملف فاتورة غير موجود'},undefined,{},env);
+          return send(res,200,r.data,r.mime,{'Content-Disposition':`inline; filename="${r.filename.replace(/[^\w.\-]/g,'_')}"`,'Cache-Control':'private, no-store'},env);
+        }
         if (url.pathname === '/api/backup' && req.method === 'POST') {
           if (user.role !== 'owner') return send(res, 403, { error: 'النسخ الاحتياطي للإدارة العليا' }, undefined, {}, env);
           if (db.engine !== 'sqlite') return send(res, 501, { error: POSTGRES_BACKUP_MSG }, undefined, {}, env);

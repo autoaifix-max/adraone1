@@ -63,12 +63,12 @@ async function startApp(){
   if(!me) me=(await api('/api/me')).user;
   if(me.must_change_password){ $('loginBox').hidden=true; $('changePwBox').hidden=false; return; }
   $('loginBox').hidden=true; $('app').hidden=false;
-  $('who').textContent=`${me.name} — ${me.branches.map(b=>b.name_ar).join('، ')}`;
+  $('who').textContent=`${me.name} — ${me.role_ar||''}${me.branches.length?' — '+me.branches.map(b=>b.name_ar).join('، '):''}${me.lab_keys?.length?' — معامل '+me.lab_keys.join('، '):''}`;
   const opts=me.branches.map(b=>`<option value="${b.id}">${esc(b.name_ar)}</option>`).join('');
   $('branchSel').innerHTML=opts; $('trFrom').innerHTML=opts; $('trTo').innerHTML=opts;
   if(me.branches[1]) $('trTo').value=me.branches[1].id;
   for(const id of ['dateSel','dashFrom','dashTo','repFrom','repTo']) $(id).value=todayStr();
-  await loadProducts(); await loadDay(); await loadTransfers();
+  await loadProducts(); if(me.branches.length){ await loadDay(); await loadTransfers(); }
   bubble('مرحباً. سجّل استلام اليوم من تبويب «اليوم»، وأغلق في نهاية الدوام بالمتبقي والهدر، وسأحسب المباع.');
 }
 document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{
@@ -164,8 +164,12 @@ $('approveBtn').onclick=async()=>{
       r.onload=()=>res(String(r.result).split(',')[1]); r.onerror=rej; r.readAsDataURL(f);});
       await api(`/api/branches/${branchId()}/day/attachment`,{method:'POST',
         body:JSON.stringify({date:date(),filename:f.name,mime:f.type,data_base64:b64})}); }
-    dayView=await api(`/api/branches/${branchId()}/day/approve`,{method:'POST',body:JSON.stringify({date:date()})});
-    renderDay(); toast('اعتمد الإغلاق. المباع المحسوب: '+dayView.totals.sold);
+    const closing=await api(`/api/branches/${branchId()}/day/approve`,{method:'POST',body:JSON.stringify({date:date(),
+      financials:{cash_sales:Number(document.getElementById('finCash')?.value||0),card_sales:Number(document.getElementById('finCard')?.value||0),
+      other_sales:Number(document.getElementById('finOther')?.value||0),variance_note:document.getElementById('finVarianceNote')?.value||null}})});
+    dayView=closing.view; renderDay();
+    if(window.renderClosingFinancials) renderClosingFinancials(closing);
+    toast('اعتمد الإغلاق وأُرسل للمالك داخل النظام. المباع: '+dayView.totals.sold+' · الصافي: '+(closing.net??'—')+' ر.س');
   }catch(e){ $('closeErrors').textContent=e.message; }
 };
 /* transfers */

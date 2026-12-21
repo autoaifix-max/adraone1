@@ -77,12 +77,12 @@ $3('fbLoad').onclick=loadFeedback;
 async function loadStaff(){ try{
   const {rows}=await api('/api/staff');
   $3('staffList').innerHTML=rows.map(u=>`<div class="line"><div><b>${esc(u.name)}</b>
-    <span class="badge">${esc(u.role_ar)}</span><small>${esc(u.email)} · ${u.branches.map(b=>esc(b.name_ar)).join('، ')||'كل الفروع'}</small></div><span></span></div>`).join('');
+    <span class="badge">${esc(u.role_ar)}</span><small>${esc(u.email)} · ${u.branches.map(b=>esc(b.name_ar)).join('، ')||'بلا فرع'}${u.lab_keys?.length?' · معامل: '+u.lab_keys.map(esc).join('، '):''}</small></div><span></span></div>`).join('');
 }catch(e){ $3('staffList').textContent=e.message; } }
 $3('stfCreate').onclick=async()=>{ try{
   await api('/api/staff',{method:'POST',body:JSON.stringify({name:$3('stfName').value,email:$3('stfEmail').value,
     role:$3('stfRole').value,password:$3('stfPass').value,
-    branch_ids:$3('stfBranch').value?[Number($3('stfBranch').value)]:[]})});
+    branch_ids:$3('stfBranch').value?[Number($3('stfBranch').value)]:[],lab_keys:$3('stfLab')?.value?[$3('stfLab').value]:[]})});
   $3('stfPass').value=''; loadStaff(); toast('أُنشئ حساب الموظف');
 }catch(e){ alert(e.message); } };
 async function loadExportStatus(){ try{

@@ -25,7 +25,7 @@ const phoneNorm=p=>{let d=String(p||'').replace(/\D/g,'');if(d.startsWith('00'))
   if(d.startsWith('0'))d='966'+d.slice(1);return d;};
 const jsonParse=(s,f)=>{try{return JSON.parse(s||'');}catch(e){return f;}};
 function assertOwner(user){if(user.role!=='owner')throw err('للإدارة العليا فقط','FORBIDDEN');}
-function assertManager(user){if(!['owner','branch_manager','branch_supervisor'].includes(user.role))
+function assertManager(user){if(!['owner','branch_manager','branch_supervisor','lab_manager','purchasing_manager'].includes(user.role))
   throw err('للمدير أو المشرف أو الإدارة العليا فقط','FORBIDDEN');}
 function assertOps(user){if(!['owner','branch_manager','branch_supervisor','order_receiver'].includes(user.role))
   throw err('لا صلاحية تشغيل لهذا الإجراء','FORBIDDEN');}
@@ -421,8 +421,11 @@ async function inventoryBoard(db,user){
     .lines.push(r);const c=r.unit_cost==null?null:r.qty*(1+(r.waste_pct||0)/100)*r.unit_cost;
     if(c==null)byProduct[r.product_id].cost_known=false;else byProduct[r.product_id].cost=r2(byProduct[r.product_id].cost+c);}
   for(const v of Object.values(byProduct))v.margin_sar=v.cost_known&&v.price!=null?r2(v.price-v.cost):null;
-  const purchases=await db.prepare('SELECT * FROM purchase_orders WHERE org_id=? ORDER BY id DESC LIMIT 20').all(user.org_id);
-  const invoices=await db.prepare('SELECT * FROM supplier_invoices WHERE org_id=? ORDER BY id DESC LIMIT 20').all(user.org_id);
+  const purchaseScopeIds=user.role==='owner'?null:ids;
+  const purchases=(await db.prepare('SELECT * FROM purchase_orders WHERE org_id=? ORDER BY id DESC LIMIT 50').all(user.org_id))
+    .filter(p=>!purchaseScopeIds||purchaseScopeIds.includes(Number(p.branch_id))||(p.lab_key&&(user.lab_keys||[]).includes(p.lab_key))).slice(0,20);
+  const invoices=(await db.prepare('SELECT * FROM supplier_invoices WHERE org_id=? ORDER BY id DESC LIMIT 50').all(user.org_id))
+    .filter(i=>user.role==='owner'||ids.includes(Number(i.branch_id))||purchases.some(p=>p.id===i.purchase_order_id)).slice(0,20);
   return {ingredients,stock:stock.map(s=>({...s,low:s.qty<=s.reorder_point})),
     recipes:Object.values(byProduct),purchase_orders:purchases.map(p=>({...p,lines:jsonParse(p.lines_json,[])})),
     supplier_invoices:invoices.map(i=>({...i,rows:jsonParse(i.rows_json,[]),missing:jsonParse(i.missing_json,[])})),
@@ -528,7 +531,7 @@ async function proposePurchase(db,user,{branch_id=null}={}){
   return {id,status:'proposed',lines,total_sar:total,note:'مقترح فقط؛ اعتماد المدير لا يرسل للمورد تلقائياً.'};
 }
 async function decidePurchase(db,user,{id,approve}={}){
-  assertManager(user);
+  if(user.role!=='owner')throw err('اعتماد طلب الشراء للمالك فقط','FORBIDDEN');
   const r=await db.prepare(`UPDATE purchase_orders SET status=?,approved_by=?,updated_at=? WHERE id=? AND org_id=? AND status='proposed'`)
     .run(approve?'approved':'rejected',user.id,now(),Number(id),user.org_id);
   if(!Number(r.changes))throw err('طلب شراء مقترح غير موجود','NOT_FOUND');

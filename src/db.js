@@ -43,7 +43,7 @@ function resolveEngine(env = process.env) {
 
 /* ---------------- SQL translation (SQLite dialect -> Postgres) ---------------- */
 // Tables without an `id` column: RETURNING id must not be appended for these.
-const NO_ID_TABLES = new Set(['sessions', 'user_branches', 'settings', 'org_subscriptions', 'push_vapid_keys']);
+const NO_ID_TABLES = new Set(['sessions', 'user_branches', 'settings', 'org_subscriptions', 'push_vapid_keys', 'user_labs']);
 
 /** Replace `?` placeholders with $1..$n, skipping '...' and "..." literals. */
 function convertPlaceholders(sql) {
@@ -84,7 +84,7 @@ const bind = args => args.map(a => (a === undefined ? null : a));
 const SQLITE_SCHEMA = `
   CREATE TABLE IF NOT EXISTS organizations(id INTEGER PRIMARY KEY, name TEXT NOT NULL, slug TEXT UNIQUE NOT NULL, created_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS branches(id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL REFERENCES organizations(id), name_ar TEXT NOT NULL, name_en TEXT NOT NULL, city TEXT NOT NULL, slug TEXT NOT NULL, UNIQUE(org_id, slug));
-  CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL REFERENCES organizations(id), email TEXT UNIQUE NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('owner','branch_manager','courier','order_receiver','branch_supervisor','accountant_readonly')), password_hash TEXT NOT NULL, created_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL REFERENCES organizations(id), email TEXT UNIQUE NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('owner','branch_manager','courier','order_receiver','branch_supervisor','accountant_readonly','lab_manager','purchasing_manager')), password_hash TEXT NOT NULL, created_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS user_branches(user_id INTEGER NOT NULL REFERENCES users(id), branch_id INTEGER NOT NULL REFERENCES branches(id), PRIMARY KEY(user_id, branch_id));
   CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), expires_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS imports(id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL, source TEXT NOT NULL, filename TEXT, rows_total INTEGER NOT NULL, rows_inserted INTEGER NOT NULL, rows_duplicate INTEGER NOT NULL, rows_rejected INTEGER NOT NULL, imported_by INTEGER, imported_at TEXT NOT NULL);
@@ -211,6 +211,22 @@ const SQLITE_SCHEMA = `
   CREATE TABLE IF NOT EXISTS store_funnel_events(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,event TEXT NOT NULL CHECK(event IN ('visit','cart','checkout_start','order','cancelled','cart_abandoned')),session_hash TEXT,branch_id INTEGER,reason TEXT,cart_value REAL,items_count INTEGER,order_code TEXT,created_at TEXT NOT NULL);
   CREATE INDEX IF NOT EXISTS idx_store_funnel_org ON store_funnel_events(org_id,event,created_at);
   CREATE TABLE IF NOT EXISTS owner_decisions(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,kind TEXT NOT NULL,ref_id INTEGER,title TEXT NOT NULL,decision TEXT NOT NULL,result_json TEXT,before_json TEXT,decided_by INTEGER,created_at TEXT NOT NULL);
+
+  CREATE TABLE IF NOT EXISTS day_financials(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,branch_id INTEGER NOT NULL,day_id INTEGER NOT NULL UNIQUE,date TEXT NOT NULL,cash_sales REAL NOT NULL DEFAULT 0,card_sales REAL NOT NULL DEFAULT 0,other_sales REAL NOT NULL DEFAULT 0,variance_note TEXT,report_text TEXT,owner_notified_at TEXT,whatsapp_status TEXT,whatsapp_link TEXT,entered_by INTEGER,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS day_expenses(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,branch_id INTEGER NOT NULL,day_id INTEGER NOT NULL,date TEXT NOT NULL,category TEXT NOT NULL,amount REAL NOT NULL,reason TEXT NOT NULL,payment_method TEXT NOT NULL DEFAULT 'cash',source_type TEXT,source_id INTEGER,receipt_filename TEXT,receipt_mime TEXT,receipt_data BLOB,created_by INTEGER,created_at TEXT NOT NULL,UNIQUE(org_id,source_type,source_id));
+  CREATE TABLE IF NOT EXISTS labs(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,lab_key TEXT NOT NULL,name_ar TEXT NOT NULL,city TEXT,active INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,UNIQUE(org_id,lab_key));
+  CREATE TABLE IF NOT EXISTS user_labs(org_id INTEGER NOT NULL,user_id INTEGER NOT NULL,lab_key TEXT NOT NULL,PRIMARY KEY(user_id,lab_key));
+  CREATE TABLE IF NOT EXISTS lab_production(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,lab_key TEXT NOT NULL,date TEXT NOT NULL,product_id INTEGER NOT NULL,qty_produced REAL NOT NULL DEFAULT 0,note TEXT,entered_by INTEGER,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,UNIQUE(org_id,lab_key,date,product_id));
+  CREATE TABLE IF NOT EXISTS suppliers(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,name TEXT NOT NULL,phone TEXT,note TEXT,active INTEGER NOT NULL DEFAULT 1,created_by INTEGER,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,UNIQUE(org_id,name));
+  CREATE TABLE IF NOT EXISTS purchase_order_items(id INTEGER PRIMARY KEY,purchase_order_id INTEGER NOT NULL,ingredient_id INTEGER,ingredient_name TEXT NOT NULL,unit TEXT NOT NULL DEFAULT 'كجم',qty_ordered REAL NOT NULL,unit_price REAL NOT NULL DEFAULT 0,qty_received REAL NOT NULL DEFAULT 0,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS purchase_receipts(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,purchase_order_id INTEGER NOT NULL,branch_id INTEGER,lab_key TEXT,invoice_no TEXT,total_sar REAL,note TEXT,received_by INTEGER,received_at TEXT NOT NULL,created_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS purchase_receipt_items(id INTEGER PRIMARY KEY,receipt_id INTEGER NOT NULL,purchase_order_item_id INTEGER NOT NULL,ingredient_id INTEGER,ingredient_name TEXT NOT NULL,unit TEXT NOT NULL,qty_received REAL NOT NULL,unit_price REAL NOT NULL DEFAULT 0,created_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS material_stock(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,location_key TEXT NOT NULL,branch_id INTEGER,lab_key TEXT,ingredient_id INTEGER NOT NULL,qty REAL NOT NULL DEFAULT 0,reorder_point REAL NOT NULL DEFAULT 0,updated_at TEXT NOT NULL,UNIQUE(org_id,location_key,ingredient_id));
+  CREATE TABLE IF NOT EXISTS material_moves(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,location_key TEXT NOT NULL,branch_id INTEGER,lab_key TEXT,ingredient_id INTEGER NOT NULL,qty_delta REAL NOT NULL,kind TEXT NOT NULL,source_type TEXT,source_id INTEGER,note TEXT,created_by INTEGER,created_at TEXT NOT NULL,UNIQUE(org_id,source_type,source_id,location_key,ingredient_id,kind));
+  CREATE INDEX IF NOT EXISTS idx_day_financials_branch_date ON day_financials(branch_id,date);
+  CREATE INDEX IF NOT EXISTS idx_day_expenses_branch_date ON day_expenses(branch_id,date);
+  CREATE INDEX IF NOT EXISTS idx_factory_lab_date ON factory_orders(org_id,needed_date);
+  CREATE INDEX IF NOT EXISTS idx_purchase_org_status ON purchase_orders(org_id,status);
 `;
 
 function migrateSqlite(raw) {
@@ -236,11 +252,21 @@ function migrateSqlite(raw) {
     raw.exec('ALTER TABLE conversation_sessions ADD COLUMN delivery_near INTEGER');
   const posCols={customer_id:'INTEGER'};
   for (const [c,t] of Object.entries(posCols)) if (!cols('pos_sales').includes(c)) raw.exec(`ALTER TABLE pos_sales ADD COLUMN ${c} ${t}`);
+  const extraCols={
+    factory_orders:{lab_key:'TEXT',lab_name:'TEXT',production_date:'TEXT',dispatched_at:'TEXT',dispatched_by:'INTEGER',driver_name:'TEXT',receiver_name:'TEXT',dispatch_note:'TEXT'},
+    factory_order_items:{qty_dispatched:'REAL'},
+    purchase_orders:{code:'TEXT',supplier_id:'INTEGER',lab_key:'TEXT',destination_type:"TEXT NOT NULL DEFAULT 'branch'",destination_label:'TEXT',needed_date:'TEXT',approved_at:'TEXT',ordered_at:'TEXT',received_at:'TEXT',received_by:'INTEGER',invoice_no:'TEXT',payment_status:"TEXT NOT NULL DEFAULT 'unpaid'",paid_at:'TEXT',paid_method:'TEXT'},
+    supplier_invoices:{purchase_order_id:'INTEGER',total_sar:'REAL',filename:'TEXT',mime:'TEXT',data:'BLOB',received_by:'INTEGER',received_at:'TEXT'}
+  };
+  for(const [t,map] of Object.entries(extraCols)) for(const [c,ty] of Object.entries(map))
+    if(!cols(t).includes(c)) raw.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${ty}`);
   const usersSql = (raw.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").get()||{}).sql||'';
-  if (!usersSql.includes("'order_receiver'")) {
+  if (!usersSql.includes("'lab_manager'")) {
+    const known=['id','org_id','email','name','role','password_hash','created_at','phone','active_org_id','active','courier_status','courier_max_active','courier_zone','location_sharing','location_lat','location_lng','location_accuracy','location_updated_at','location_order_id','must_change_password'];
+    const common=known.filter(c=>cols('users').includes(c));
     raw.exec(`PRAGMA foreign_keys=OFF;
-      CREATE TABLE users_new(id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL REFERENCES organizations(id), email TEXT UNIQUE NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('owner','branch_manager','courier','order_receiver','branch_supervisor','accountant_readonly')), password_hash TEXT NOT NULL, created_at TEXT NOT NULL, phone TEXT);
-      INSERT INTO users_new(id,org_id,email,name,role,password_hash,created_at,phone) SELECT id,org_id,email,name,role,password_hash,created_at,phone FROM users;
+      CREATE TABLE users_new(id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL REFERENCES organizations(id), email TEXT UNIQUE NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('owner','branch_manager','courier','order_receiver','branch_supervisor','accountant_readonly','lab_manager','purchasing_manager')), password_hash TEXT NOT NULL, created_at TEXT NOT NULL, phone TEXT, active_org_id INTEGER, active INTEGER NOT NULL DEFAULT 1, courier_status TEXT NOT NULL DEFAULT 'available', courier_max_active INTEGER NOT NULL DEFAULT 3, courier_zone TEXT, location_sharing INTEGER NOT NULL DEFAULT 0, location_lat REAL, location_lng REAL, location_accuracy REAL, location_updated_at TEXT, location_order_id INTEGER, must_change_password INTEGER NOT NULL DEFAULT 0);
+      INSERT INTO users_new(${common.join(',')}) SELECT ${common.join(',')} FROM users;
       DROP TABLE users; ALTER TABLE users_new RENAME TO users; PRAGMA foreign_keys=ON;`);
   }
 }
@@ -278,7 +304,7 @@ function createSqliteDb(dbPath) {
 const POSTGRES_SCHEMA = `
   CREATE TABLE IF NOT EXISTS organizations(id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL, slug TEXT UNIQUE NOT NULL, created_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS branches(id BIGSERIAL PRIMARY KEY, org_id BIGINT NOT NULL REFERENCES organizations(id), name_ar TEXT NOT NULL, name_en TEXT NOT NULL, city TEXT NOT NULL, slug TEXT NOT NULL, UNIQUE(org_id, slug));
-  CREATE TABLE IF NOT EXISTS users(id BIGSERIAL PRIMARY KEY, org_id BIGINT NOT NULL REFERENCES organizations(id), email TEXT UNIQUE NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('owner','branch_manager','courier','order_receiver','branch_supervisor','accountant_readonly')), password_hash TEXT NOT NULL, created_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS users(id BIGSERIAL PRIMARY KEY, org_id BIGINT NOT NULL REFERENCES organizations(id), email TEXT UNIQUE NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('owner','branch_manager','courier','order_receiver','branch_supervisor','accountant_readonly','lab_manager','purchasing_manager')), password_hash TEXT NOT NULL, created_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS user_branches(user_id BIGINT NOT NULL REFERENCES users(id), branch_id BIGINT NOT NULL REFERENCES branches(id), PRIMARY KEY(user_id, branch_id));
   CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES users(id), expires_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS imports(id BIGSERIAL PRIMARY KEY, org_id BIGINT NOT NULL, source TEXT NOT NULL, filename TEXT, rows_total BIGINT NOT NULL, rows_inserted BIGINT NOT NULL, rows_duplicate BIGINT NOT NULL, rows_rejected BIGINT NOT NULL, imported_by BIGINT, imported_at TEXT NOT NULL);
@@ -458,8 +484,55 @@ const POSTGRES_SCHEMA = `
   ALTER TABLE customers ADD COLUMN IF NOT EXISTS occasion_date TEXT;
   ALTER TABLE customers ADD COLUMN IF NOT EXISTS occasion_label TEXT;
   ALTER TABLE pos_sales ADD COLUMN IF NOT EXISTS customer_id BIGINT;
+
+  CREATE TABLE IF NOT EXISTS day_financials(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,branch_id BIGINT NOT NULL,day_id BIGINT NOT NULL UNIQUE,date TEXT NOT NULL,cash_sales DOUBLE PRECISION NOT NULL DEFAULT 0,card_sales DOUBLE PRECISION NOT NULL DEFAULT 0,other_sales DOUBLE PRECISION NOT NULL DEFAULT 0,variance_note TEXT,report_text TEXT,owner_notified_at TEXT,whatsapp_status TEXT,whatsapp_link TEXT,entered_by BIGINT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS day_expenses(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,branch_id BIGINT NOT NULL,day_id BIGINT NOT NULL,date TEXT NOT NULL,category TEXT NOT NULL,amount DOUBLE PRECISION NOT NULL,reason TEXT NOT NULL,payment_method TEXT NOT NULL DEFAULT 'cash',source_type TEXT,source_id BIGINT,receipt_filename TEXT,receipt_mime TEXT,receipt_data BYTEA,created_by BIGINT,created_at TEXT NOT NULL,UNIQUE(org_id,source_type,source_id));
+  CREATE TABLE IF NOT EXISTS labs(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,lab_key TEXT NOT NULL,name_ar TEXT NOT NULL,city TEXT,active BIGINT NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,UNIQUE(org_id,lab_key));
+  CREATE TABLE IF NOT EXISTS user_labs(org_id BIGINT NOT NULL,user_id BIGINT NOT NULL,lab_key TEXT NOT NULL,PRIMARY KEY(user_id,lab_key));
+  CREATE TABLE IF NOT EXISTS lab_production(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,lab_key TEXT NOT NULL,date TEXT NOT NULL,product_id BIGINT NOT NULL,qty_produced DOUBLE PRECISION NOT NULL DEFAULT 0,note TEXT,entered_by BIGINT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,UNIQUE(org_id,lab_key,date,product_id));
+  CREATE TABLE IF NOT EXISTS suppliers(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,name TEXT NOT NULL,phone TEXT,note TEXT,active BIGINT NOT NULL DEFAULT 1,created_by BIGINT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,UNIQUE(org_id,name));
+  CREATE TABLE IF NOT EXISTS purchase_order_items(id BIGSERIAL PRIMARY KEY,purchase_order_id BIGINT NOT NULL,ingredient_id BIGINT,ingredient_name TEXT NOT NULL,unit TEXT NOT NULL DEFAULT 'كجم',qty_ordered DOUBLE PRECISION NOT NULL,unit_price DOUBLE PRECISION NOT NULL DEFAULT 0,qty_received DOUBLE PRECISION NOT NULL DEFAULT 0,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS purchase_receipts(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,purchase_order_id BIGINT NOT NULL,branch_id BIGINT,lab_key TEXT,invoice_no TEXT,total_sar DOUBLE PRECISION,note TEXT,received_by BIGINT,received_at TEXT NOT NULL,created_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS purchase_receipt_items(id BIGSERIAL PRIMARY KEY,receipt_id BIGINT NOT NULL,purchase_order_item_id BIGINT NOT NULL,ingredient_id BIGINT,ingredient_name TEXT NOT NULL,unit TEXT NOT NULL,qty_received DOUBLE PRECISION NOT NULL,unit_price DOUBLE PRECISION NOT NULL DEFAULT 0,created_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS material_stock(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,location_key TEXT NOT NULL,branch_id BIGINT,lab_key TEXT,ingredient_id BIGINT NOT NULL,qty DOUBLE PRECISION NOT NULL DEFAULT 0,reorder_point DOUBLE PRECISION NOT NULL DEFAULT 0,updated_at TEXT NOT NULL,UNIQUE(org_id,location_key,ingredient_id));
+  CREATE TABLE IF NOT EXISTS material_moves(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,location_key TEXT NOT NULL,branch_id BIGINT,lab_key TEXT,ingredient_id BIGINT NOT NULL,qty_delta DOUBLE PRECISION NOT NULL,kind TEXT NOT NULL,source_type TEXT,source_id BIGINT,note TEXT,created_by BIGINT,created_at TEXT NOT NULL,UNIQUE(org_id,source_type,source_id,location_key,ingredient_id,kind));
+  CREATE INDEX IF NOT EXISTS idx_day_financials_branch_date ON day_financials(branch_id,date);
+  CREATE INDEX IF NOT EXISTS idx_day_expenses_branch_date ON day_expenses(branch_id,date);
+  CREATE INDEX IF NOT EXISTS idx_factory_lab_date ON factory_orders(org_id,needed_date);
+  CREATE INDEX IF NOT EXISTS idx_purchase_org_status ON purchase_orders(org_id,status);
+
+  ALTER TABLE factory_orders ADD COLUMN IF NOT EXISTS lab_key TEXT;
+  ALTER TABLE factory_orders ADD COLUMN IF NOT EXISTS lab_name TEXT;
+  ALTER TABLE factory_orders ADD COLUMN IF NOT EXISTS production_date TEXT;
+  ALTER TABLE factory_orders ADD COLUMN IF NOT EXISTS dispatched_at TEXT;
+  ALTER TABLE factory_orders ADD COLUMN IF NOT EXISTS dispatched_by BIGINT;
+  ALTER TABLE factory_orders ADD COLUMN IF NOT EXISTS driver_name TEXT;
+  ALTER TABLE factory_orders ADD COLUMN IF NOT EXISTS receiver_name TEXT;
+  ALTER TABLE factory_orders ADD COLUMN IF NOT EXISTS dispatch_note TEXT;
+  ALTER TABLE factory_order_items ADD COLUMN IF NOT EXISTS qty_dispatched DOUBLE PRECISION;
+  ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS code TEXT;
+  ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS supplier_id BIGINT;
+  ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS lab_key TEXT;
+  ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS destination_type TEXT NOT NULL DEFAULT 'branch';
+  ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS destination_label TEXT;
+  ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS needed_date TEXT;
+  ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS approved_at TEXT;
+  ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS ordered_at TEXT;
+  ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS received_at TEXT;
+  ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS received_by BIGINT;
+  ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS invoice_no TEXT;
+  ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS payment_status TEXT NOT NULL DEFAULT 'unpaid';
+  ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS paid_at TEXT;
+  ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS paid_method TEXT;
+  ALTER TABLE supplier_invoices ADD COLUMN IF NOT EXISTS purchase_order_id BIGINT;
+  ALTER TABLE supplier_invoices ADD COLUMN IF NOT EXISTS total_sar DOUBLE PRECISION;
+  ALTER TABLE supplier_invoices ADD COLUMN IF NOT EXISTS filename TEXT;
+  ALTER TABLE supplier_invoices ADD COLUMN IF NOT EXISTS mime TEXT;
+  ALTER TABLE supplier_invoices ADD COLUMN IF NOT EXISTS data BYTEA;
+  ALTER TABLE supplier_invoices ADD COLUMN IF NOT EXISTS received_by BIGINT;
+  ALTER TABLE supplier_invoices ADD COLUMN IF NOT EXISTS received_at TEXT;
   ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
-  ALTER TABLE users ADD CONSTRAINT users_role_check CHECK(role IN ('owner','branch_manager','courier','order_receiver','branch_supervisor','accountant_readonly'));
+  ALTER TABLE users ADD CONSTRAINT users_role_check CHECK(role IN ('owner','branch_manager','courier','order_receiver','branch_supervisor','accountant_readonly','lab_manager','purchasing_manager'));
 `;
 
 /** Wrap a pg Pool (or a mock with query/end) in the unified interface. */

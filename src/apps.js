@@ -10,6 +10,7 @@ const { now } = require('./db');
 const { allowedBranchIds, assertBranchAccess, assertCan } = require('./auth');
 const { audit } = require('./audit');
 const mv = require('./movement');
+const labAccess = require('./lab-access');
 
 const err = (m, code='VALIDATION') => { const e=new Error(m); e.code=code; return e; };
 const num = (v,name) => { const n=Number(v??0); if(!Number.isFinite(n)||n<0) throw err(`قيمة غير صالحة: ${name}`); return n; };
@@ -171,14 +172,15 @@ async function getFactoryOrder(db, id) {
   const o = await db.prepare(`SELECT f.*,b.name_ar branch,u.name created_by_name FROM factory_orders f
     JOIN branches b ON b.id=f.branch_id LEFT JOIN users u ON u.id=f.created_by WHERE f.id=?`).get(id);
   if (!o) return null;
-  o.items = await db.prepare('SELECT * FROM factory_order_items WHERE factory_order_id=? ORDER BY id').all(id);
+  o.items = (await db.prepare('SELECT * FROM factory_order_items WHERE factory_order_id=? ORDER BY id').all(id))
+    .map(i=>({...i,difference:i.qty_received===null||i.qty_received===undefined?null:Math.round(((i.qty_dispatched??i.qty_requested)-i.qty_received)*100)/100}));
   o.status_ar = FACTORY_STATUS_AR[o.status] || o.status;
   // Lab routing: Unaizah lab -> Unaizah/Buraidah/Rass, Hail lab -> Hail 3,
   // Riyadh in-store lab -> Riyadh (branch_settings_json, owner structure).
   const cfgRow = await db.prepare("SELECT value FROM settings WHERE org_id=? AND key='branch_settings_json'").get(o.org_id).catch(()=>null);
   let cfg={}; try{cfg=JSON.parse(cfgRow?.value||'{}');}catch(e){}
-  o.lab_key = cfg[o.branch_id]?.lab_key || null;
-  o.lab_name = cfg[o.branch_id]?.lab_name || 'معمل غير مضبوط لهذا الفرع';
+  o.lab_key = o.lab_key || cfg[o.branch_id]?.lab_key || null;
+  o.lab_name = o.lab_name || cfg[o.branch_id]?.lab_name || 'معمل غير مضبوط لهذا الفرع';
   return o;
 }
 async function createFactoryOrder(db, user, { branch_id, items=[], note=null, needed_date=null }={}) {
@@ -194,9 +196,11 @@ async function createFactoryOrder(db, user, { branch_id, items=[], note=null, ne
     lines.push({ p, qty });
   }
   const code = 'FAC-' + mv.today().replaceAll('-','') + '-' + crypto.randomBytes(3).toString('hex').toUpperCase();
-  const id = Number((await db.prepare(`INSERT INTO factory_orders(org_id,branch_id,code,status,note,needed_date,created_by,created_at,updated_at)
-      VALUES(?,?,?,'requested',?,?,?,?,?)`)
-    .run(user.org_id, Number(branch_id), code, note || null, needed_date || mv.today(), user.id, now(), now())).lastInsertRowid);
+  const lab = await labAccess.branchLab(db,user.org_id,Number(branch_id));
+  const id = Number((await db.prepare(`INSERT INTO factory_orders(org_id,branch_id,code,status,note,needed_date,created_by,created_at,updated_at,lab_key,lab_name,production_date)
+      VALUES(?,?,?,'requested',?,?,?,?,?,?,?,?)`)
+    .run(user.org_id, Number(branch_id), code, note || null, needed_date || mv.today(), user.id, now(), now(),
+      lab.lab_key, lab.lab_name, needed_date || mv.today())).lastInsertRowid);
   for (const { p, qty } of lines)
     await db.prepare(`INSERT INTO factory_order_items(factory_order_id,product_id,product_name,unit,qty_requested)
       VALUES(?,?,?,?,?)`).run(id, p.id, p.name, p.unit, qty);
@@ -207,7 +211,14 @@ async function createFactoryOrder(db, user, { branch_id, items=[], note=null, ne
 async function listFactoryOrders(db, user, { status=null, branch_id=null }={}) {
   assertCan(user, 'factory.read');
   let ids;
-  if (branch_id) { await assertBranchAccess(db, user, branch_id); ids=[Number(branch_id)]; }
+  if (user.role==='lab_manager') {
+    const labs=await labAccess.allowedLabKeys(db,user);
+    const branches=[];
+    for(const k of labs) branches.push(...await labAccess.labBranches(db,user,k));
+    ids=[...new Set(branches.map(b=>b.id))];
+    if(branch_id){ if(!ids.includes(Number(branch_id))) throw err('لا صلاحية لفرع خارج معملك','FORBIDDEN'); ids=[Number(branch_id)]; }
+    if(!ids.length) ids=[-1];
+  } else if (branch_id) { await assertBranchAccess(db, user, branch_id); ids=[Number(branch_id)]; }
   else ids = await allowedBranchIds(db, user);
   const rows = await db.prepare(`SELECT id FROM factory_orders WHERE org_id=? AND branch_id IN (${ids.map(()=>'?').join(',')})
     ${status?'AND status=?':''} ORDER BY id DESC LIMIT 100`).all(user.org_id, ...ids, ...(status?[status]:[]));
@@ -218,11 +229,18 @@ async function listFactoryOrders(db, user, { status=null, branch_id=null }={}) {
 /** Transition a factory order. Confirming receipt adds the actual quantities
  * to that branch day's received (source = factory order code) exactly once:
  * the status gate prevents double-adding, and a closed day blocks receipt. */
-async function transitionFactoryOrder(db, user, id, { status, items=null, date=null, note=null }={}) {
+async function transitionFactoryOrder(db, user, id, { status, items=null, date=null, note=null, driver_name=null, receiver_name=null }={}) {
   assertCan(user, 'factory.write');
   const o = await db.prepare('SELECT * FROM factory_orders WHERE id=? AND org_id=?').get(id, user.org_id);
   if (!o) throw err('طلب معمل غير موجود','NOT_FOUND');
-  await assertBranchAccess(db, user, o.branch_id);
+  const lab = await labAccess.branchLab(db,user.org_id,o.branch_id);
+  const orderLabKey=o.lab_key||lab.lab_key;
+  if (user.role==='lab_manager') {
+    await labAccess.assertLabAccess(db,user,orderLabKey);
+    if (status==='received') throw err('تأكيد الاستلام من الفرع المستلم، لا من المعمل','FORBIDDEN');
+  } else if (user.role==='purchasing_manager') {
+    throw err('المشتريات لا تنقل طلبات المعمل','FORBIDDEN');
+  } else await assertBranchAccess(db, user, o.branch_id);
   if (!(FACTORY_FLOW[o.status]||[]).includes(status))
     throw err(`لا يمكن نقل طلب المعمل من «${FACTORY_STATUS_AR[o.status]}» إلى «${FACTORY_STATUS_AR[status]||status}»`);
   if (status === 'received') {
@@ -245,8 +263,22 @@ async function transitionFactoryOrder(db, user, id, { status, items=null, date=n
       .run(view.day.id);
     await db.prepare(`UPDATE factory_orders SET status='received',received_date=?,received_by=?,received_at=?,updated_at=? WHERE id=?`)
       .run(receiveDate, user.id, now(), now(), id);
+  } else if (status==='dispatched') {
+    const orderItems = await db.prepare('SELECT * FROM factory_order_items WHERE factory_order_id=?').all(id);
+    const dispatched = new Map((items||[]).map(i=>[Number(i.product_id), num(i.qty_dispatched ?? i.qty, 'الخارج من المعمل')]));
+    for (const it of orderItems) {
+      const qty=dispatched.has(it.product_id)?dispatched.get(it.product_id):it.qty_requested;
+      await db.prepare('UPDATE factory_order_items SET qty_dispatched=? WHERE id=?').run(qty,it.id);
+    }
+    await db.prepare(`UPDATE factory_orders SET status='dispatched',lab_key=?,lab_name=?,production_date=?,
+      dispatched_at=?,dispatched_by=?,driver_name=?,receiver_name=?,dispatch_note=?,updated_at=? WHERE id=?`)
+      .run(orderLabKey,o.lab_name||lab.lab_name,date||o.needed_date||mv.today(),now(),user.id,
+        driver_name?String(driver_name).trim().slice(0,120):o.driver_name,
+        receiver_name?String(receiver_name).trim().slice(0,120):o.receiver_name,
+        note?String(note).trim().slice(0,300):o.dispatch_note,now(),id);
   } else {
-    await db.prepare('UPDATE factory_orders SET status=?,updated_at=? WHERE id=?').run(status, now(), id);
+    await db.prepare('UPDATE factory_orders SET status=?,lab_key=COALESCE(lab_key,?),lab_name=COALESCE(lab_name,?),updated_at=? WHERE id=?')
+      .run(status,orderLabKey,o.lab_name||lab.lab_name,now(),id);
   }
   await audit(db, { orgId:user.org_id, userId:user.id, action:'factory.order.transition',
     entity:`factory_order:${id}`, details:{ code:o.code, from:o.status, to:status, note } });

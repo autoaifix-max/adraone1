@@ -478,7 +478,7 @@ function exportStatus(settings={}, lastRun=null) {
 }
 
 /* ---------- 9) staff roles ---------- */
-async function createStaff(db, user, { name, email, password, phone=null, role, branch_ids=[] }={}) {
+async function createStaff(db, user, { name, email, password, phone=null, role, branch_ids=[], lab_keys=[] }={}) {
   if (user.role!=='owner') throw err('إنشاء حسابات الموظفين للإدارة العليا فقط','FORBIDDEN');
   if (!ROLES[role] || role==='owner') throw err('دور غير معروف');
   if (!String(name||'').trim()||!/^[^@\s]+@[^@\s]+$/.test(String(email||''))) throw err('الاسم والبريد مطلوبان بصيغة صحيحة');
@@ -487,15 +487,21 @@ async function createStaff(db, user, { name, email, password, phone=null, role, 
     .run(user.org_id,String(email).trim().toLowerCase(),String(name).trim(),role,hashPassword(password),now(),phone)).lastInsertRowid);
   for (const b of branch_ids) { await assertBranchAccess(db,user,b);
     await db.prepare('INSERT INTO user_branches(user_id,branch_id) VALUES(?,?) ON CONFLICT DO NOTHING').run(id,Number(b)); }
-  await audit(db,{orgId:user.org_id,userId:user.id,action:'staff.create',entity:`user:${id}`,details:{name,email,role,branch_ids}});
-  return { id, name, email:String(email).trim().toLowerCase(), role, role_ar:ROLES[role], phone };
+  const { ensureLabs, listLabsRaw } = require('./lab-access');
+  await ensureLabs(db,user.org_id).catch(()=>[]);
+  const validLabs=new Set((await listLabsRaw(db,user.org_id).catch(()=>[])).map(l=>l.lab_key));
+  for (const k of lab_keys||[]) { if(!validLabs.has(k)) throw err('معمل غير معروف: '+k);
+    await db.prepare('INSERT INTO user_labs(org_id,user_id,lab_key) VALUES(?,?,?) ON CONFLICT DO NOTHING').run(user.org_id,id,k); }
+  await audit(db,{orgId:user.org_id,userId:user.id,action:'staff.create',entity:`user:${id}`,details:{name,email,role,branch_ids,lab_keys}});
+  return { id, name, email:String(email).trim().toLowerCase(), role, role_ar:ROLES[role], phone, lab_keys };
 }
 async function listStaff(db, user) {
   if (user.role!=='owner') throw err('قائمة الموظفين للإدارة العليا فقط','FORBIDDEN');
   const rows = await db.prepare('SELECT id,name,email,role,phone,created_at FROM users WHERE org_id=? ORDER BY id').all(user.org_id);
   for (const r of rows) { r.role_ar=ROLES[r.role]||r.role;
     r.branches = await db.prepare(`SELECT b.id,b.name_ar FROM branches b JOIN user_branches ub
-      ON ub.branch_id=b.id WHERE ub.user_id=?`).all(r.id); }
+      ON ub.branch_id=b.id WHERE ub.user_id=?`).all(r.id);
+    r.lab_keys = (await db.prepare('SELECT lab_key FROM user_labs WHERE user_id=?').all(r.id).catch(()=>[])).map(x=>x.lab_key); }
   return rows;
 }
 

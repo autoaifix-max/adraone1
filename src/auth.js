@@ -54,7 +54,8 @@ async function publicUser(db, row) {
     ? await db.prepare('SELECT b.* FROM branches b WHERE b.org_id=? ORDER BY b.id').all(effectiveOrgId)
     : await db.prepare('SELECT b.* FROM branches b JOIN user_branches ub ON ub.branch_id=b.id WHERE ub.user_id=? ORDER BY b.id').all(row.id);
   const org = await db.prepare('SELECT id,name,slug FROM organizations WHERE id=?').get(effectiveOrgId).catch(()=>null);
-  return { id: row.id, org_id: effectiveOrgId, home_org_id: row.org_id, org_name: org?.name||null, org_slug: org?.slug||null, email: row.email, name: row.name, role: row.role, phone:row.phone||null, active:row.active!==0, courier_status:row.courier_status||'available', courier_max_active:row.courier_max_active??3, courier_zone:row.courier_zone||null, must_change_password:row.must_change_password===1||row.must_change_password===true, branches };
+  const labs = await db.prepare('SELECT lab_key FROM user_labs WHERE user_id=? ORDER BY lab_key').all(row.id).catch(()=>[]);
+  return { id: row.id, org_id: effectiveOrgId, home_org_id: row.org_id, org_name: org?.name||null, org_slug: org?.slug||null, email: row.email, name: row.name, role: row.role, phone:row.phone||null, active:row.active!==0, courier_status:row.courier_status||'available', courier_max_active:row.courier_max_active??3, courier_zone:row.courier_zone||null, lab_keys:labs.map(x=>x.lab_key), must_change_password:row.must_change_password===1||row.must_change_password===true, branches };
 }
 async function login(db, email, password) {
   // Branch usernames: admin.<branch> maps to admin.<branch>@durat.local
@@ -67,16 +68,19 @@ async function login(db, email, password) {
   return { token: await createSession(db, row.id), user: await publicUser(db, row) };
 }
 const ROLES = { owner:'إدارة عليا', branch_manager:'مدير فرع', branch_supervisor:'مشرف فرع',
-  order_receiver:'مستلم طلبات', courier:'مندوب', accountant_readonly:'محاسب (قراءة فقط)' };
+  order_receiver:'مستلم طلبات', courier:'مندوب', accountant_readonly:'محاسب (قراءة فقط)',
+  lab_manager:'مدير معمل', purchasing_manager:'مسؤول مشتريات' };
 /** Permission matrix (fine-grained roles, 2026-12-19). Branch scope is separate:
  * every non-owner is limited to assigned branches (accountant with none = all, read-only). */
 const PERMISSIONS = {
   owner: ['*'],
-  branch_manager: ['day.read','day.write','day.approve','transfers','orders.read','orders.write','alerts','reports.read','export','feedback.read','stockout','couriers.read','smart.read','smart.write','pos.read','pos.write','warehouse.read','factory.read','factory.write','marketing.read','marketing.write'],
-  branch_supervisor: ['day.read','day.write','transfers','orders.read','orders.write','alerts','reports.read','export','feedback.read','stockout','couriers.read','smart.read','smart.write','pos.read','pos.write','warehouse.read','factory.read','factory.write','marketing.read','marketing.write'],
+  branch_manager: ['day.read','day.write','day.approve','transfers','orders.read','orders.write','alerts','reports.read','export','feedback.read','stockout','couriers.read','smart.read','smart.write','pos.read','pos.write','warehouse.read','factory.read','factory.write','marketing.read','marketing.write','purchases.read','purchases.write','lab.read'],
+  branch_supervisor: ['day.read','day.write','transfers','orders.read','orders.write','alerts','reports.read','export','feedback.read','stockout','couriers.read','smart.read','smart.write','pos.read','pos.write','warehouse.read','factory.read','factory.write','marketing.read','marketing.write','purchases.read','purchases.write','lab.read'],
   order_receiver: ['orders.read','orders.write','alerts.read','feedback.read','stockout','couriers.read','products.read','smart.read','pos.read','pos.write','warehouse.read','factory.read'],
-  accountant_readonly: ['day.read','orders.read','reports.read','export','feedback.read','coupons.read','stockout','smart.read','pos.read','warehouse.read','factory.read','marketing.read'],
+  accountant_readonly: ['day.read','orders.read','reports.read','export','feedback.read','coupons.read','stockout','smart.read','pos.read','warehouse.read','factory.read','marketing.read','purchases.read','lab.read'],
   courier: ['orders.own','smart.route','notifications.read'],
+  lab_manager: ['factory.read','factory.write','lab.read','lab.write','purchases.read','purchases.write','warehouse.read','products.read','notifications.read','alerts'],
+  purchasing_manager: ['purchases.read','purchases.write','suppliers.read','suppliers.write','inventory.read','products.read','notifications.read','reports.read'],
 };
 const can = (user, perm) => { const list = PERMISSIONS[user?.role] || [];
   return list.includes('*') || list.includes(perm); };

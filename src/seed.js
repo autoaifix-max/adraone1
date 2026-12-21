@@ -1,6 +1,7 @@
 'use strict';
 const { openDb, now, isProduction } = require('./db');
 const { hashPassword } = require('./auth');
+const { ensureLabs } = require('./lab-access');
 
 /** Seeds Durat Alenab + two Unaizah branches + 3 accounts. Idempotent.
  * Passwords come from env. Defaults are LOCAL-ONLY placeholders: in
@@ -312,6 +313,7 @@ async function seed(db, env = process.env, { enforceWorkHours=true }={}) {
   await seedCatalog(db, orgId);
   await ensureRiyadhBranch(db, orgId);
   await ensureDuratNetwork(db, orgId);
+  await ensureLabs(db, orgId);
   await ensureBranchLocations(db, orgId);
   await ensureDeliveryPolicy(db, orgId);
   await ensureWorkHoursPolicy(db, orgId, { enforce:enforceWorkHours });
