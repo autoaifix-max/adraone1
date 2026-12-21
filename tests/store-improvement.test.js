@@ -54,12 +54,12 @@ test('store improvement UI: visual cards, sticky cart, folded options, tracking 
     'freeProgress','summaryBox','installBtn','waBtn','heroInfo','trackSection'])
     assert.ok(html.includes(`id="${id}"`),'store has #'+id);
   assert.ok(html.includes('store.css')&&html.includes('store-manifest.webmanifest'));
-  assert.ok(html.includes('<details class="optional-box">'),'optional fields folded');
+  assert.ok(html.includes('<details class="optional-box"'),'optional fields folded');
   assert.ok(!html.includes('vendor/leaflet'),'leaflet stays lazy');
   assert.ok(js.includes('رسم توضيحي'),'art labelled illustrative, not a photo claim');
   assert.ok(js.includes('freeDeliverySuggestion')&&js.includes('applySuggestion'),
     'free-delivery completion suggestion');
-  assert.ok(js.includes('timeline')&&js.includes('setInterval(()=>track(true),30000)'),
+  assert.ok(js.includes('timeline')&&js.includes("r.status==='out_for_delivery'?15000:30000"),
     'live tracking timeline auto-refresh');
   assert.ok(js.includes('beforeinstallprompt'),'PWA install prompt');
   assert.ok(!js.includes('أضف للسلة'),'duplicate add button removed');
@@ -79,7 +79,7 @@ test('store improvement HTTP: catalog cache header + order + track end to end',a
     assert.equal(catRes.status,200);
     assert.match(catRes.headers.get('cache-control')||'',/max-age=30/);
     const cat=await catRes.json();
-    assert.equal(cat.products.length,20); assert.equal(cat.branches.length,3);
+    assert.equal(cat.products.length,20); assert.equal(cat.branches.length,9);
     const box=cat.products.find(p=>p.name==='بوكس العائلة 50 حبة');
     const created=await fetch(base+'/api/store/orders',{method:'POST',
       headers:{'Content-Type':'application/json'},

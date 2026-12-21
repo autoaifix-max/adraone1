@@ -72,7 +72,7 @@ test('speed UI: lazy leaflet, day bottom-nav, sticky POS, quick qty, toasts, per
   const sw=pub('sw.js');
   /* Lean precache (2026-12-21): store customers must not download admin
      scripts + Leaflet; those runtime-cache when actually opened. */
-  for(const a of ['ui.js','store.js?v=store9','store.html'])
+  for(const a of ['ui.js','store.js?v=store10','store.html'])
     assert.ok(sw.includes(a),'PWA precache includes '+a);
   assert.ok(!sw.slice(0,sw.indexOf('];')).includes('app6.js'),
     'admin scripts are not precached for store customers');

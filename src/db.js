@@ -208,6 +208,8 @@ const SQLITE_SCHEMA = `
   CREATE TABLE IF NOT EXISTS store_push_subscriptions(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,phone TEXT NOT NULL,order_code TEXT,endpoint TEXT UNIQUE NOT NULL,p256dh TEXT NOT NULL,auth TEXT NOT NULL,consent_order_status BIGINT NOT NULL DEFAULT 1,consent_marketing BIGINT NOT NULL DEFAULT 0,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS store_push_subscriptions(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,phone TEXT NOT NULL,order_code TEXT,endpoint TEXT UNIQUE NOT NULL,p256dh TEXT NOT NULL,auth TEXT NOT NULL,consent_order_status INTEGER NOT NULL DEFAULT 1,consent_marketing INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS owner_goals(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,branch_id INTEGER NOT NULL,period TEXT NOT NULL CHECK(period IN ('daily','weekly')),metric TEXT NOT NULL,target REAL NOT NULL,created_by INTEGER,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,UNIQUE(org_id,branch_id,period,metric));
+  CREATE TABLE IF NOT EXISTS store_funnel_events(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,event TEXT NOT NULL CHECK(event IN ('visit','cart','checkout_start','order','cancelled','cart_abandoned')),session_hash TEXT,branch_id INTEGER,reason TEXT,cart_value REAL,items_count INTEGER,order_code TEXT,created_at TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS idx_store_funnel_org ON store_funnel_events(org_id,event,created_at);
   CREATE TABLE IF NOT EXISTS owner_decisions(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,kind TEXT NOT NULL,ref_id INTEGER,title TEXT NOT NULL,decision TEXT NOT NULL,result_json TEXT,before_json TEXT,decided_by INTEGER,created_at TEXT NOT NULL);
 `;
 
@@ -395,6 +397,8 @@ const POSTGRES_SCHEMA = `
   CREATE INDEX IF NOT EXISTS idx_transfers_from ON transfers(from_branch_id,sent_date);
 
   CREATE TABLE IF NOT EXISTS owner_goals(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,branch_id BIGINT NOT NULL,period TEXT NOT NULL CHECK(period IN ('daily','weekly')),metric TEXT NOT NULL,target DOUBLE PRECISION NOT NULL,created_by BIGINT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,UNIQUE(org_id,branch_id,period,metric));
+  CREATE TABLE IF NOT EXISTS store_funnel_events(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,event TEXT NOT NULL CHECK(event IN ('visit','cart','checkout_start','order','cancelled','cart_abandoned')),session_hash TEXT,branch_id BIGINT,reason TEXT,cart_value DOUBLE PRECISION,items_count BIGINT,order_code TEXT,created_at TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS idx_store_funnel_org ON store_funnel_events(org_id,event,created_at);
   CREATE TABLE IF NOT EXISTS owner_decisions(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,kind TEXT NOT NULL,ref_id BIGINT,title TEXT NOT NULL,decision TEXT NOT NULL,result_json TEXT,before_json TEXT,decided_by BIGINT,created_at TEXT NOT NULL);
   ALTER TABLE orders ADD COLUMN IF NOT EXISTS fulfillment TEXT NOT NULL DEFAULT 'pickup';
   ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_zone TEXT;

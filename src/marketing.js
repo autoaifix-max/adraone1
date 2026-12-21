@@ -21,6 +21,7 @@ const { now } = require('./db');
 const { assertCan, assertBranchAccess, allowedBranchIds } = require('./auth');
 const { audit } = require('./audit');
 const growth = require('./growth');
+const storePlus = require('./store-plus');
 
 const err = (m, code = 'VALIDATION') => { const e = new Error(m); e.code = code; return e; };
 const r2 = n => Math.round((Number(n) || 0) * 100) / 100;
@@ -904,7 +905,9 @@ async function storeIncentives(db, orgId, settings = {}) {
       && (c.max_uses === null || c.used_count < c.max_uses)
       && (c.kind !== 'percent' || c.value <= Number(settings.marketing_max_discount_pct || 20));
     if (valid) firstCoupon = { code: c.code, kind: c.kind, value: c.value,
-      min_subtotal: c.min_subtotal || 0,
+      min_subtotal: c.min_subtotal || 0, expires_at: c.expires_at || null,
+      max_uses: c.max_uses ?? null, used_count: c.used_count || 0,
+      per_phone_limit: c.per_phone_limit ?? 1, first_order_only: true,
       label: c.kind === 'free_delivery' ? 'توصيل مجاني لأول طلب'
         : `كوبون أول طلب ${c.code}: خصم ${c.value}${c.kind === 'percent' ? '%' : ' ر.س'} لطلب ${c.min_subtotal || 0} ر.س فأكثر` };
   }
@@ -953,6 +956,11 @@ async function incentiveStats(db, user, settings = {}) {
       incentive_card_cooldown_days: settings.incentive_card_cooldown_days ?? '7',
       incentive_first_order_enabled: settings.incentive_first_order_enabled ?? '0',
       incentive_first_order_coupon_code: settings.incentive_first_order_coupon_code ?? '',
+      incentive_first_order_kind: settings.incentive_first_order_kind ?? 'percent',
+      incentive_first_order_value: settings.incentive_first_order_value ?? '',
+      incentive_first_order_days: settings.incentive_first_order_days ?? '',
+      incentive_first_order_max_uses: settings.incentive_first_order_max_uses ?? '',
+      incentive_first_order_min_subtotal: settings.incentive_first_order_min_subtotal ?? '',
       marketing_max_discount_pct: settings.marketing_max_discount_pct ?? '20' },
     note: 'القياس: مشاهدات ونقر وإغلاق وطلبات وكوبونات من أحداث المتجر؛ لا يُنسب طلب لحافز إلا بحدث طلب مسجل من المتجر.' };
 }
@@ -983,6 +991,8 @@ async function overview(db, user, settings = {}, env = process.env) {
         || settings.marketing_cost_per_message_sar == null
         ? null : Number(settings.marketing_cost_per_message_sar) },
     incentives: await incentiveStats(db, user, settings),
+    store_funnel: user.role==='owner'
+      ? await storePlus.funnelReport(db, user, 7).catch(()=>null) : null,
     note: 'لا حملة جماعية ولا خصم ولا إرسال إلا باعتماد الإدارة العليا وضمن حد الرسائل والميزانية وموافقة العميل؛ واتساب الرسمي غير مفعل حتى ربطه.' };
 }
 

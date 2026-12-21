@@ -27,6 +27,7 @@ const platform = require('./platform');
 const modern = require('./modern');
 const launch = require('./launch');
 const marketing = require('./marketing');
+const storePlus = require('./store-plus');
 const owner = require('./owner');
 const { toCsv, toXlsx, toCsvRows, toXlsxRows } = require('./exporter');
 const { backupDb, verifyBackup, POSTGRES_BACKUP_MSG } = require('./backup');
@@ -217,6 +218,17 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
         if (!oid) return send(res, 404, { error: 'متجر غير موجود' }, undefined, {}, env);
         limiter.recordSuccess(key);
         return send(res, 201, await marketing.recordIncentiveEvent(db, oid, body), undefined, {}, env);
+      }
+      if (url.pathname === '/api/store/funnel-events' && req.method === 'POST') {
+        const key = `${clientIp(req, env)}|store-funnel`;
+        const gate = limiter.check(key);
+        if (!gate.allowed) return send(res, 429, { error: 'أحداث كثيرة' }, undefined, {}, env);
+        const body = await json(req);
+        const oid = (await ops.orgBySlug(db, body.restaurant_slug||null))?.id;
+        if (!oid) return send(res, 404, { error: 'متجر غير موجود' }, undefined, {}, env);
+        limiter.recordSuccess(key);
+        return send(res, 201, await storePlus.recordFunnelEvent(db, oid,
+          { ...body, from_client:true }), undefined, {}, env);
       }
       const trackM = url.pathname.match(/^\/api\/store\/orders\/([A-Za-z0-9-]+)$/);
       if (trackM && req.method === 'GET')
@@ -965,6 +977,11 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
           return send(res, 200, await marketing.setCustomerOccasion(db, user, await json(req)), undefined, {}, env);
 
         /* ---- owner additions: owner only, approvals, no auto send ---- */
+        if (url.pathname === '/api/owner/store-funnel' && req.method === 'GET')
+          return send(res, 200, await storePlus.funnelReport(db, user, q.days), undefined, {}, env);
+        if (url.pathname === '/api/marketing/first-order-coupon' && req.method === 'POST')
+          return send(res, 200, await storePlus.approveFirstOrderCoupon(db, user,
+            await json(req), await ops.getSettings(db, user.org_id)), undefined, {}, env);
         if (url.pathname === '/api/owner/hub' && req.method === 'GET')
           return send(res, 200, await owner.ownerHub(db, user), undefined, {}, env);
         if (url.pathname === '/api/owner/morning' && req.method === 'GET')

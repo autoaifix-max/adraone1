@@ -13,6 +13,7 @@ const mv = require('./movement');
 const delivery = require('./delivery');
 const push = require('./push');
 const marketing = require('./marketing');
+const storePlus = require('./store-plus');
 
 const err = (m, code='VALIDATION') => { const e=new Error(m); e.code=code; return e; };
 const num = (v,name) => { const n=Number(v??0); if(!Number.isFinite(n)||n<0) throw err(`قيمة غير صالحة: ${name}`); return n; };
@@ -74,7 +75,10 @@ const DEFAULT_SETTINGS = { close_time:'23:00', escalation_minutes:'60', waste_li
   store_incentives_enabled:'1', incentive_free_delivery:'1', incentive_quick_reorder:'1',
   incentive_boxes:'1', incentive_loyalty:'1', incentive_tracking_push:'1',
   incentive_card_enabled:'1', incentive_card_cooldown_days:'7',
-  incentive_first_order_enabled:'0', incentive_first_order_coupon_code:'' };
+  incentive_first_order_enabled:'0', incentive_first_order_coupon_code:'',
+  incentive_first_order_kind:'percent', incentive_first_order_value:'',
+  incentive_first_order_days:'', incentive_first_order_max_uses:'',
+  incentive_first_order_min_subtotal:'' };
 async function getSettings(db, orgId) {
   const rows = await db.prepare('SELECT key,value FROM settings WHERE org_id=?').all(orgId);
   const settings = { ...DEFAULT_SETTINGS, ...Object.fromEntries(rows.map(r=>[r.key,r.value])) };
@@ -453,12 +457,13 @@ function assertWorkHours(settings,branchId,scheduledSlot=null,at=new Date()) {
 }
 async function storeCatalog(db,slug=null) {
   const org=await orgBySlug(db,slug); const oid=org?.id; if(!oid) return {branches:[],products:[],whatsapp_number:'',restaurant:null};
-  const [settings,branches,productRows,imageRows]=await Promise.all([
+  const [settings,branches,productRows,imageRows,best]=await Promise.all([
     getSettings(db,oid),
     db.prepare('SELECT id,name_ar,city,slug FROM branches WHERE org_id=? ORDER BY id').all(oid),
     db.prepare('SELECT id,name,unit,category,reference_price,notes,min_qty FROM products WHERE org_id=? AND active=1 ORDER BY sort_order,id').all(oid),
     // Image metadata only (never bytes in the catalog): one indexed query.
-    db.prepare('SELECT product_id,mime,size,updated_at FROM product_images WHERE org_id=?').all(oid).catch(()=>[])]);
+    db.prepare('SELECT product_id,mime,size,updated_at FROM product_images WHERE org_id=?').all(oid).catch(()=>[]),
+    storePlus.bestSellers(db,oid).catch(()=>({}))]);
   const imageByProduct=Object.fromEntries(imageRows.map(r=>[r.product_id,r]));
   const products=productRows
     .map(p=>({...p,price:p.reference_price,price_known:p.reference_price!==null,
@@ -469,6 +474,8 @@ async function storeCatalog(db,slug=null) {
       // Featured = family/gathering boxes the owner already priced; the
       // store highlights them, it never invents an offer or a discount.
       featured:/بوكس/.test(p.category||'')&&p.reference_price!==null&&p.reference_price>=50,
+      best_seller_rank:best[p.id]?.rank||null,best_seller_qty_28d:best[p.id]?.qty_28d||0,
+      best_seller_orders_28d:best[p.id]?.orders_28d||0,
       min_qty:p.min_qty??(/حد أدنى 5/.test(p.notes||'')?5:1)}));
   const openBranches=branches.filter(b=>!branchHours(settings,b.id).coming_soon);
   const comingSoon=branches.filter(b=>branchHours(settings,b.id).coming_soon)
@@ -601,6 +608,8 @@ async function createOrder(db,{branch_id,customer_name,customer_phone,customer_a
     body:`${String(customer_name).trim()} · ${fulfil==='delivery'?'توصيل':'استلام'}${scheduled_slot?' · '+scheduled_slot.replace('T',' '):''}`,
     dedupeBase:`order_new:${id}`});
   await audit(db,{orgId:oid,userId:created_by,action:'order.create',entity:`order:${id}`,details:{code,channel,branch_id,items:lines.length,fulfillment:fulfil,coupon:coupon?.code||null,slot:scheduled_slot||null}});
+  if (channel==='store') await storePlus.recordFunnelEvent(db,oid,
+    {event:'order',branch_id,cart_value:subtotal,items_count:lines.length,order_code:code}).catch(()=>{});
   const order=await getOrder(db,id);
   const freshCustomer=await db.prepare('SELECT points_balance FROM customers WHERE id=?').get(customer.id);
   return { ...order,delivery_quote:quote,tracking_token:tracking,delivery_code:deliveryCode,rating_token:ratingToken,
@@ -730,6 +739,8 @@ async function transitionOrder(db,user,id,{status,courier_id=null,delivery_code=
       kind:'order_'+status,title:`طلب ${o.code}: ${ORDER_STATUS_AR[status]}`,
       body:note||null,dedupeBase:`order_status:${id}:${status}:${Date.now()}`});
   await audit(db,{orgId:user.org_id,userId:user.id,action:'order.transition',entity:`order:${id}`,details:{code:o.code,from:o.status,to:status,courier_id:courierId}});
+  if (status==='cancelled'&&o.channel==='store') await storePlus.recordFunnelEvent(db,user.org_id,
+    {event:'cancelled',branch_id:o.branch_id,cart_value:o.subtotal_sar,order_code:o.code}).catch(()=>{});
   const updated=await getOrder(db,id);
   if (['confirmed','ready','out_for_delivery','delivered','cancelled'].includes(status)
       && whatsappStatus().official_api_configured) {
@@ -765,7 +776,25 @@ async function trackOrder(db,code,token) {
     :full.status==='ready'?(full.fulfillment==='delivery'?'طلبك جاهز وبانتظار المندوب':'طلبك جاهز للاستلام من الفرع')
     :full.status==='preparing'?`طلبك يُجهّز الآن — التجهيز المستهدف نحو ${prepMin} دقيقة تقديرياً`
     :`استلمنا طلبك — التجهيز المستهدف نحو ${prepMin} دقيقة تقديرياً بعد التأكيد`;
+  const courierName=full.courier_name||full.courier_profile_name||null;
+  const steps=[['new','استُلم طلبك'],['confirmed','تأكد الطلب'],['preparing','يُجهّز الآن'],
+    ['ready',full.fulfillment==='delivery'?'جاهز وبانتظار المندوب':'جاهز للاستلام'],
+    ['out_for_delivery','مع المندوب في الطريق'],['delivered','تم التسليم']];
+  const stepIdx=steps.findIndex(([k])=>k===full.status);
+  const nextStep=full.status==='cancelled'?'الطلب ملغي — تواصل مع المتجر إن احتجت بديلاً'
+    :full.status==='delivered'?'تم التسليم — قيّم طلبك إن رغبت'
+    :full.status==='out_for_delivery'?'جهّز رمز تأكيد التسليم للمندوب'
+    :full.status==='ready'?(full.fulfillment==='delivery'?'سيخرج طلبك مع المندوب قريباً':'استلم طلبك من الفرع برمز التسليم')
+    :'سنحدّث الحالة هنا ونرسل إشعاراً إن فعّلته';
+  const mapNote=courierLocation?'خريطة موقع مندوب طلبك ظاهرة أسفل الحالة'
+    :full.status!=='out_for_delivery'?'خريطة المندوب تظهر عند خروج الطلب للتوصيل'
+    :settings.customer_location_tracking_enabled!=='1'?'تتبع موقع المندوب على الخريطة غير مفعّل من الإدارة بعد'
+    :'المندوب لم يشارك موقعه بعد أو الموقع قديم؛ الحالة والإشعارات تعمل';
   return { code:full.code,status:full.status,status_ar:full.status_ar,branch:full.branch,items:full.items,
+    courier_label:courierName?('مندوب طلبك: '+String(courierName).split(' ')[0]):null,
+    tracking_steps:steps.map(([key,label],i)=>({key,label,state:full.status==='cancelled'?'cancelled':i<stepIdx?'done':i===stepIdx?'now':'next'})),
+    next_step_ar:nextStep,map_note:mapNote,
+    refresh_seconds:full.status==='out_for_delivery'?15:30,
     created_at:full.created_at,updated_at:full.updated_at,eta_label:etaLabel,
     whatsapp_link:waLink(branchWhatsapp(settings,full.branch_id),`مرحباً، أستفسر عن طلبي ${full.code}`),
     total_sar:full.total_sar,total_complete:full.total_complete,payment_status:full.payment_status,

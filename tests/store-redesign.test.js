@@ -10,7 +10,7 @@ const pub = f => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8'
 test('redesign: store CSS independent from admin style.css', () => {
   const html = pub('store.html');
   assert.ok(!html.includes('style.css'), 'admin CSS not loaded by store');
-  assert.ok(html.includes('store.css?v=store9') && html.includes('store.js?v=store9'));
+  assert.ok(html.includes('store.css?v=store10') && html.includes('store.js?v=store10'));
   assert.match(html, /<nav id="storeBottomNav"/);
   assert.ok(!html.includes('id="bottomNav"'));
 });
@@ -66,7 +66,7 @@ test('redesign: clean compact card, readable Arabic, 48px targets', () => {
 
 test('redesign: fresh assets reach the phone (cache v13)', () => {
   const sw = pub('sw.js');
-  assert.match(sw, /const C = 'adra-v24';/);
-  assert.ok(sw.includes("'store.css?v=store9'") && sw.includes("'store.js?v=store9'"));
+  assert.match(sw, /const C = 'adra-v25';/);
+  assert.ok(sw.includes("'store.css?v=store10'") && sw.includes("'store.js?v=store10'"));
   assert.match(sw, /cache: 'no-cache'/);
 });

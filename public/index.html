@@ -570,6 +570,8 @@
     <h4>حوافز تشجيع الطلب من المتجر</h4>
     <p class="hint">كل حافز بمفتاح إدارة؛ كوبون أول طلب لا يظهر للعميل إلا إن فعّلته وكان كوبوناً حقيقياً معتمداً ضمن حد الخصم (أنشئه من حملة معتمدة أولاً).</p>
     <div id="mkIncentives"></div>
+    <h4>قياس تحويل المتجر (مالك فقط، بلا تتبع شخصي)</h4>
+    <div id="mkFunnel"><p class="hint">زيارة ← سلة ← بدء طلب ← طلب، وإلغاء وترك سلة وسببه، واقتراح تحسين برقم.</p></div>
     <div class="row wrap" id="mkIncentiveForm">
       <label>الحوافز كلها<select id="incEnabled"><option value="1">مفعلة</option><option value="0">موقوفة</option></select></label>
       <label>توصيل مجاني فوق 50 وتقدم سلة<select id="incFree"><option value="1">مفعل</option><option value="0">موقوف</option></select></label>
@@ -581,6 +583,12 @@
       <label>تهدئة البطاقة (يوم)<input id="incCooldown" type="number" min="0" max="90" value="7"></label>
       <label>كوبون أول طلب<select id="incFirst"><option value="0">موقوف — الافتراضي</option><option value="1">مفعل باعتماد الإدارة</option></select></label>
       <label>رمز كوبون أول طلب<input id="incFirstCode" dir="ltr" placeholder="FIRST10"></label>
+      <label>نوع خصم أول طلب<select id="incFirstKind"><option value="percent">نسبة %</option><option value="fixed">مبلغ ر.س</option><option value="free_delivery">توصيل مجاني</option></select></label>
+      <label>قيمة خصم أول طلب<input id="incFirstValue" type="number" min="0" step="any" placeholder="يحددها المالك"></label>
+      <label>مدة كوبون أول طلب (يوم)<input id="incFirstDays" type="number" min="1" max="365" placeholder="مثال 30"></label>
+      <label>حد استخدام كوبون أول طلب<input id="incFirstUses" type="number" min="1" placeholder="مثال 100"></label>
+      <label>حد أدنى لطلب الكوبون ر.س<input id="incFirstMin" type="number" min="0" step="any" value="0"></label>
+      <button type="button" id="mkFirstCouponApprove" class="big">اعتماد كوبون أول طلب بالحدود أعلاه (مالك فقط)</button>
       <label>حد خصم التسويق %<input id="incMaxDiscount" type="number" min="0" max="100" value="20"></label>
       <button type="button" id="mkIncentiveSave" class="big">حفظ حوافز المتجر (إدارة عليا)</button>
     </div>

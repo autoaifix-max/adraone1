@@ -47,6 +47,11 @@ async function loadMarketing() {
       setV('incLoyalty',st.incentive_loyalty); setV('incPush',st.incentive_tracking_push);
       setV('incCard',st.incentive_card_enabled); setV('incCooldown',st.incentive_card_cooldown_days);
       setV('incFirst',st.incentive_first_order_enabled); setV('incFirstCode',st.incentive_first_order_coupon_code);
+      setV('incFirstKind',st.incentive_first_order_kind||'percent');
+      setV('incFirstValue',st.incentive_first_order_value);
+      setV('incFirstDays',st.incentive_first_order_days);
+      setV('incFirstUses',st.incentive_first_order_max_uses);
+      setV('incFirstMin',st.incentive_first_order_min_subtotal||0);
       setV('incMaxDiscount',st.marketing_max_discount_pct);
       const stats=Object.entries(inc.stats||{});
       $13('mkIncentives').innerHTML=`<div class="line"><div>
@@ -56,6 +61,13 @@ async function loadMarketing() {
         <small>كوبون أول طلب ظاهر للعميل الآن: ${inc.config?.first_order_coupon?esc13(inc.config.first_order_coupon.label):'لا — غير مفعل أو لا كوبون معتمد'}</small>
         </div></div>`;
     }
+    const fn=data.store_funnel;
+    if($13('mkFunnel')) $13('mkFunnel').innerHTML=fn?`<div class="line"><div>
+      <b>آخر ${fn.period_days} أيام: زيارة ${fn.counts.visit} · سلة ${fn.counts.cart} · بدء طلب ${fn.counts.checkout_start} · طلب ${fn.counts.order} · إلغاء ${fn.counts.cancelled} · ترك سلة ${fn.counts.cart_abandoned}</b>
+      <small>زيارة→سلة ${fn.rates.visit_to_cart_pct??'—'}% · سلة→بدء ${fn.rates.cart_to_checkout_pct??'—'}% · بدء→طلب ${fn.rates.checkout_to_order_pct??'—'}% · زيارة→طلب ${fn.rates.visit_to_order_pct??'—'}% · ترك من السلال ${fn.rates.abandon_pct_of_carts??'—'}% · إلغاء من الطلبات ${fn.rates.cancel_pct_of_orders??'—'}%</small>
+      <small>أسباب ترك السلة: ${fn.reasons.length?fn.reasons.map(r=>esc13(r.label)+' '+r.count).join(' · '):'لا أسباب مذكورة بعد'}${fn.avg_cart_value_sar!=null?' · متوسط سلة '+fn.avg_cart_value_sar+' ر.س':''}</small>
+      <small>${fn.suggestion?esc13(fn.suggestion.text):esc13(fn.note)}</small>
+      </div></div>`:'<p class="hint">قياس التحويل للمالك فقط.</p>';
     $13('mkSuggestions').innerHTML = (data.suggestions || []).length
       ? data.suggestions.map(s => `<div class="line"><div>
           <b>${esc13(s.title)}</b>
@@ -156,6 +168,17 @@ document.addEventListener('DOMContentLoaded', () => {
       incentive_first_order_coupon_code: $13('incFirstCode').value.trim().toUpperCase(),
       marketing_max_discount_pct: $13('incMaxDiscount').value }) });
     toast('حُفظت حوافز المتجر.'); loadMarketing();
+  });
+  on('mkFirstCouponApprove', async () => {
+    const r = await api('/api/marketing/first-order-coupon', { method: 'POST', body: JSON.stringify({
+      code: $13('incFirstCode').value.trim().toUpperCase(),
+      kind: $13('incFirstKind').value,
+      value: Number($13('incFirstValue').value || 0),
+      days: Number($13('incFirstDays').value || 0),
+      max_uses: Number($13('incFirstUses').value || 0),
+      min_subtotal: Number($13('incFirstMin').value || 0),
+      enabled: $13('incFirst').value === '1' }) });
+    toast(r.note); loadMarketing();
   });
   on('mkAutoCreate', async () => {
     await api('/api/marketing/automations', { method: 'POST', body: JSON.stringify({

@@ -252,6 +252,20 @@ async function validateCoupon(db, orgId, code, subtotal, phone=null, at=new Date
   if (c.expires_at && t>c.expires_at) throw err('الكوبون منتهي');
   if (c.max_uses!==null && c.used_count>=c.max_uses) throw err('اكتمل حد استخدام الكوبون');
   if (subtotal < (c.min_subtotal||0)) throw err(`الكوبون يتطلب طلباً لا يقل عن ${c.min_subtotal} ر.س`);
+  // First-order coupon (owner-approved in store-plus): only a phone with
+  // no prior non-cancelled order may use it; checked server-side always.
+  const foRows = await db.prepare(`SELECT key,value FROM settings WHERE org_id=?
+    AND key IN ('incentive_first_order_enabled','incentive_first_order_coupon_code')`)
+    .all(orgId).catch(()=>[]);
+  const fo = Object.fromEntries(foRows.map(r=>[r.key,r.value]));
+  if (fo.incentive_first_order_enabled==='1'
+      && String(fo.incentive_first_order_coupon_code||'').toUpperCase()===c.code) {
+    if (!phone) throw err('كوبون أول طلب يحتاج رقم جوالك للتحقق أنه أول طلب');
+    const prior = Number((await db.prepare(`SELECT COUNT(*) n FROM orders
+      WHERE org_id=? AND customer_phone LIKE ? AND status!='cancelled'`)
+      .get(orgId,'%'+normalizePhone(phone).slice(-9))).n);
+    if (prior>0) throw err('كوبون أول طلب لعملاء المتجر الجدد فقط؛ سبق لهذا الرقم طلب');
+  }
   if (c.per_phone_limit && phone) {
     const n = Number((await db.prepare(`SELECT COUNT(*) n FROM orders WHERE org_id=? AND coupon_code=?
       AND customer_phone LIKE ? AND status!='cancelled'`).get(orgId,c.code,'%'+normalizePhone(phone).slice(-9))).n);
