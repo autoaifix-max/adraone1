@@ -153,7 +153,7 @@ function fillFactory(){
   fillPosBranches();
   if($5('facDate')&&!$5('facDate').value) $5('facDate').value=todayStr();
   const savedFac=persist.get('adra_factory_qty',{});
-  $5('facItems').innerHTML=products.filter(p=>p.active).map(p=>`<div class="line">
+  $5('facItems').innerHTML='<p class="hint">المعمل لورق العنب والملفوف والمحاشي فقط؛ البوكسات تغليف فرع، والفتة إنتاج فرع، والكبة مخزون مبرد بالفرع.</p>'+products.filter(p=>p.active&&['ورق عنب','ملفوف','محاشي'].includes(p.category)).map(p=>`<div class="line">
     <div><b>${esc(p.name)}</b><small>${esc(p.category)} · ${esc(p.unit)}</small></div>
     <input type="number" min="0" step="any" inputmode="decimal" data-fac="${p.id}" value="${savedFac[p.id]||0}" aria-label="كمية ${esc(p.name)}"></div>`).join('');
   document.querySelectorAll('[data-fac]').forEach(i=>i.addEventListener('input',()=>{

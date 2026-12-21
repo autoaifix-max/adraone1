@@ -90,8 +90,8 @@ function renderDay(){
   const v=dayView, closed=v.day.status==='closed';
   $('dayStatus').textContent=`${v.day.branch} — ${v.date} — الحالة: ${v.day.status_ar}`;
   $('receiving').innerHTML=v.lines.map(l=>`<div class="line">
-    <div><b>${esc(l.product_name)}</b><small>${esc(l.category)} · ${esc(l.unit)} · مرحّل ${l.carryover} · تحويل وارد ${l.transfer_in} · المتاح <span data-avail="${l.product_id}">${l.available}</span></small></div>
-    <span class="row"><input type="number" min="0" step="any" inputmode="decimal" data-rec="${l.product_id}" value="${l.received}" ${closed?'disabled':''} aria-label="مستلم ${esc(l.product_name)}">
+    <div><b>${esc(l.product_name)}</b><small>${esc(l.category)} · ${esc(l.source_ar||'')} · ${esc(l.unit)} · مرحّل ${l.carryover} · تحويل وارد ${l.transfer_in} · المتاح <span data-avail="${l.product_id}">${l.available}</span>${l.note?' · '+esc(l.note):''}</small></div>
+    <span class="row"><input type="number" min="0" step="any" inputmode="decimal" data-rec="${l.product_id}" value="${l.received}" ${closed?'disabled':''} aria-label="${esc(l.received_label||'مستلم')} ${esc(l.product_name)}">
     ${closed?'':[5,10,20].map(n=>`<button type="button" data-rec-add="${l.product_id}" data-add="${n}">+${n}</button>`).join('')}</span>
   </div>`).join('')||'<p>لا منتجات بعد. أضفها من تبويب المنتجات.</p>';
   const recInputs=[...document.querySelectorAll('[data-rec]')];
@@ -101,7 +101,7 @@ function renderDay(){
   const wasteCols=[['waste_damaged','تالف'],['waste_broken','مكسور'],['waste_burnt','محروق'],['waste_unfit','غير صالح'],['waste_internal','تذوق/داخلي'],['waste_adjustment','تسوية']];
   $('closingTable').innerHTML='<tr><th class="sticky-col">المنتج</th><th>متبقي فعلي</th><th>المتاح</th><th>مباع محسوب</th>'
     +wasteCols.map(c=>`<th>${c[1]}</th>`).join('')+'<th>مرحّل</th><th>مستلم</th><th>وارد</th><th>صادر</th></tr>'
-    +v.lines.map(l=>`<tr><td class="sticky-col"><b>${esc(l.product_name)}</b><br><small>${esc(l.unit)}</small></td>
+    +v.lines.map(l=>`<tr><td class="sticky-col"><b>${esc(l.product_name)}</b><br><small>${esc(l.unit)} · ${esc(l.source_ar||'')}</small></td>
       <td><input type="number" min="0" step="any" inputmode="decimal" data-rem="${l.product_id}" value="${l.closing_remaining??''}" ${closed?'disabled':''} aria-label="متبقي ${esc(l.product_name)}"></td>
       <td data-avail-cell="${l.product_id}">${l.available}</td><td><b data-sold-cell="${l.product_id}">${l.sold??'—'}</b></td>`
       +wasteCols.map(c=>`<td><input type="number" min="0" step="any" inputmode="decimal" data-waste="${c[0]}" data-pid="${l.product_id}" value="${l[c[0]]}" ${closed?'disabled':''}></td>`).join('')
@@ -121,7 +121,7 @@ function renderDay(){
   $('closeErrors').textContent=closed?'الإغلاق معتمد. التعديل بعده للإدارة العليا فقط مع سبب ويسجل في التدقيق.':'';
 }
 async function saveReceiving(rerender=true){
-  const lines=[...document.querySelectorAll('[data-rec]')].map(i=>({product_id:Number(i.dataset.rec),received:Number(i.value||0),source:'المطبخ المركزي'}));
+  const lines=[...document.querySelectorAll('[data-rec]')].map(i=>{const l=dayView.lines.find(x=>x.product_id===Number(i.dataset.rec));return {product_id:Number(i.dataset.rec),received:Number(i.value||0),source:l?.source_ar||null};});
   dayView=await api(`/api/branches/${branchId()}/day/receiving`,{method:'POST',body:JSON.stringify({date:date(),lines})});
   if(rerender){ renderDay(); return; }
   // In-place update only: re-rendering destroyed the focused input mid-entry.

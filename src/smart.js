@@ -10,6 +10,7 @@ const { audit } = require('./audit');
 const mv = require('./movement');
 const ops = require('./ops');
 const growth = require('./growth');
+const productSource = require('./product-source');
 
 const err = (m, code='VALIDATION') => { const e=new Error(m); e.code=code; return e; };
 const r2 = n => Math.round((Number(n)||0)*100)/100;
@@ -23,6 +24,11 @@ const parseJson = (s,d=null) => { try { return JSON.parse(s); } catch(e){ return
 async function createProposal(db,user,{kind,title,payload={},branch_id=null}={}){
   assertCan(user,'smart.write');
   if(!kind||!title) throw err('نوع المقترح وعنوانه مطلوبان');
+  if(kind==='factory_order' && payload.product_id){
+    const p=await db.prepare('SELECT * FROM products WHERE id=? AND org_id=?').get(Number(payload.product_id),user.org_id);
+    if(!p) throw err('منتج غير معروف في مقترح طلب المعمل');
+    productSource.assertLabProduct(p,'مقترح طلب المعمل');
+  }
   const id=Number((await db.prepare(`INSERT INTO smart_proposals(org_id,branch_id,kind,title,payload_json,created_by,created_at)
     VALUES(?,?,?,?,?,?,?)`).run(user.org_id,branch_id,kind,title,JSON.stringify(payload),user.id,now())).lastInsertRowid);
   await audit(db,{orgId:user.org_id,userId:user.id,action:'smart.proposal.create',entity:`proposal:${id}`,details:{kind,title}});
@@ -156,7 +162,7 @@ async function generatePrepOrder(db,user,{target_date=null}={}){
     const fc=await ops.forecastV2(db,user,branchId);
     const hist=(await mv.historyRows(db,user,{from:addDays(mv.today(),-14),to:mv.today(),branchId}))
       .filter(r=>r.status==='closed');
-    for(const row of fc.rows){
+    for(const row of fc.rows.filter(r=>productSource.isLabCategory(r.category))){
       const ph=hist.filter(r=>r.product_id===row.product_id);
       const wasteRate=avg(ph.map(r=>r.available>0?r.waste_total/r.available:0))||0;
       const suggested=row.forecast_sold===null?null
@@ -174,7 +180,7 @@ async function generatePrepOrder(db,user,{target_date=null}={}){
   }
   await audit(db,{orgId:user.org_id,userId:user.id,action:'smart.prep.generate',entity:`prep:${prepId}`,details:{target_date:target,lines:lines.length}});
   return {id:prepId,target_date:target,status:'draft',lines,
-    note:'مسودة أمر تجهيز للمطبخ المركزي؛ لا تُعتمد ولا تُرسل إلا باعتماد الإدارة العليا',
+    note:'مسودة أمر تجهيز معمل لورق العنب والملفوف والمحاشي فقط؛ البوكسات والفتة والكبة تشغيل فرع. لا تُعتمد إلا باعتماد الإدارة العليا',
     source:'توقع مبني على مبيعات وهدر ومتبقي فعليين ويوم الأسبوع'};
 }
 async function getPrepOrder(db,user,targetDate){
@@ -182,9 +188,9 @@ async function getPrepOrder(db,user,targetDate){
   const prep=await db.prepare('SELECT * FROM prep_orders WHERE org_id=? AND target_date=?').get(user.org_id,targetDate);
   if(!prep) return null;
   const ids=await allowedBranchIds(db,user);
-  const lines=await db.prepare(`SELECT l.*,b.name_ar branch,p.name product,p.unit FROM prep_order_lines l
+  const lines=await db.prepare(`SELECT l.*,b.name_ar branch,p.name product,p.unit,p.category FROM prep_order_lines l
     JOIN branches b ON b.id=l.branch_id JOIN products p ON p.id=l.product_id
-    WHERE l.prep_order_id=? AND l.branch_id IN (${ids.map(()=>'?').join(',')}) ORDER BY b.id,p.sort_order,p.id`)
+    WHERE l.prep_order_id=? AND l.branch_id IN (${ids.map(()=>'?').join(',')}) AND p.category IN ('ورق عنب','ملفوف','محاشي') ORDER BY b.id,p.sort_order,p.id`)
     .all(prep.id,...ids);
   return {...prep,lines:lines.map(l=>({...l,basis:parseJson(l.basis_json,{})}))};
 }
