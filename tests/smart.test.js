@@ -51,7 +51,7 @@ test('smart 1+3: executive assistant answers actuals, anomaly vs branch pattern,
 });
 
 test('smart 2: prep order draft from forecast+waste+remaining, owner approval, CSV export',async()=>{
-  const {db,owner,mgrF,branches,byName}=await fixture(); const kubba=byName('كبة');
+  const {db,owner,mgrF,branches,byName}=await fixture(); const kubba=byName('ورق عنب كلاسيك'); // lab prep product
   for(let i=7;i>=1;i--) await closeDay(db,owner,branches[0].id,ops.addDays(mv.today(),-i),
     [{id:kubba.id,received:60,remaining:10,waste:5}]); // sold 45, waste 8.3%
   const prep=await smart.generatePrepOrder(db,owner,{});
@@ -63,7 +63,7 @@ test('smart 2: prep order draft from forecast+waste+remaining, owner approval, C
   const approved=await smart.approvePrepOrder(db,owner,prep.target_date);
   assert.equal(approved.status,'approved');
   const csv=await smart.prepOrderCsv(db,owner,prep.target_date);
-  assert.match(csv,/الفرع,المنتج/); assert.match(csv,/كبة/);
+  assert.match(csv,/الفرع,المنتج/); assert.match(csv,/ورق عنب كلاسيك/);
   await assert.rejects(()=>smart.generatePrepOrder(db,owner,{target_date:prep.target_date}),/معتمد/);
   await db.close();
 });

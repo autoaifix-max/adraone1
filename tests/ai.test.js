@@ -69,15 +69,15 @@ test('ai: mock LLM calls monitored tools, answer + usage + cost tracked, budget 
 });
 
 test('ai: propose_action creates pending proposal only; factory order executes after owner approval',async()=>{
-  const {db,owner,branches,byName}=await fixture(); const kubba=byName('كبة');
+  const {db,owner,branches,byName}=await fixture(); const kubba=byName('ورق عنب كلاسيك');
   const fetchImpl=mockFetch([
     { role:'assistant', content:null, tool_calls:[{id:'c1',type:'function',
       function:{name:'propose_action',arguments:JSON.stringify({kind:'factory_order',
-        title:'طلب معمل مقترح: 50 كبة للفاخرية',branch_id:branches[0].id,
+        title:'طلب معمل مقترح: 50 ورق عنب للفاخرية',branch_id:branches[0].id,
         product_id:kubba.id,qty:50})}}] },
     { role:'assistant', content:'أنشأت مقترحاً معلقاً؛ الاعتماد للإدارة العليا.' },
   ]);
-  const r=await ai.chatAI(db,owner,'اطلب من المعمل 50 كبة للفاخرية',{env:MOCK_ENV,fetchImpl});
+  const r=await ai.chatAI(db,owner,'اطلب من المعمل 50 ورق عنب للفاخرية',{env:MOCK_ENV,fetchImpl});
   assert.match(r.answer_ar,/مقترحاً معلقاً/);
   const pending=await smart.listProposals(db,owner,{status:'pending'});
   assert.equal(pending.length,1); assert.equal(pending[0].kind,'factory_order');

@@ -43,8 +43,8 @@ test('closing money: cash/card variance, expenses, owner report and notification
   assert.equal(saved.recorded_sales.cash,60); assert.equal(saved.recorded_sales.card,40);
   assert.equal(saved.variance,-5); assert.equal(saved.cash_variance,-5); assert.equal(saved.card_variance,0);
   assert.equal(saved.expenses_total,15); assert.equal(saved.net,80); assert.equal(saved.cash_net,45);
-  assert.match(saved.report_text,/ورق عنب = متاح \(100\) \| مباع \(75\) \| هدر شامل المكسور \(5\) \| مكسور \(3\) \| متبقٍ \(20\)/);
-  assert.match(saved.report_text,/ملفوف =/); assert.match(saved.report_text,/محاشي =/); assert.match(saved.report_text,/كبة =/);
+  assert.match(saved.report_text,/ورق عنب \(من المعمل\) = متاح \(100\) \| مباع \(75\) \| هدر شامل المكسور \(5\) \| مكسور \(3\) \| متبقٍ \(20\)/);
+  assert.match(saved.report_text,/ملفوف \(من المعمل\) =/); assert.match(saved.report_text,/محاشي \(من المعمل\) =/); assert.match(saved.report_text,/كبة \(مخزون مبرد بالفرع\) =/);
   assert.match(saved.report_text,/كاش 55.*شبكة 40/); assert.match(saved.report_text,/الصافي بعد المصروفات: 80/);
   const closed=await opsPlus.approveClosing(db,mgr,b.id,date,{});
   assert.equal(closed.view.day.status,'closed'); assert.equal(closed.owner_notified,1);

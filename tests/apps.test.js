@@ -27,7 +27,7 @@ test('apps home: icon sections in HTML with inline SVG, badges endpoint counts',
   await ops.createOrder(db,{branch_id:branches[0].id,customer_name:'عميل اختبار',
     customer_phone:'0500000000',items:[{product_id:byName('كبة').id,qty:5}]});
   const home=await apps.homeSummary(db,owner);
-  assert.equal(home.badges.orders,1); assert.equal(home.branches.length,3);
+  assert.equal(home.badges.orders,1); assert.equal(home.branches.length,10);
   await db.close();
 });
 
@@ -76,7 +76,7 @@ test('warehouse: carryover/received/available/recorded per branch, isolated',asy
   await apps.createPosSale(db,owner,{branch_id:branches[0].id,payment_method:'card',
     items:[{product_id:byName('كبة').id,qty:10}]});
   const wh=await apps.warehouse(db,owner,{date:today});
-  assert.equal(wh.branches.length,3);
+  assert.equal(wh.branches.length,10);
   const line=wh.branches[0].lines.find(l=>l.product==='كبة');
   assert.equal(line.received,80); assert.equal(line.available,80);
   assert.equal(line.pos_qty,10); assert.equal(line.available_now,70);
@@ -87,7 +87,7 @@ test('warehouse: carryover/received/available/recorded per branch, isolated',asy
 
 test('factory orders: lifecycle, receipt adds to received once, difference kept',async()=>{
   const {db,owner,mgrF,mgrQ,branches,byName}=await fixture(); const today=mv.today();
-  const kubba=byName('كبة');
+  const kubba=byName('ورق عنب كلاسيك'); // lab-scope product
   const o=await apps.createFactoryOrder(db,mgrF,{branch_id:branches[0].id,needed_date:today,
     items:[{product_id:kubba.id,qty:60}]});
   assert.equal(o.status,'requested'); assert.match(o.code,/^FAC-/);
@@ -149,9 +149,9 @@ test('apps HTTP: home/pos/warehouse/factory routes + courier blocked',async()=>{
     r=await fetch(base+'/api/pos/sales',{headers:H});
     assert.equal(r.status,200,'POS archive preserved');
     r=await fetch(base+'/api/warehouse',{headers:H}); assert.equal(r.status,200);
-    assert.equal((await r.json()).branches.length,3);
+    assert.equal((await r.json()).branches.length,10);
     r=await fetch(base+'/api/factory-orders',{method:'POST',headers:H,body:JSON.stringify({
-      branch_id:branches[1].id,items:[{product_id:byName('كبة').id,qty:30}]})});
+      branch_id:branches[1].id,items:[{product_id:byName('ورق عنب كلاسيك').id,qty:30}]})});
     assert.equal(r.status,201);
     const fac=await r.json();
     r=await fetch(`${base}/api/factory-orders/${fac.id}/transition`,{method:'POST',headers:H,

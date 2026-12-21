@@ -16,7 +16,7 @@ async function fixture(){
 const riyadhAt=(date,hhmm)=>new Date(`${date}T${hhmm}:00+03:00`);
 
 test('start of day: fill from yesterday and from approved prep, branch-isolated',async()=>{
-  const {db,owner,mgrF,branches,byName}=await fixture(); const kubba=byName('كبة');
+  const {db,owner,mgrF,branches,byName}=await fixture(); const kubba=byName('ورق عنب كلاسيك'); // lab prep product
   const today=mv.today(), yesterday=ops.addDays(today,-1);
   await mv.saveReceiving(db,owner,branches[0].id,yesterday,[{product_id:kubba.id,received:40}]);
   const filled=await mv.fillReceiving(db,owner,branches[0].id,today,'yesterday');
