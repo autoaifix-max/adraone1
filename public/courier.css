@@ -53,3 +53,39 @@ button:active{transform:scale(.99)}button:disabled{opacity:.55}
 
 .back-btn{font-weight:900;background:#fff;color:var(--brand2);border:0}
 .back-btn[hidden]{display:none}
+
+
+/* ---- Full mobile compatibility: Android + iPhone ---- */
+html,body{width:100%;max-width:100%;overflow-x:clip}
+body{min-height:100dvh;-webkit-tap-highlight-color:transparent}
+.top{padding-inline:calc(12px + env(safe-area-inset-left)) calc(12px + env(safe-area-inset-right));flex-wrap:wrap}
+.brand{flex:1 1 190px}.brand h1,.brand p{overflow-wrap:anywhere}
+.top-actions{flex-wrap:wrap;justify-content:flex-end;margin-inline-start:auto}
+main{width:100%;padding-inline:calc(12px + env(safe-area-inset-left)) calc(12px + env(safe-area-inset-right))}
+.card,.order,.row,.status-grid,.tabs,.perf-grid{min-width:0;max-width:100%}
+label{min-width:0}
+input,textarea,select{font-size:16px;min-height:52px;min-width:0;max-width:100%}
+input[type=checkbox],input[type=radio]{width:24px;height:24px;min-height:24px;accent-color:var(--brand)}
+button,a{min-height:48px;touch-action:manipulation}
+.big{width:100%;display:block}
+.row{flex-wrap:wrap}.row>*{min-width:0}
+.tabs{top:calc(72px + env(safe-area-inset-top));grid-template-columns:repeat(4,minmax(0,1fr))}
+.tabs button{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.status-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+.order .actions{grid-template-columns:repeat(2,minmax(0,1fr))}
+.order .actions a,.order .actions button{min-width:0;overflow-wrap:anywhere;text-align:center}
+.map-box{max-width:100%;height:min(360px,58dvh);touch-action:pan-y}
+.modal{padding:0}
+.modal-card{padding-bottom:calc(18px + env(safe-area-inset-bottom));overscroll-behavior:contain}
+.adra-install-sheet{position:fixed;inset:0;z-index:140;background:rgba(5,25,20,.62);display:grid;align-items:end;justify-items:center;
+  padding:14px;padding-bottom:calc(14px + env(safe-area-inset-bottom))}
+.adra-install-card{background:var(--card);color:var(--ink);border-radius:22px;padding:22px;width:100%;max-width:520px;max-height:88dvh;overflow:auto}
+.adra-install-card h2{margin:0 0 12px}.adra-install-card ol{line-height:2.05;font-size:17px;padding-inline-start:24px}
+@media(max-width:359px){
+  .brand-logo{width:40px}.brand h1{font-size:17px}.top-actions{gap:6px}
+  .tabs button{font-size:12px}.status-grid button{font-size:14px;padding-inline:2px}
+  main{padding-inline:8px}.card,.order{padding:12px}
+}
+@media(min-width:641px){main{max-width:860px}.order .actions{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(orientation:landscape) and (max-height:500px){.map-box{height:72dvh}.login-logo{width:96px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}

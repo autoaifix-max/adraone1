@@ -319,3 +319,27 @@ body.has-cart .incentive-card{bottom:calc(var(--nav-h) + env(safe-area-inset-bot
 .push-highlight{box-shadow:0 0 0 3px #facc15,0 8px 22px rgba(202,138,4,.35);
   animation:pushPulse 1.6s ease-in-out infinite}
 @keyframes pushPulse{0%,100%{box-shadow:0 0 0 3px #facc15}50%{box-shadow:0 0 0 7px #fde68a}}
+
+
+/* ---- Full mobile compatibility hardening (store11) ---- */
+body{min-height:100dvh;-webkit-tap-highlight-color:transparent}
+.store-main,.store-card,.hero-row,.toolbar,.product-grid,.featured-grid,.form-grid{min-width:0;max-width:100%}
+textarea{font-size:16px}
+input[type=radio]{width:24px;height:24px;min-height:24px;accent-color:#15803d}
+a{min-height:48px}
+.incentive-chip{min-height:48px}
+.adra-install-sheet{position:fixed;inset:0;z-index:140;background:rgba(5,20,10,.62);display:grid;align-items:end;justify-items:center;
+  padding:14px;padding-bottom:calc(14px + env(safe-area-inset-bottom))}
+.adra-install-card{background:#fff;color:#1c1917;border-radius:22px;padding:22px;width:100%;max-width:520px;max-height:88dvh;overflow:auto}
+.adra-install-card ol{line-height:2.05;font-size:17px;padding-inline-start:24px}
+@media(max-width:359px){
+  .hero-actions{gap:6px}.hero-btn{font-size:14px;padding-inline:4px}
+  .brand-logo{width:72px}.store-hero h1{font-size:24px}
+  .occasion-controls{grid-template-columns:minmax(0,1fr)}
+  .sticky-bar{gap:8px}.sticky-bar button{padding-inline:12px;font-size:16px}
+}
+@media(min-width:641px) and (max-width:899px){
+  .store-main{max-width:860px}
+  #storeBottomNav{width:100%}
+}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}

@@ -134,3 +134,85 @@ header .brand-logo{width:92px;height:auto;background:#fff;border-radius:16px;pad
 .ov-card.sev-3{border-color:#dc2626}.ov-card.sev-2{border-color:#d97706}.ov-card.sev-1{border-color:#0284c7}
 .ov-decision{border-inline-start:5px solid #dc2626}
 .owner-overview-tile{outline:2.5px solid var(--accent)}
+
+
+/* ---- Full mobile compatibility: Android + iPhone + tablet + desktop ---- */
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%;scroll-padding-bottom:calc(96px + env(safe-area-inset-bottom))}
+html,body{width:100%;max-width:100%;overflow-x:clip}
+body{min-height:100dvh;padding-bottom:calc(84px + env(safe-area-inset-bottom));-webkit-tap-highlight-color:transparent}
+header{padding:calc(14px + env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right)) 12px calc(14px + env(safe-area-inset-left));min-width:0}
+header h1,header p{overflow-wrap:anywhere}
+main{width:100%;grid-template-columns:minmax(0,1fr);padding-inline:calc(10px + env(safe-area-inset-left)) calc(10px + env(safe-area-inset-right))}
+main,section,.card,.content,.shell,.tab,.grid,.row,.line,.kpi,.bubble{min-width:0;max-width:100%}
+.card{overflow-wrap:anywhere}
+label{min-width:0}
+input,select,textarea{width:100%;min-width:0;max-width:100%;min-height:52px;padding:12px;border-radius:10px;
+  border:1px solid #475569;background:#0f172a;color:#fff;font:inherit;font-size:16px}
+textarea{line-height:1.6;resize:vertical}
+input[type=checkbox],input[type=radio]{width:24px;height:24px;min-height:24px;accent-color:#0284c7;flex:none}
+input[type=file]{padding:10px;font-size:16px}
+button,a.big{min-height:48px;touch-action:manipulation}
+a{display:inline-flex;align-items:center;min-height:48px}
+.row{flex-wrap:wrap}.row>*{min-width:0}.row label{flex:1 1 140px}.row input,.row select,.row textarea{flex:1 1 140px}
+.grid{grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr))}
+.topbar{flex-wrap:wrap;min-width:0}.topbar input{flex:1 1 180px;min-width:0}
+.topbar label{flex:1 1 180px;margin:0}.topbar button,.topbar a{flex:none}
+.scroll,.table-scroll{max-width:100%;overflow-x:auto;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch;scrollbar-width:thin}
+table{max-width:100%}
+#bottomNav{padding-inline:calc(4px + env(safe-area-inset-left)) calc(4px + env(safe-area-inset-right))}
+#bottomNav button{min-width:0;min-height:58px}
+#bottomNav button span:last-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.pos-sticky{bottom:calc(88px + env(safe-area-inset-bottom));flex-wrap:wrap}
+#toastBox{bottom:calc(92px + env(safe-area-inset-bottom))}
+.map-box{max-width:100%;height:min(420px,62dvh);touch-action:pan-y}
+.qty-ctl button,.quick-qty button,.ops-actions button,.ops-actions a button{min-height:48px}
+.line .row{width:100%}.line .row input{flex:1 1 90px}
+.adra-install-sheet{position:fixed;inset:0;z-index:140;background:rgba(2,12,24,.66);display:grid;align-items:end;justify-items:center;
+  padding:14px;padding-bottom:calc(14px + env(safe-area-inset-bottom))}
+.adra-install-card{background:var(--card,#1e293b);color:var(--text,#e2e8f0);border:1px solid var(--line,#334155);
+  border-radius:22px;padding:22px;width:100%;max-width:520px;max-height:88dvh;overflow:auto}
+.adra-install-card h2{margin:0 0 12px}.adra-install-card ol{line-height:2.05;font-size:17px;padding-inline-start:24px}
+@media(max-width:900px){
+  .pos-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .apps-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .app-name{overflow-wrap:anywhere;text-align:center}
+}
+@media(max-width:640px){
+  main{padding-top:8px;padding-bottom:12px}.card{padding:12px;border-radius:14px}
+  h1{font-size:25px}h2{font-size:20px}h3{font-size:18px}
+  .row label{flex-basis:calc(50% - 8px)}
+  .line{grid-template-columns:minmax(0,1fr)}
+  .ov-cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .ov-card{min-height:92px;padding:11px}.ov-card .ov-value{font-size:20px;overflow-wrap:anywhere}
+  /* Wide tables become labelled cards; no page-level horizontal scroll. */
+  .scroll{overflow-x:visible}
+  table.mobile-card-table,table.mobile-card-table tbody{display:block;width:100%}
+  table.mobile-card-table tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;
+    border:1px solid var(--line);border-radius:14px;padding:10px;margin:0 0 10px;background:rgba(2,132,199,.05)}
+  table.mobile-card-table tr:first-child:has(th){display:none}
+  table.mobile-card-table td{display:flex;flex-direction:column;gap:4px;min-width:0;white-space:normal;
+    overflow-wrap:anywhere;border-bottom:0;padding:4px}
+  table.mobile-card-table td:first-child{grid-column:1/-1;font-weight:900;font-size:16px}
+  table.mobile-card-table td::before{content:attr(data-label);font-size:12px;font-weight:800;color:var(--muted)}
+  table.mobile-card-table td:first-child::before{display:none}
+  table.mobile-card-table td input{width:100%;min-height:52px;padding:10px}
+  th.sticky-col,td.sticky-col{position:static;min-width:0;box-shadow:none}
+  .map-box{height:min(340px,58dvh)}
+  .pos-sticky{bottom:calc(84px + env(safe-area-inset-bottom))}
+}
+@media(max-width:359px){
+  .apps-grid{gap:6px}.app-icon{width:54px;height:54px}.app-name{font-size:13.5px}
+  .ov-cards{gap:7px}.ov-card{padding:10px}.ov-card .ov-label{font-size:12px}
+  #bottomNav button{font-size:10.5px;padding-inline:1px}
+  .row label{flex-basis:100%}
+}
+@media(min-width:641px) and (max-width:1023px){
+  main{max-width:900px}.apps-grid{grid-template-columns:repeat(5,minmax(0,1fr))}
+  .pos-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media(min-width:1024px){body{padding-bottom:0}.pos-sticky{bottom:14px}#toastBox{bottom:24px}}
+@media(orientation:landscape) and (max-height:500px){
+  header{padding-block:8px}header .brand-logo{width:56px}.map-box{height:72dvh}
+  #bottomNav button{min-height:50px}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
