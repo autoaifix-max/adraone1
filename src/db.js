@@ -43,7 +43,7 @@ function resolveEngine(env = process.env) {
 
 /* ---------------- SQL translation (SQLite dialect -> Postgres) ---------------- */
 // Tables without an `id` column: RETURNING id must not be appended for these.
-const NO_ID_TABLES = new Set(['sessions', 'user_branches', 'settings', 'org_subscriptions']);
+const NO_ID_TABLES = new Set(['sessions', 'user_branches', 'settings', 'org_subscriptions', 'push_vapid_keys']);
 
 /** Replace `?` placeholders with $1..$n, skipping '...' and "..." literals. */
 function convertPlaceholders(sql) {

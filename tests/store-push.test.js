@@ -131,3 +131,9 @@ test('store push HTTP + permission UI in store and courier', async () => {
   assert.match(sw, /notificationclick/);
   await db.close();
 });
+
+test('postgres translation: push_vapid_keys has no id column (no RETURNING id)', () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'db.js'), 'utf8');
+  assert.match(src, /NO_ID_TABLES[^;]*push_vapid_keys/,
+    'live 500 column id does not exist regression');
+});
