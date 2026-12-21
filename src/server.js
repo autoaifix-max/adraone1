@@ -119,15 +119,19 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
       if (url.pathname === '/api/login/branches' && req.method === 'GET') {
         // Public branch picker for login: city/branch/username only, no
         // phones or personal data. Owner keeps his existing login.
-        await seed(db).catch(()=>{});
+        // No seed() here: the default handler seeds once per cold start;
+        // re-seeding per request cost ~5.7s live (dozens of Neon round-trips)
+        // and made the login screen crawl exactly when staff sign in.
         const org = await db.prepare("SELECT id FROM organizations WHERE slug='durat-alenab'").get();
-        const rows = org ? await db.prepare('SELECT id,name_ar,city,slug FROM branches WHERE org_id=? ORDER BY id').all(org.id) : [];
-        const cfgRow = org ? await db.prepare("SELECT value FROM settings WHERE org_id=? AND key='branch_settings_json'").get(org.id) : null;
+        const [rows, cfgRow] = org ? await Promise.all([
+          db.prepare('SELECT id,name_ar,city,slug FROM branches WHERE org_id=? ORDER BY id').all(org.id),
+          db.prepare("SELECT value FROM settings WHERE org_id=? AND key='branch_settings_json'").get(org.id)]) : [[], null];
         let cfg={}; try{cfg=JSON.parse(cfgRow?.value||'{}');}catch(e){}
         return send(res, 200, { branches: rows.map(b=>({ id:b.id, name_ar:b.name_ar, city:b.city, slug:b.slug,
           district:cfg[b.id]?.district||null, username:cfg[b.id]?.username||null,
           lab_name:cfg[b.id]?.lab_name||null, coming_soon:cfg[b.id]?.coming_soon===true })),
-          note:'المالك يدخل بحسابه الحالي؛ حساب الفرع admin.<branch> ينشئه المالك بكلمة مرور يختارها، ولا توجد كلمة مرور افتراضية.' }, undefined, {}, env);
+          note:'المالك يدخل بحسابه الحالي؛ حساب الفرع admin.<branch> ينشئه المالك بكلمة مرور يختارها، ولا توجد كلمة مرور افتراضية.' },
+          undefined, { 'Cache-Control': 'public, max-age=60, stale-while-revalidate=300' }, env);
       }
       if (url.pathname === '/api/login' && req.method === 'POST') {
         const { email, password } = await json(req);
@@ -371,7 +375,7 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
         if (url.pathname === '/api/me') return send(res, 200, { user }, undefined, {}, env);
         if (url.pathname === '/api/change-password' && req.method === 'POST') {
           const body = await json(req);
-          const r = await changePassword(db, user, body.current_password, body.new_password);
+          const r = await changePassword(db, user, body.current_password, body.new_password, requestToken(req));
           await audit(db, { orgId:user.org_id, userId:user.id, action:'auth.password.change' });
           return send(res, 200, r, undefined, {}, env);
         }
@@ -408,6 +412,7 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
             uid=Number((await db.prepare("INSERT INTO users(org_id,email,name,role,password_hash,created_at,must_change_password) VALUES(?,?,?,'branch_manager',?,?,1)")
               .run(user.org_id,email,'مدير '+branch.name_ar,hashPassword(String(body.password)),now())).lastInsertRowid);
           }
+          await db.prepare('DELETE FROM sessions WHERE user_id=?').run(uid);
           await db.prepare('DELETE FROM user_branches WHERE user_id=?').run(uid);
           await db.prepare('INSERT INTO user_branches(user_id,branch_id) VALUES(?,?)').run(uid,branch.id);
           await audit(db,{orgId:user.org_id,userId:user.id,action:'branch_login.set',entity:'branch:'+branch.id,details:{username}});

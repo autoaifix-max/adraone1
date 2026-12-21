@@ -91,6 +91,11 @@ function quoteDelivery(settings, { fulfillment='pickup', zone=null, subtotal=0,
     etaMinutes=round2(estimateDriveMinutes(distanceKm));
     nearByCoords=etaMinutes<=cfg.near_minutes;
   }
+  // Far outside the branch city (>60km): order is not blocked, but the
+  // supervisor must confirm before dispatch — free-over-50 must not
+  // silently promise free delivery hundreds of km away.
+  const farAway=distanceKm!==null&&distanceKm>60;
+  const farNote=farAway?`؛ موقع العميل يبعد ${distanceKm} كم عن الفرع فيؤكد المشرف إمكان التوصيل قبل الإرسال`:'';
   if (!cfg.near_free) {
     const fee0 = z ? Number(z.fee) : cfg.default_fee;
     const min = z && z.min_order!==undefined ? Number(z.min_order) : cfg.min_order;
@@ -100,9 +105,9 @@ function quoteDelivery(settings, { fulfillment='pickup', zone=null, subtotal=0,
       fee_before_free:fee0, min_order:min, free_over:freeOver, free_applied:free,
       near:explicitNear, distance_km:distanceKm, eta_minutes:etaMinutes,
       proximity_source:nearByCoords!==null?'coordinates':(explicitNear!==null?'choice':null),
-      needs_supervisor_confirmation:false,
-      reason:free?`توصيل مجاني لأن طلبك ${subtotal} ر.س (${freeOver} ر.س فأكثر)`
-        :`رسوم توصيل ${fee0} ر.س` };
+      needs_supervisor_confirmation:farAway,
+      reason:(free?`توصيل مجاني لأن طلبك ${subtotal} ر.س (${freeOver} ر.س فأكثر)`
+        :`رسوم توصيل ${fee0} ر.س`)+farNote };
   }
   const freeOver=cfg.free_over, fee0=cfg.default_fee;
   const base={ fulfillment:'delivery', fee_before_free:fee0, min_order:cfg.min_order,
@@ -111,8 +116,8 @@ function quoteDelivery(settings, { fulfillment='pickup', zone=null, subtotal=0,
     return { ...base, zone:`طلب ${freeOver} ر.س فأكثر داخل ${city}`, fee:0, free_applied:true,
       near:nearByCoords??explicitNear,
       proximity_source:nearByCoords!==null?'coordinates':(explicitNear!==null?'choice':null),
-      needs_supervisor_confirmation:false,
-      reason:`توصيل مجاني لأن طلبك ${subtotal} ر.س (${freeOver} ر.س فأكثر داخل ${city})` };
+      needs_supervisor_confirmation:farAway,
+      reason:`توصيل مجاني لأن طلبك ${subtotal} ر.س (${freeOver} ر.س فأكثر داخل ${city})`+farNote };
   if (nearByCoords===true)
     return { ...base, zone:`قريب ضمن ${cfg.near_minutes} دقائق`, fee:0, free_applied:true,
       near:true, proximity_source:'coordinates', needs_supervisor_confirmation:false,
@@ -120,8 +125,8 @@ function quoteDelivery(settings, { fulfillment='pickup', zone=null, subtotal=0,
   if (nearByCoords===false)
     return { ...base, zone:`أبعد من ${cfg.near_minutes} دقائق داخل ${city}`, fee:fee0,
       free_applied:false, near:false, proximity_source:'coordinates',
-      needs_supervisor_confirmation:explicitNear===true,
-      reason:`رسوم توصيل ${fee0} ر.س لأن طلبك تحت ${freeOver} ر.س وموقعك أبعد من ${cfg.near_minutes} دقائق تقديرياً (${distanceKm} كم، نحو ${etaMinutes} دقيقة قيادة تقديرية)${explicitNear===true?'؛ اخترت «قريب» فيؤكد المشرف القرب عند المراجعة':''}` };
+      needs_supervisor_confirmation:explicitNear===true||farAway,
+      reason:`رسوم توصيل ${fee0} ر.س لأن طلبك تحت ${freeOver} ر.س وموقعك أبعد من ${cfg.near_minutes} دقائق تقديرياً (${distanceKm} كم، نحو ${etaMinutes} دقيقة قيادة تقديرية)${explicitNear===true?'؛ اخترت «قريب» فيؤكد المشرف القرب عند المراجعة':''}`+farNote };
   if (explicitNear===true)
     return { ...base, zone:`قريب ضمن ${cfg.near_minutes} دقائق`, fee:0, free_applied:true,
       near:true, proximity_source:'choice', needs_supervisor_confirmation:true,
@@ -175,11 +180,19 @@ async function listSlots(db, orgId, settings, date=mv.today()) {
       return { slot, time:t, date:slotDate(t), after_midnight:slotDate(t)!==date,
         booked:n, capacity:c.capacity, remaining:Math.max(0,c.capacity-n), full:n>=c.capacity }; }) })) };
 }
-async function validateSlot(db, orgId, settings, branchId, slot) {
+async function validateSlot(db, orgId, settings, branchId, slot, at=null) {
   if (!slot) return null;
   const m = String(slot).match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})$/);
   if (!m || !slotTimes(settings).includes(m[2]))
     throw err('فتحة الاستلام غير صالحة؛ اختر فتحة من القائمة');
+  // Slot is Riyadh wall time; reject past slots (15-min grace for a slot
+  // starting now) and bookings absurdly far ahead.
+  const slotUtc = Date.parse(`${m[1]}T${m[2]}:00+03:00`);
+  const nowMs=at?new Date(at).getTime():Date.now();
+  if (!Number.isFinite(slotUtc) || slotUtc < nowMs - 15*60000)
+    throw err('فتحة الاستلام في الماضي؛ اختر فتحة قادمة');
+  if (slotUtc > nowMs + 14*864e5)
+    throw err('فتحة الاستلام بعيدة جداً؛ الحجز حتى 14 يوماً');
   const c = slotConfig(settings);
   const n = Number((await db.prepare(`SELECT COUNT(*) n FROM orders WHERE org_id=? AND branch_id=?
     AND scheduled_slot=? AND status!='cancelled'`).get(orgId,branchId,slot)).n);

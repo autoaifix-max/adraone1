@@ -32,7 +32,7 @@ test('store push: proof-bound subscribe, status-only send, unsubscribe', async (
   assert.equal(cfg.scope, 'order_status_only');
   assert.ok(cfg.public_key.length > 80);
   assert.ok(!JSON.stringify(cfg).includes('private'));
-  const sub = fakeSub('https://push.example.test/store/1');
+  const sub = fakeSub('https://fcm.googleapis.com/fcm/send/store/1');
   await assert.rejects(() => push.subscribeStore(db, owner.org_id,
     { phone: '0500000099', subscription: sub }), e => e.code === 'VALIDATION');
   await assert.rejects(() => push.subscribeStore(db, owner.org_id,
@@ -80,7 +80,7 @@ test('order transition notifies subscribed customer device', async () => {
   const { db, owner, order } = await fixture();
   await push.subscribeStore(db, owner.org_id,
     { phone: '0500000099', order_code: order.code,
-      tracking_token: order.tracking_token, subscription: fakeSub('https://127.0.0.1:9/store/2') });
+      tracking_token: order.tracking_token, subscription: fakeSub('https://fcm.googleapis.com/fcm/send/store/2') });
   // Real fetch would hit the fake endpoint and fail soft; transition must
   // still succeed and report customer_push honestly.
   const updated = await ops.transitionOrder(db, owner, order.id, { status: 'confirmed' });
@@ -103,7 +103,7 @@ test('store push HTTP + permission UI in store and courier', async () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ phone: '0500000099', order_code: order.code,
         tracking_token: order.tracking_token,
-        subscription: fakeSub('https://push.example.test/store/3') }) });
+        subscription: fakeSub('https://fcm.googleapis.com/fcm/send/store/3') }) });
     assert.equal(r.status, 200);
     assert.equal((await r.json()).subscribed, true);
     const storeHtml = await (await fetch(base + '/store')).text();

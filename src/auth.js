@@ -86,14 +86,17 @@ function assertCan(user, perm) { if (!can(user, perm)) {
 async function allowedBranchIds(db, user) {
   if (user.role === 'owner' || (user.role === 'accountant_readonly' && !user.branches.length))
     return (await db.prepare('SELECT id FROM branches WHERE org_id=?').all(user.org_id)).map(r => r.id);
-  return user.branches.map(b => b.id);
+  const ids = user.branches.map(b => b.id);
+  // Never empty: callers interpolate IN (...) which Postgres rejects as
+  // IN (); -1 matches no branch, so a branchless user sees nothing.
+  return ids.length ? ids : [-1];
 }
 async function assertBranchAccess(db, user, branchId) {
   if (!(await allowedBranchIds(db, user)).includes(Number(branchId))) {
     const e = new Error('لا صلاحية للوصول إلى هذا الفرع'); e.code = 'FORBIDDEN'; throw e;
   }
 }
-async function changePassword(db, user, currentPassword, newPassword) {
+async function changePassword(db, user, currentPassword, newPassword, currentToken=null) {
   const row = await db.prepare('SELECT * FROM users WHERE id=?').get(user.id);
   if (!row || !verifyPassword(String(currentPassword||''), row.password_hash)) {
     const e=new Error('كلمة المرور الحالية غير صحيحة'); e.code='VALIDATION'; throw e; }
@@ -103,6 +106,10 @@ async function changePassword(db, user, currentPassword, newPassword) {
     const e=new Error('اختر كلمة مرور جديدة مختلفة عن المؤقتة'); e.code='VALIDATION'; throw e; }
   await db.prepare('UPDATE users SET password_hash=?, must_change_password=0 WHERE id=?')
     .run(hashPassword(String(newPassword)), user.id);
+  if (currentToken) {
+    const keep = crypto.createHash('sha256').update(currentToken).digest('hex');
+    await db.prepare('DELETE FROM sessions WHERE user_id=? AND token_hash<>?').run(user.id, keep);
+  } else await db.prepare('DELETE FROM sessions WHERE user_id=?').run(user.id);
   return { ok:true, must_change_password:false };
 }
 module.exports = { hashPassword, verifyPassword, login, changePassword, userFromToken, publicUser,

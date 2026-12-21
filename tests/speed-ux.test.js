@@ -53,12 +53,12 @@ test('speed-ux: store tap updates one card, branch remembered, parallel load',()
     'catalog and slots load in parallel');
   assert.match(js,/normDigits/);
   assert.match(html,/عنيزة والرياض/);
-  assert.ok(html.includes('store.js?v=store8'));
+  assert.ok(html.includes('store.js?v=store9'));
 });
 
 test('speed-ux: lean service-worker precache (no admin/leaflet for store customers)',()=>{
   const sw=pub('sw.js');
-  assert.match(sw,/adra-v22/);
+  assert.match(sw,/adra-v23/);
   const assets=sw.slice(sw.indexOf('const ASSETS'),sw.indexOf('];',sw.indexOf('const ASSETS')));
   assert.ok(!assets.includes('app12.js')&&!assets.includes('leaflet'),
     'store first visit must not precache admin scripts or Leaflet');

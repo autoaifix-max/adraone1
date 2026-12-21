@@ -292,6 +292,9 @@ async function approveCampaign(db, user, id, settings = {}) {
       value: c.coupon_value || 0, min_subtotal: c.coupon_min_subtotal || 0,
       max_uses: c.coupon_max_uses || c.max_messages, per_phone_limit: 1,
       expires_at: c.ends_at || null });
+    if (existing && (existing.kind !== (c.coupon_kind || 'percent')
+        || Number(existing.value) !== Number(c.coupon_value || 0)))
+      throw err(`الكوبون ${c.coupon_code} موجود بقيمة مختلفة عن الحملة؛ غيّر رمز كوبون الحملة`);
     if (existing && !existing.active)
       await db.prepare('UPDATE coupons SET active=1 WHERE id=?').run(existing.id);
   }
@@ -349,7 +352,10 @@ async function dispatchCampaign(db, user, id, p = {}, { settings = {}, env = pro
   const c = await campaignRow(db, user, id);
   if (!['approved', 'scheduled', 'running'].includes(c.status))
     throw err('لا إرسال ولا تجهيز جمهور قبل اعتماد الإدارة العليا للحملة');
-  if (c.scheduled_at && new Date(c.scheduled_at) > new Date() && !p.force)
+  if (c.ends_at && new Date(c.ends_at) < new Date())
+    throw err('انتهت الحملة؛ لا إرسال بعد تاريخ انتهائها');
+  if (c.scheduled_at && new Date(c.scheduled_at) > new Date()
+      && !(p.force && user.role === 'owner'))
     return { dispatched: false, reason: 'scheduled_future', scheduled_at: c.scheduled_at,
       note: 'الحملة مجدولة؛ تُجهّز عند موعدها أو بتشغيل الجدولة الداخلية.' };
   const decorated = await decorateCampaign(db, user, c, settings);
@@ -515,6 +521,11 @@ async function automationAction(db, user, id, action, settings = {}) {
   if (action === 'approve') {
     assertOwner(user, 'اعتماد وتفعيل الأتمتة');
     if (!['draft', 'paused'].includes(a.status)) throw err('الأتمتة ليست مسودة أو موقوفة');
+    if (a.coupon_code) {
+      const cp = await db.prepare('SELECT * FROM coupons WHERE org_id=? AND code=? AND active=1')
+        .get(user.org_id, a.coupon_code);
+      if (!cp) throw err(`كوبون الأتمتة ${a.coupon_code} غير موجود أو موقوف؛ أنشئه وفعّله أولاً`);
+    }
     await db.prepare(
       `UPDATE marketing_automations SET status='active',approved_by=?,approved_at=?,updated_at=? WHERE id=?`)
       .run(user.id, now(), now(), a.id);
@@ -578,6 +589,8 @@ async function automationCandidates(db, user, a, at = new Date()) {
 async function runAutomations(db, user, p = {}, { settings = {}, env = process.env, whatsappSend, whatsappStatus } = {}) {
   assertCan(user, 'marketing.write');
   const at = p.at ? new Date(p.at) : new Date();
+  if (at.getTime() > Date.now() + 60000 && user.role !== 'owner')
+    throw err('تشغيل الأتمتة بوقت مستقبلي للإدارة العليا فقط');
   const allowed = await allowedBranchIds(db, user);
   const autos = (await db.prepare(
     `SELECT * FROM marketing_automations WHERE org_id=? AND status='active'
@@ -593,6 +606,14 @@ async function runAutomations(db, user, p = {}, { settings = {}, env = process.e
       `SELECT COUNT(*) n FROM marketing_messages WHERE automation_id=? AND created_at>=?
        AND status IN ('sent','manual_ready','queued')`).get(a.id, monthStart.toISOString())).n);
     const monthlyLeft = Math.max(0, Number(a.monthly_limit || 0) - usedMonth);
+    if (a.coupon_code) {
+      const cp = await db.prepare('SELECT id FROM coupons WHERE org_id=? AND code=? AND active=1')
+        .get(user.org_id, a.coupon_code);
+      if (!cp) { results.push({ automation_id: a.id, trigger_key: a.trigger_key, title: a.title,
+        candidates: 0, sent: 0, queued_manual: 0, skipped: 0, monthly_limit: a.monthly_limit,
+        used_this_month: usedMonth, skipped_reason: `كوبون ${a.coupon_code} غير موجود أو موقوف`,
+        recipients: [] }); continue; }
+    }
     const { rows, skipped_reason } = await automationCandidates(db, user, a, at);
     let sent = 0, queued = 0, skipped = 0; const recipients = [];
     for (const r of rows) {
@@ -715,7 +736,7 @@ async function setCustomerOccasion(db, user, p = {}) {
   if (occasion && !/^\d{4}-\d{2}-\d{2}$/.test(occasion)) throw err('تاريخ المناسبة بصيغة YYYY-MM-DD');
   if (!p.consent) throw err('لا تُحفظ بيانات عيد ميلاد/مناسبة دون موافقة العميل');
   await db.prepare(
-    `UPDATE customers SET birthday_md=?,occasion_date=?,occasion_label=?,marketing_consent=1,updated_at=?
+    `UPDATE customers SET birthday_md=?,occasion_date=?,occasion_label=?,updated_at=?
      WHERE id=?`).run(birthday, occasion, clean(p.occasion_label, 80) || null, now(), customer.id);
   return { ok: true, customer_id: customer.id, birthday_md: birthday, occasion_date: occasion };
 }

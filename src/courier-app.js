@@ -39,9 +39,9 @@ async function activeShift(db,user) {
 async function orderView(db,o) {
   const items = await db.prepare('SELECT product_name,unit,qty,unit_price FROM order_items WHERE order_id=? ORDER BY id').all(o.id);
   const phone = delivery.normalizePhone(o.customer_phone);
-  const dest = (o.customer_lat!==null && o.customer_lat!==undefined && o.customer_lng!==null && o.customer_lng!==undefined)
+  const dest = delivery.validLatLng(o.customer_lat,o.customer_lng)
     ? `${o.customer_lat},${o.customer_lng}`
-    : [o.customer_neighborhood,o.customer_address,'عنيزة'].filter(Boolean).join(' ');
+    : [o.customer_neighborhood,o.customer_address,o.branch_city||''].filter(Boolean).join(' ');
   return {
     id:o.id, code:o.code, status:o.status, status_ar:ops.ORDER_STATUS_AR?.[o.status]||o.status,
     branch_id:o.branch_id, branch:o.branch, channel:o.channel,
@@ -61,7 +61,7 @@ async function orderView(db,o) {
   };
 }
 async function myOrders(db,user,{includeDoneToday=true}={}) {
-  const rows = await db.prepare(`SELECT o.*,b.name_ar branch FROM orders o
+  const rows = await db.prepare(`SELECT o.*,b.name_ar branch,b.city branch_city FROM orders o
     JOIN branches b ON b.id=o.branch_id
     WHERE o.org_id=? AND o.courier_id=? AND o.fulfillment='delivery'
     ORDER BY CASE o.status WHEN 'out_for_delivery' THEN 0 WHEN 'ready' THEN 1
@@ -133,8 +133,9 @@ async function endShift(db,user,{note=null}={}) {
   // Location always stops with the shift; coordinates are cleared.
   await delivery.updateCourierLocation(db,user,{sharing:false});
   if (shift) {
-    await db.prepare('UPDATE courier_shifts SET ended_at=?,end_note=? WHERE id=?')
-      .run(now(),note?String(note).slice(0,300):null,shift.id);
+    // Close every active shift (concurrent starts could create two).
+    await db.prepare('UPDATE courier_shifts SET ended_at=?,end_note=? WHERE org_id=? AND courier_id=? AND ended_at IS NULL')
+      .run(now(),note?String(note).slice(0,300):null,user.org_id,user.id);
     await audit(db,{orgId:user.org_id,userId:user.id,action:'courier.shift.end',
       entity:`shift:${shift.id}`,details:{out_for_delivery:outCount}});
   }
@@ -163,7 +164,19 @@ async function action(db,user,body={}) {
   }
   const kind = String(body.kind||'');
   const orderId = body.order_id?Number(body.order_id):null;
+  // Claim the client_key BEFORE executing: concurrent replays of the same
+  // offline action must not both run. Released if the action fails.
+  try {
+    await db.prepare(`INSERT INTO courier_actions(org_id,courier_id,client_key,kind,order_id,result_json,created_at)
+      VALUES(?,?,?,?,?,?,?)`).run(user.org_id,user.id,clientKey,kind,orderId,'{}',now());
+  } catch (e) {
+    const prev2 = await db.prepare(`SELECT * FROM courier_actions WHERE courier_id=? AND client_key=?`)
+      .get(user.id,clientKey);
+    let result2={}; try{result2=JSON.parse(prev2?.result_json||'{}');}catch(_){}
+    return { ...result2, duplicate:true, note:'نُفذ هذا الإجراء سابقاً أو يجري تنفيذه ولم يُكرر' };
+  }
   let result;
+  try {
   if (kind==='pickup' || kind==='out_for_delivery') {
     if (!orderId) throw err('رقم الطلب مطلوب');
     const o = await ops.transitionOrder(db,user,orderId,{status:'out_for_delivery',note:body.note||null});
@@ -186,12 +199,15 @@ async function action(db,user,body={}) {
     result = { ok:true,kind:'location',
       ...(await delivery.updateCourierLocation(db,user,body.location||body)) };
   } else throw err('إجراء مندوب غير معروف');
+  } catch (e) {
+    await db.prepare('DELETE FROM courier_actions WHERE courier_id=? AND client_key=?')
+      .run(user.id,clientKey).catch(()=>{});
+    throw e;
+  }
   // Strip anything heavy/sensitive before storing the replay result.
   const stored = { ...result }; delete stored.proof_photo;
-  try {
-    await db.prepare(`INSERT INTO courier_actions(org_id,courier_id,client_key,kind,order_id,result_json,created_at)
-      VALUES(?,?,?,?,?,?,?)`).run(user.org_id,user.id,clientKey,kind,orderId,JSON.stringify(stored),now());
-  } catch (e) { /* concurrent replay: unique key already stored by the twin request */ }
+  await db.prepare('UPDATE courier_actions SET result_json=? WHERE courier_id=? AND client_key=?')
+    .run(JSON.stringify(stored),user.id,clientKey);
   await audit(db,{orgId:user.org_id,userId:user.id,action:'courier.app.action',
     entity:orderId?`order:${orderId}`:null,details:{kind,client_key:clientKey}});
   return { ...result, duplicate:false };

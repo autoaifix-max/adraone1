@@ -85,7 +85,7 @@ test('web push: vapid keys, subscription, encrypted send, gone cleanup',async()=
   assert.equal(cfg.enabled,true); assert.ok(cfg.public_key.length>80);
   assert.ok(!JSON.stringify(cfg).includes('private'),'private key never exposed');
   const ecdh=crypto.createECDH('prime256v1'); ecdh.generateKeys();
-  const sub={endpoint:'https://push.example.test/sub/1',
+  const sub={endpoint:'https://fcm.googleapis.com/fcm/send/sub/1',
     keys:{p256dh:ecdh.getPublicKey().toString('base64url'),
       auth:crypto.randomBytes(16).toString('base64url')}};
   await push.subscribe(db,a.user,sub);

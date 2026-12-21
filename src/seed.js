@@ -64,9 +64,11 @@ async function seedCatalog(db, orgId) {
   // ON CONFLICT DO NOTHING is valid on both SQLite and Postgres.
   const ins = db.prepare(`INSERT INTO products(org_id,name,unit,category,sort_order,active,reference_price,notes,created_at,updated_at)
     VALUES(?,?,?,?,?,1,?,?,?,?) ON CONFLICT DO NOTHING`);
-  let added = 0;
-  for (const [name, unit, category, sort, price, notes] of CATALOG)
-    added += Number((await ins.run(orgId, name, unit, category, sort, price, notes, now(), now())).changes);
+  // Parallel: on Neon each sequential insert is a Frankfurt round-trip;
+  // cold-start seed used to spend seconds here alone.
+  const results = await Promise.all(CATALOG.map(([name, unit, category, sort, price, notes]) =>
+    ins.run(orgId, name, unit, category, sort, price, notes, now(), now())));
+  const added = results.reduce((a, r) => a + Number(r.changes), 0);
   // Owner-confirmed piece price (2026-12-19) for catalogs seeded before it:
   // fill only where still unknown, never overwrite an admin-set price.
   await db.prepare(`UPDATE products SET reference_price=1, updated_at=?
@@ -171,12 +173,12 @@ const DURAT_BRANCHES = [
 async function ensureDuratNetwork(db, orgId) {
   const labName = Object.fromEntries(DURAT_LABS.map(l=>[l.key,l.name_ar]));
   const insB = db.prepare('INSERT INTO branches(org_id,name_ar,name_en,city,slug) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING');
-  for (const b of DURAT_BRANCHES) await insB.run(orgId, b.name_ar, b.name_en, b.city, b.slug);
+  await Promise.all(DURAT_BRANCHES.map(b => insB.run(orgId, b.name_ar, b.name_en, b.city, b.slug)));
   const branches = await db.prepare('SELECT id,slug FROM branches WHERE org_id=?').all(orgId);
   const bySlug = Object.fromEntries(branches.map(b=>[b.slug,b.id]));
   const owners = await db.prepare("SELECT id FROM users WHERE org_id=? AND role='owner'").all(orgId);
-  for (const o of owners) for (const bid of Object.values(bySlug))
-    await db.prepare('INSERT INTO user_branches(user_id,branch_id) VALUES(?,?) ON CONFLICT DO NOTHING').run(o.id, bid);
+  const link = db.prepare('INSERT INTO user_branches(user_id,branch_id) VALUES(?,?) ON CONFLICT DO NOTHING');
+  await Promise.all(owners.flatMap(o => Object.values(bySlug).map(bid => link.run(o.id, bid))));
   const row = await db.prepare("SELECT value FROM settings WHERE org_id=? AND key='branch_settings_json'").get(orgId);
   let cfg = {}; try { cfg = JSON.parse(row?.value || '{}'); } catch (e) { cfg = {}; }
   if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) cfg = {};
@@ -198,8 +200,11 @@ async function ensureDuratNetwork(db, orgId) {
     await db.prepare(`INSERT INTO settings(org_id,key,value) VALUES(?,'branch_settings_json',?)
       ON CONFLICT(org_id,key) DO UPDATE SET value=excluded.value`).run(orgId, JSON.stringify(cfg));
   const network = { labs:DURAT_LABS, branches:DURAT_BRANCHES.map(b=>({slug:b.slug,name_ar:b.name_ar,city:b.city,district:b.district,username:b.username,lab_key:b.lab_key,coming_soon:!!b.coming_soon})) };
-  await db.prepare(`INSERT INTO settings(org_id,key,value) VALUES(?,'durat_network_json',?)
-    ON CONFLICT(org_id,key) DO UPDATE SET value=excluded.value`).run(orgId, JSON.stringify(network));
+  const networkJson = JSON.stringify(network);
+  const existingNetwork = await db.prepare("SELECT value FROM settings WHERE org_id=? AND key='durat_network_json'").get(orgId);
+  if (existingNetwork?.value !== networkJson)
+    await db.prepare(`INSERT INTO settings(org_id,key,value) VALUES(?,'durat_network_json',?)
+      ON CONFLICT(org_id,key) DO UPDATE SET value=excluded.value`).run(orgId, networkJson);
   return { branches: branches.length, labs: DURAT_LABS.length };
 }
 

@@ -332,7 +332,7 @@ $('password').addEventListener('keydown',e=>{if(e.key==='Enter')$('loginBtn').cl
 $('logoutBtn').onclick=async()=>{
   if(watchId!==null){navigator.geolocation.clearWatch(watchId);watchId=null;}
   await api('/api/logout',{method:'POST',body:'{}'}).catch(()=>{});
-  localStorage.removeItem(LS.today); showLogin();
+  localStorage.removeItem(LS.today); localStorage.removeItem(LS.queue); showLogin();
 };
 function netBadge(){const on=navigator.onLine;
   $('netBadge').textContent=on?'متصل':'دون اتصال';

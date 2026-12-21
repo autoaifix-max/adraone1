@@ -377,10 +377,16 @@ $('stLocBtn').onclick=()=>{
       .sort((a,b)=>a.km-b.km);
     let autoNote='';
     if(ranked.length){ const {b,km}=ranked[0];
-      $('stBranch').value=String(b.id);
-      persist.set('adra_store_branch'+(STORE_SLUG?'_'+STORE_SLUG:''),Number(b.id));
-      updateBranchContact(); loadSlots(); renderCatalog();
-      autoNote=` حددنا مدينتك آلياً: ${b.city} — أقرب فرع ${b.name_ar} (نحو ${km.toFixed(1)} كم)، ويمكنك تغييره يدوياً.`;
+      if(km>60){
+        /* خارج مدن الفروع: لا نبدّل مدينته لفرع بعيد مئات الكيلومترات
+           فيصله طلب لا يمكن توصيله؛ يختار فرعاً يدوياً أو يستلم منه. */
+        autoNote=` موقعك يبعد نحو ${km.toFixed(0)} كم عن أقرب فرع (${b.city} — ${b.name_ar})، فقد تكون خارج نطاق التوصيل؛ اختر الفرع يدوياً إن كنت ستستلم منه أو تواصل معنا.`;
+      } else {
+        $('stBranch').value=String(b.id);
+        persist.set('adra_store_branch'+(STORE_SLUG?'_'+STORE_SLUG:''),Number(b.id));
+        updateBranchContact(); loadSlots(); renderCatalog();
+        autoNote=` حددنا مدينتك آلياً: ${b.city} — أقرب فرع ${b.name_ar} (نحو ${km.toFixed(1)} كم)، ويمكنك تغييره يدوياً.`;
+      }
     }
     $('stLocOut').textContent=`أُرفق موقعك الحالي للتوصيل · دقة تقريبية ${Math.round(pos.coords.accuracy||0)}م.${autoNote} حُسب قربك من الفرع في ملخص الطلب.`;
     renderCart();
@@ -631,7 +637,6 @@ function goNavSection(key){
   pushStoreHistory(key);
   setActiveNav(key);
   el.scrollIntoView({behavior:'smooth',block:'start'});
-  try{ history.replaceState(null,'','#'+targetId); }catch(e){ /* file:// etc. */ }
 }
 document.querySelectorAll('.bottom-nav-item[data-target]').forEach(el=>
   el.addEventListener('click',()=>goNavSection(el.dataset.nav)));

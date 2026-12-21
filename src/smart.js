@@ -605,18 +605,24 @@ async function ownerBoard(db,user,{at=new Date()}={}){
   const openMin=toMin(settings.open_time||'09:00'), closeMin=toMin(settings.close_time||'01:00');
   const problems=[], decisions=[], branches=[];
   let salesSar=0, ordersToday=0, deliveredToday=0;
+  const since2=new Date(Date.now()-3*864e5).toISOString();
   const allOrders=(await db.prepare(`SELECT o.*,b.name_ar branch,u.name courier_name FROM orders o
     JOIN branches b ON b.id=o.branch_id LEFT JOIN users u ON u.id=o.courier_id
-    WHERE o.org_id=? AND o.branch_id IN (${ids.map(()=>'?').join(',')}) ORDER BY o.id DESC LIMIT 500`)
-    .all(user.org_id,...ids));
+    WHERE o.org_id=? AND o.branch_id IN (${ids.map(()=>'?').join(',')})
+      AND (o.created_at>=? OR o.delivered_at>=?
+        OR o.status IN ('new','accepted','preparing','ready','out_for_delivery'))
+    ORDER BY o.id DESC`)
+    .all(user.org_id,...ids,since2,since2));
   const todayOrders=allOrders.filter(o=>mv.riyadhDate(o.created_at)===date);
+  const deliveredTodayOrders=allOrders.filter(o=>o.status==='delivered'
+    &&mv.riyadhDate(o.delivered_at||o.created_at)===date);
   const lateMinutes=Number(settings.order_late_minutes||60);
   for(const branchId of ids){
     const view=await mv.dayView(db,user,branchId,date);
     const yDate=addDays(date,-1);
     const yDay=await db.prepare('SELECT status FROM branch_days WHERE branch_id=? AND date=?').get(branchId,yDate);
     const bOrders=todayOrders.filter(o=>o.branch_id===branchId);
-    const delivered=bOrders.filter(o=>o.status==='delivered');
+    const delivered=deliveredTodayOrders.filter(o=>o.branch_id===branchId);
     const revenue=r2(delivered.reduce((s,o)=>s+(o.total_sar||0),0));
     salesSar+=revenue; ordersToday+=bOrders.length; deliveredToday+=delivered.length;
     const recorded=view.lines.reduce((s,l)=>s+(l.orders_qty||0)+(l.pos_qty||0),0);
@@ -633,12 +639,13 @@ async function ownerBoard(db,user,{at=new Date()}={}){
       open_orders:bOrders.filter(o=>!['delivered','cancelled'].includes(o.status)).length,
       sales_sar:revenue,yesterday_status:yDay?yDay.status:'not_started'});
     const B=view.day.branch;
-    if(view.day.status==='not_started'&&minutesNow>=openMin)
+    const comingSoon=ops.branchHours(settings,branchId).coming_soon;
+    if(!comingSoon&&view.day.status==='not_started'&&minutesNow>=openMin)
       problems.push({severity:3,kind:'branch_not_started',branch:B,
         title:`${B}: لم يبدأ اليوم`,reason:'لا مستلم مدخل بعد وقت الفتح، فالمتاح غير معروف والطلبات بلا مخزون مؤكد',
         evidence:`الحالة لم يبدأ · الفتح ${settings.open_time||'09:00'}`,
         action:'إدخال منتجات أول اليوم من تبويب اليوم (تعبئة أمس أو أمر تجهيز معتمد) ثم جاهز للبيع'});
-    if(closeMin<=openMin&&minutesNow>=closeMin&&minutesNow<openMin&&(!yDay||yDay.status!=='closed'))
+    if(!comingSoon&&closeMin<=openMin&&minutesNow>=closeMin&&yDay&&yDay.status!=='closed')
       problems.push({severity:3,kind:'branch_not_closed',branch:B,
         title:`${B}: إغلاق ${yDate} لم يُعتمد`,reason:'تجاوز وقت الإغلاق 1 فجراً دون اعتماد؛ لا إغلاق تلقائي بأرقام مخترعة',
         evidence:`حالة أمس ${yDay?yDay.status:'لم يبدأ'}`,

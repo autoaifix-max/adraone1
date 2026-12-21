@@ -196,6 +196,11 @@ const SQLITE_SCHEMA = `
   CREATE TABLE IF NOT EXISTS marketing_optouts(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,phone TEXT NOT NULL,channel TEXT NOT NULL DEFAULT 'all',reason TEXT,created_at TEXT NOT NULL,UNIQUE(org_id,phone,channel));
   CREATE INDEX IF NOT EXISTS idx_marketing_campaigns_org ON marketing_campaigns(org_id,status);
   CREATE INDEX IF NOT EXISTS idx_marketing_messages_org ON marketing_messages(org_id,created_at);
+  CREATE INDEX IF NOT EXISTS idx_orders_branch_status ON orders(branch_id,status,created_at);
+  CREATE INDEX IF NOT EXISTS idx_orders_org_created ON orders(org_id,created_at);
+  CREATE INDEX IF NOT EXISTS idx_order_items_order ON order_items(order_id);
+  CREATE INDEX IF NOT EXISTS idx_transfers_to ON transfers(to_branch_id,received_date);
+  CREATE INDEX IF NOT EXISTS idx_transfers_from ON transfers(from_branch_id,sent_date);
   CREATE TABLE IF NOT EXISTS store_incentive_events(id INTEGER PRIMARY KEY,org_id INTEGER NOT NULL,incentive_key TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN ('view','click','dismiss','order','coupon')),order_code TEXT,coupon_code TEXT,created_at TEXT NOT NULL);
   CREATE INDEX IF NOT EXISTS idx_incentive_events_org ON store_incentive_events(org_id,incentive_key,kind);
   CREATE TABLE IF NOT EXISTS store_incentive_events(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,incentive_key TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN ('view','click','dismiss','order','coupon')),order_code TEXT,coupon_code TEXT,created_at TEXT NOT NULL);
@@ -381,6 +386,11 @@ const POSTGRES_SCHEMA = `
   CREATE TABLE IF NOT EXISTS marketing_optouts(id BIGSERIAL PRIMARY KEY,org_id BIGINT NOT NULL,phone TEXT NOT NULL,channel TEXT NOT NULL DEFAULT 'all',reason TEXT,created_at TEXT NOT NULL,UNIQUE(org_id,phone,channel));
   CREATE INDEX IF NOT EXISTS idx_marketing_campaigns_org ON marketing_campaigns(org_id,status);
   CREATE INDEX IF NOT EXISTS idx_marketing_messages_org ON marketing_messages(org_id,created_at);
+  CREATE INDEX IF NOT EXISTS idx_orders_branch_status ON orders(branch_id,status,created_at);
+  CREATE INDEX IF NOT EXISTS idx_orders_org_created ON orders(org_id,created_at);
+  CREATE INDEX IF NOT EXISTS idx_order_items_order ON order_items(order_id);
+  CREATE INDEX IF NOT EXISTS idx_transfers_to ON transfers(to_branch_id,received_date);
+  CREATE INDEX IF NOT EXISTS idx_transfers_from ON transfers(from_branch_id,sent_date);
 
   ALTER TABLE orders ADD COLUMN IF NOT EXISTS fulfillment TEXT NOT NULL DEFAULT 'pickup';
   ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_zone TEXT;

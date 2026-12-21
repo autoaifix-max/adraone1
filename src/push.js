@@ -44,6 +44,12 @@ function validateSubscription(sub){
   const endpoint=String(sub?.endpoint||'');
   let u; try{u=new URL(endpoint);}catch{throw err('اشتراك إشعارات غير صالح');}
   if(u.protocol!=='https:') throw err('اشتراك الإشعارات يجب أن يكون HTTPS');
+  // SSRF guard: only real browser push services may be fetched server-side.
+  const host=u.hostname.toLowerCase();
+  const allowed=['fcm.googleapis.com','updates.push.services.mozilla.com']
+    .includes(host)||host.endsWith('.push.apple.com')
+    ||host.endsWith('.notify.windows.com')||host.endsWith('.push.microsoft.com');
+  if(!allowed) throw err('نقطة اشتراك إشعارات غير معروفة');
   const p256dh=String(sub?.keys?.p256dh||''),auth=String(sub?.keys?.auth||'');
   if(fromB64u(p256dh).length!==65||fromB64u(p256dh)[0]!==4) throw err('مفتاح اشتراك الإشعارات غير صالح');
   if(fromB64u(auth).length<16) throw err('سر اشتراك الإشعارات غير صالح');
@@ -184,8 +190,8 @@ const ORDER_STATUS_PUSH={confirmed:'تأكد طلبك',preparing:'طلبك قي�
 async function sendStoreOrderStatus(db,order,env=process.env,fetchImpl=fetch){
   if(!order||!ORDER_STATUS_PUSH[order.status]) return {sent:0,subscriptions:0,skipped:'status_not_notified'};
   const subs=await db.prepare(
-    `SELECT * FROM store_push_subscriptions WHERE org_id=? AND phone=? AND consent_order_status=1`)
-    .all(order.org_id,normalizePhone(order.customer_phone));
+    `SELECT * FROM store_push_subscriptions WHERE org_id=? AND phone=? AND order_code=? AND consent_order_status=1`)
+    .all(order.org_id,normalizePhone(order.customer_phone),order.code);
   return sendToSubscriptions(db,{orgId:order.org_id,subs,table:'store_push_subscriptions',
     title:`درة العنب — ${ORDER_STATUS_PUSH[order.status]}`,
     body:`طلبك ${order.code}: ${ORDER_STATUS_PUSH[order.status]}`,
@@ -194,8 +200,8 @@ async function sendStoreOrderStatus(db,order,env=process.env,fetchImpl=fetch){
 async function testStorePush(db,orgId,p={},env=process.env,fetchImpl=fetch){
   const o=await provenOrder(db,orgId,p);
   const subs=await db.prepare(
-    'SELECT * FROM store_push_subscriptions WHERE org_id=? AND phone=? AND consent_order_status=1')
-    .all(orgId,normalizePhone(o.customer_phone));
+    'SELECT * FROM store_push_subscriptions WHERE org_id=? AND phone=? AND order_code=? AND consent_order_status=1')
+    .all(orgId,normalizePhone(o.customer_phone),o.code);
   if(!subs.length) throw err('لا اشتراك إشعارات لهذا الجهاز بعد؛ اضغط تفعيل إشعارات الجوال ووافق على إذن المتصفح');
   return sendToSubscriptions(db,{orgId,subs,table:'store_push_subscriptions',
     title:'إشعارات متجر درة العنب تعمل',body:'ستصلك حالة طلبك فقط على هذا الجهاز.',

@@ -40,7 +40,7 @@ async function notifyBranchStaff(db,{orgId,branchId,orderId=null,kind,title,body
   return created;
 }
 async function listNotifications(db,user,{status='open'}={}) {
-  const ids = await allowedBranchIds(db,user);
+  const ids0 = await allowedBranchIds(db,user); const ids=ids0.length?ids0:[-1];
   const rows = await db.prepare(`SELECT n.*,b.name_ar branch,o.code order_code FROM notifications n
     LEFT JOIN branches b ON b.id=n.branch_id LEFT JOIN orders o ON o.id=n.order_id
     WHERE n.org_id=? AND (n.user_id=? OR (n.user_id IS NULL AND (n.branch_id IS NULL OR n.branch_id IN (${ids.map(()=>'?').join(',')}))))
@@ -49,7 +49,7 @@ async function listNotifications(db,user,{status='open'}={}) {
   return { rows, open_count: rows.filter(r=>r.status==='open').length };
 }
 async function ackNotification(db,user,id) {
-  const ids = await allowedBranchIds(db,user);
+  const ids0 = await allowedBranchIds(db,user); const ids=ids0.length?ids0:[-1];
   const r = await db.prepare(`UPDATE notifications SET status='acked',acked_at=? WHERE id=? AND org_id=? AND status='open'
     AND (user_id=? OR (user_id IS NULL AND (branch_id IS NULL OR branch_id IN (${ids.map(()=>'?').join(',')}))))`)
     .run(now(),id,user.org_id,user.id,...ids);
@@ -58,7 +58,7 @@ async function ackNotification(db,user,id) {
 }
 /** Late assigned/out orders -> one in-system notification per order+staff. */
 async function checkLateOrders(db,user,{lateMinutes=60}={}) {
-  const ids = await allowedBranchIds(db,user);
+  const ids0 = await allowedBranchIds(db,user); const ids=ids0.length?ids0:[-1];
   const cutoff = new Date(Date.now()-lateMinutes*60000).toISOString();
   const rows = await db.prepare(`SELECT o.*,b.name_ar branch,u.name courier_name FROM orders o
     JOIN branches b ON b.id=o.branch_id LEFT JOIN users u ON u.id=o.courier_id
@@ -72,10 +72,10 @@ async function checkLateOrders(db,user,{lateMinutes=60}={}) {
     if(user.role!=='courier') created += await notifyBranchStaff(db,{orgId:user.org_id,branchId:o.branch_id,orderId:o.id,
       kind:'order_late',title:`طلب متأخر ${o.code} — ${o.branch}`,
       body:`الحالة ${o.status}${o.courier_name?' · المندوب '+o.courier_name:''} · منذ أكثر من ${lateMinutes} دقيقة`,
-      dedupeBase:`order_late:${o.id}:${o.status}`});
+      dedupeBase:`order_late:${o.id}:${o.status}:${o.courier_id||0}:${o.assigned_at||o.picked_up_at||''}`});
     if (o.courier_id && await notify(db,{orgId:user.org_id,userId:o.courier_id,branchId:o.branch_id,
       orderId:o.id,kind:'order_late',title:`تذكير: طلبك ${o.code} متأخر`,
-      body:'حدّث حالة التسليم أو سجّل سبب التعذر',dedupe:`order_late:${o.id}:${o.status}:courier`})) created++;
+      body:'حدّث حالة التسليم أو سجّل سبب التعذر',dedupe:`order_late:${o.id}:${o.status}:courier:${o.courier_id}:${o.assigned_at||o.picked_up_at||''}`})) created++;
   }
   return { created, late_orders:rows.map(o=>o.code), late_minutes:lateMinutes };
 }
@@ -85,7 +85,7 @@ async function courierRows(db,user) {
   const rows = await db.prepare(`SELECT u.id,u.name,u.email,u.phone,COALESCE(u.active,1) active,
     COALESCE(u.courier_status,'available') courier_status,COALESCE(u.courier_max_active,3) courier_max_active,
     u.courier_zone,
-    (SELECT COUNT(*) FROM orders o WHERE o.courier_id=u.id AND o.status IN ('ready','out_for_delivery')) active_deliveries,
+    (SELECT COUNT(*) FROM orders o WHERE o.courier_id=u.id AND o.status IN ('new','confirmed','preparing','ready','out_for_delivery')) active_deliveries,
     (SELECT COUNT(*) FROM orders o WHERE o.courier_id=u.id AND o.status='delivered') delivered_total,
     (SELECT COUNT(*) FROM orders o WHERE o.courier_id=u.id AND o.delivery_failed_at IS NOT NULL) failed_total
     FROM users u WHERE u.org_id=? AND u.role='courier' ORDER BY u.id`).all(user.org_id);
@@ -97,6 +97,14 @@ async function courierRows(db,user) {
     c.cities=[...new Set(c.branches.map(b=>b.city))];
     c.capacity_left = Math.max(0, Number(c.courier_max_active)-Number(c.active_deliveries));
     c.whatsapp_link = waLink(c.phone,`مرحباً ${c.name}، من إدارة درة العنب`);
+    c.active_orders = Number(c.active_deliveries);
+  }
+  // Branch isolation: a branch manager must not see other cities' courier
+  // accounts (name/phone/email); a courier sees only himself.
+  if (user.role==='courier') return rows.filter(c=>c.id===user.id);
+  if (user.role!=='owner') {
+    const mine = await allowedBranchIds(db,user);
+    return rows.filter(c=>c.branches.some(b=>mine.includes(b.id)));
   }
   return rows;
 }
@@ -126,10 +134,20 @@ async function updateCourier(db,user,id,patch={}) {
   await db.prepare(`UPDATE users SET name=?,phone=?,active=?,courier_status=?,courier_max_active=?,courier_zone=? WHERE id=?`)
     .run(next.name,next.phone,next.active,next.courier_status,next.courier_max_active,next.courier_zone,id);
   if (Array.isArray(patch.branch_ids)) {
-    for (const b of patch.branch_ids) await assertBranchAccess(db,user,b);
+    const wanted=[...new Set(patch.branch_ids.map(Number).filter(Boolean))];
+    if (!wanted.length) throw err('حدد مدينة وفرع المندوب؛ لا مندوب بلا فرع');
+    for (const b of wanted) await assertBranchAccess(db,user,b);
+    // A branch manager edits only his scope: branches outside it that the
+    // courier already serves are preserved, never silently stripped.
+    let final=wanted;
+    if (user.role!=='owner') {
+      const mine=await allowedBranchIds(db,user);
+      const existing=(await db.prepare('SELECT branch_id FROM user_branches WHERE user_id=?').all(id)).map(r=>r.branch_id);
+      final=[...new Set([...existing.filter(b=>!mine.includes(b)),...wanted])];
+    }
     await db.prepare('DELETE FROM user_branches WHERE user_id=?').run(id);
-    for (const b of patch.branch_ids)
-      await db.prepare('INSERT INTO user_branches(user_id,branch_id) VALUES(?,?) ON CONFLICT DO NOTHING').run(id,Number(b));
+    for (const b of final)
+      await db.prepare('INSERT INTO user_branches(user_id,branch_id) VALUES(?,?) ON CONFLICT DO NOTHING').run(id,b);
   }
   if (!next.active) await db.prepare('DELETE FROM sessions WHERE user_id=?').run(id);
   await audit(db,{orgId:user.org_id,userId:user.id,action:'courier.update',entity:`user:${id}`,details:next});
@@ -166,7 +184,7 @@ async function profileRows(db,user){
     let rids=[]; try{rids=JSON.parse(r.branch_ids_json||'[]')}catch{}
     if(allowed && !rids.some(id=>allowed.includes(id))) continue;
     const active=Number((await db.prepare(`SELECT COUNT(*) n FROM orders WHERE courier_profile_id=?
-      AND status IN ('ready','out_for_delivery')`).get(r.id)).n);
+      AND status IN ('new','confirmed','preparing','ready','out_for_delivery')`).get(r.id)).n);
     out.push(profileView(r,branches,active));
   }
   return out;
@@ -187,8 +205,11 @@ async function assertProfileScope(db,user,branchIds){
 }
 async function createCourierProfile(db,user,{name,phone,zone=null,branch_ids=[],max_active=5,status='available'}={}){
   assertCourierAdmin(user);
-  name=String(name||'').trim(); phone=String(phone||'').trim();
-  if(!name||phone.replace(/\D/g,'').length<9) throw err('اسم المندوب ورقم واتساب صحيح مطلوبان');
+  name=String(name||'').trim(); phone=normalizePhone(phone);
+  if(!name||phone.length<12) throw err('اسم المندوب ورقم واتساب صحيح مطلوبان');
+  const dup=(await db.prepare('SELECT phone FROM courier_profiles WHERE org_id=?').all(user.org_id))
+    .some(r=>normalizePhone(r.phone)===phone);
+  if(dup) throw err('يوجد مندوب بنفس رقم الواتساب؛ عدّل ملفه بدل إنشاء ملف مكرر');
   if(!COURIER_STATUS[status]) throw err('حالة مندوب غير صحيحة');
   const ids=(branch_ids||[]).map(Number).filter(Boolean);
   if(!ids.length) throw err('حدد مدينة وفرع المندوب؛ لا مندوب بلا فرع');
@@ -207,14 +228,20 @@ async function updateCourierProfile(db,user,id,patch={}){
   let curIds; try{curIds=JSON.parse(r.branch_ids_json||'[]')}catch{curIds=[]}
   await assertProfileScope(db,user,curIds);
   const name=patch.name!==undefined?String(patch.name).trim():r.name;
-  const phone=patch.phone!==undefined?String(patch.phone).trim():r.phone;
-  if(!name||phone.replace(/\D/g,'').length<9) throw err('اسم المندوب ورقم واتساب صحيح مطلوبان');
+  const phone=normalizePhone(patch.phone!==undefined?patch.phone:r.phone);
+  if(!name||phone.length<12) throw err('اسم المندوب ورقم واتساب صحيح مطلوبان');
+  const dup=(await db.prepare('SELECT id,phone FROM courier_profiles WHERE org_id=? AND id<>?').all(user.org_id,id))
+    .some(x=>normalizePhone(x.phone)===phone);
+  if(dup) throw err('يوجد مندوب آخر بنفس رقم الواتساب');
   const status=patch.status!==undefined?patch.status:r.status;
   if(!COURIER_STATUS[status]) throw err('حالة مندوب غير صحيحة');
   let ids; try{ids=JSON.parse(r.branch_ids_json||'[]')}catch{ids=[]}
-  if(patch.branch_ids!==undefined){ ids=(patch.branch_ids||[]).map(Number).filter(Boolean);
-    if(!ids.length) throw err('حدد مدينة وفرع المندوب؛ لا مندوب بلا فرع');
-    for(const b of ids) await assertBranchAccess(db,user,b); }
+  if(patch.branch_ids!==undefined){ const wanted=[...new Set((patch.branch_ids||[]).map(Number).filter(Boolean))];
+    if(!wanted.length) throw err('حدد مدينة وفرع المندوب؛ لا مندوب بلا فرع');
+    for(const b of wanted) await assertBranchAccess(db,user,b);
+    if(user.role!=='owner'){ const mine=await allowedBranchIds(db,user);
+      ids=[...new Set([...curIds.filter(b=>!mine.includes(b)),...wanted])]; }
+    else ids=wanted; }
   await db.prepare(`UPDATE courier_profiles SET name=?,phone=?,zone=?,branch_ids_json=?,active=?,status=?,max_active=?,updated_at=? WHERE id=?`)
     .run(name,phone,patch.zone!==undefined?(patch.zone||null):r.zone,JSON.stringify(ids),
       patch.active!==undefined?(patch.active?1:0):r.active,status,
@@ -385,7 +412,11 @@ async function assignCourier(db,user,orderId,courierId,{note=null}={}) {
       note:'أُسند إلى ملف المندوب؛ أرسل له التفاصيل واتساب يدوياً حتى يُنشأ حساب دخوله'};
   }
   const c = (await courierRows(db,user)).find(x=>x.id===Number(courierId));
-  if (!c) throw err('مندوب غير معروف','NOT_FOUND');
+  if (!c) {
+    const exists=await db.prepare("SELECT id FROM users WHERE id=? AND org_id=? AND role='courier'").get(Number(courierId),user.org_id);
+    if (exists) throw err('المندوب غير مرتبط بفرع هذا الطلب؛ الإسناد عبر فرع آخر للإدارة العليا فقط','FORBIDDEN');
+    throw err('مندوب غير معروف','NOT_FOUND');
+  }
   if (!c.active) throw err('حساب المندوب موقوف');
   if (c.courier_status==='unavailable') throw err('المندوب غير متاح حالياً');
   if (!c.branches.length) throw err('فرع هذا المندوب غير محدد؛ حدد مدينته وفرعه أولاً');
@@ -517,8 +548,10 @@ async function printOrder(db,user,id) {
 }
 
 /* ---------- courier location (explicit consent, shift only) ---------- */
-const validLatLng=(lat,lng)=>Number.isFinite(Number(lat))&&Number.isFinite(Number(lng))
-  &&Math.abs(Number(lat))<=90&&Math.abs(Number(lng))<=180;
+const validLatLng=(lat,lng)=>lat!==null&&lat!==undefined&&lat!==''&&lng!==null&&lng!==undefined&&lng!==''
+  &&Number.isFinite(Number(lat))&&Number.isFinite(Number(lng))
+  &&Math.abs(Number(lat))<=90&&Math.abs(Number(lng))<=180
+  &&!(Number(lat)===0&&Number(lng)===0);
 async function updateCourierLocation(db,user,{sharing,lat=null,lng=null,accuracy=null,order_id=null}={}) {
   if (user.role!=='courier') throw err('مشاركة الموقع للمندوب نفسه فقط','FORBIDDEN');
   const me=await db.prepare('SELECT * FROM users WHERE id=? AND org_id=?').get(user.id,user.org_id);

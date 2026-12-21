@@ -163,8 +163,9 @@ async function checkAlerts(db, user, at=new Date()) {
   // midnight and daytime before close must not alert.
   const overnight = closeMinutes<=openMinutes;
   const lateDate = overnight
-    ? (minutesNow>=closeMinutes && minutesNow<openMinutes ? addDays(today,-1) : null)
+    ? (minutesNow>=closeMinutes ? addDays(today,-1) : null)
     : (minutesNow>=closeMinutes ? today : null);
+  const afterOpen = overnight && minutesNow>=openMinutes;
   const minutesLate = lateDate===null ? 0
     : (overnight ? minutesNow-closeMinutes : minutesNow-closeMinutes);
   // Guided-close reminder 30 min before close (00:30 for 01:00 close):
@@ -174,6 +175,7 @@ async function checkAlerts(db, user, at=new Date()) {
     ?(overnight&&minutesNow<openMinutes?addDays(today,-1):today):null;
   const created=[];
   for (const branchId of await allowedBranchIds(db,user)) {
+    if (branchHours(settings,branchId).coming_soon) continue;
     const branch = await db.prepare('SELECT * FROM branches WHERE id=?').get(branchId);
     for (const date of [today]) {
       const day = await db.prepare('SELECT * FROM branch_days WHERE branch_id=? AND date=?').get(branchId,date);
@@ -191,8 +193,9 @@ async function checkAlerts(db, user, at=new Date()) {
       }
       if (lateDate && lateDate!==today) {
         const yday = await db.prepare('SELECT * FROM branch_days WHERE branch_id=? AND date=?').get(branchId,lateDate);
-        if (!(yday && yday.status==='closed')) {
-          const level = minutesLate>=esc ? 2 : 1;
+        if ((!afterOpen && !(yday && yday.status==='closed'))
+            || (afterOpen && yday && yday.status!=='closed')) {
+          const level = (afterOpen||minutesLate>=esc) ? 2 : 1;
           if (await raiseAlert(db,{orgId:user.org_id,branchId,kind:'late_close',level,
             title:`${level===2?'تصعيد: ':''}إغلاق متأخر — ${branch.name_ar} ${lateDate}`,
             details:{date:lateDate,status:yday?yday.status:'not_started',close_time:settings.close_time},
@@ -379,10 +382,16 @@ async function branchAvailability(db,oid,branchId,date=mv.today()) {
       WHERE to_branch_id=? AND received_date=? AND status='confirmed' GROUP BY product_id`).all(branchId,date),
     db.prepare(`SELECT product_id,COALESCE(SUM(qty_sent),0) s FROM transfers
       WHERE from_branch_id=? AND sent_date=? AND status IN ('pending','confirmed') GROUP BY product_id`).all(branchId,date),
+    // Bounded to the target date (±1 day for Riyadh/UTC shift, exact
+    // filtering in JS below): without this every catalog load fetched
+    // the branch's entire order history once the day had started.
     db.prepare(`SELECT oi.product_id,oi.qty,o.scheduled_slot,o.created_at,o.status,o.delivered_at
       FROM order_items oi JOIN orders o ON o.id=oi.order_id
-      WHERE o.branch_id=? AND o.status IN ('new','confirmed','preparing','ready','out_for_delivery','delivered')`)
-      .all(branchId),
+      WHERE o.branch_id=? AND o.status IN ('new','confirmed','preparing','ready','out_for_delivery','delivered')
+        AND (o.scheduled_slot LIKE ? OR o.created_at>=? OR o.delivered_at>=?)`)
+      .all(branchId, `${date}%`,
+        new Date(Date.parse(`${date}T00:00:00Z`) - 864e5).toISOString().slice(0, 10),
+        new Date(Date.parse(`${date}T00:00:00Z`) - 864e5).toISOString().slice(0, 10)),
     db.prepare(`SELECT pi.product_id,COALESCE(SUM(pi.qty),0) s FROM pos_sale_items pi
       JOIN pos_sales ps ON ps.id=pi.sale_id WHERE ps.branch_id=? AND ps.sale_date=? GROUP BY pi.product_id`)
       .all(branchId,date)]);
@@ -502,13 +511,22 @@ async function createOrder(db,{branch_id,customer_name,customer_phone,customer_a
   const phone=growth.arabicDigits?growth.arabicDigits(customer_phone).replace(/[^\d+]/g,''):String(customer_phone||'').replace(/[^\d+]/g,'');
   if(phone.replace(/\D/g,'').length<9) throw err('رقم جوال العميل مطلوب بصيغة صحيحة');
   if(!Array.isArray(items)||!items.length) throw err('الطلب بلا أصناف');
-  const lines=[]; let subtotal=0, complete=true;
+  // Merge duplicate product lines first: availability/minimum checks must
+  // see the summed qty, or two lines of 60 each pass against 100 available
+  // and oversell the branch (store UI merges, raw API did not).
+  const merged=new Map();
   for (const it of items) {
-    const p=await db.prepare('SELECT * FROM products WHERE id=? AND org_id=? AND active=1').get(Number(it.product_id),oid);
+    const pid=Number(it.product_id), qty=num(it.qty,'الكمية');
+    if(qty<=0) throw err('كمية الصنف يجب أن تكون أكبر من صفر');
+    merged.set(pid,(merged.get(pid)||0)+qty);
+  }
+  const lines=[]; let subtotal=0, complete=true;
+  for (const [pid,qty] of merged) {
+    const p=await db.prepare('SELECT * FROM products WHERE id=? AND org_id=? AND active=1').get(pid,oid);
     if(!p) throw err('صنف غير معروف في الطلب');
-    const qty=num(it.qty,'الكمية'); if(qty<=0) throw err(`كمية ${p.name} يجب أن تكون أكبر من صفر`);
     const min=p.min_qty??(/حد أدنى 5/.test(p.notes||'')?5:1);
     if(qty<min) throw err(`${p.name}: الحد الأدنى ${min} ${p.unit}`);
+    if(!Number.isInteger(qty)) throw err(`كمية ${p.name} يجب أن تكون عدداً صحيحاً من ${p.unit}`);
     if(p.reference_price===null) complete=false; else subtotal+=p.reference_price*qty;
     lines.push({p,qty});
   }
@@ -520,7 +538,7 @@ async function createOrder(db,{branch_id,customer_name,customer_phone,customer_a
   const fulfil = fulfillment==='delivery' ? 'delivery'
     : fulfillment==='pickup' ? 'pickup' : (customer_address ? 'delivery' : 'pickup');
   if (fulfil==='delivery' && !String(customer_address||'').trim()) throw err('عنوان التوصيل مطلوب لطلبات التوصيل');
-  await growth.validateSlot(db,oid,settings,branch_id,scheduled_slot||null);
+  await growth.validateSlot(db,oid,settings,branch_id,scheduled_slot||null,at);
   assertWorkHours(settings,branch_id,scheduled_slot||null,at?new Date(at):new Date());
   const orderDate=scheduled_slot?scheduled_slot.slice(0,10):mv.today();
   if (orderDate<=mv.today()) {
@@ -591,7 +609,7 @@ async function createOrder(db,{branch_id,customer_name,customer_phone,customer_a
     whatsapp_link:whatsappOrderLink(branchWhatsapp(settings,branch_id),order) };
 }
 async function getOrder(db,id) {
-  const o=await db.prepare(`SELECT o.*,b.name_ar branch,u.name courier_name FROM orders o
+  const o=await db.prepare(`SELECT o.*,b.name_ar branch,b.city branch_city,u.name courier_name,cp.name courier_profile_name FROM orders o
     JOIN branches b ON b.id=o.branch_id LEFT JOIN users u ON u.id=o.courier_id LEFT JOIN courier_profiles cp ON cp.id=o.courier_profile_id WHERE o.id=?`).get(id);
   if(!o) return null;
   o.items=await db.prepare('SELECT * FROM order_items WHERE order_id=? ORDER BY id').all(id);
@@ -653,15 +671,32 @@ async function transitionOrder(db,user,id,{status,courier_id=null,delivery_code=
     if(c.branches.length&&!c.branches.some(b=>b.id===o.branch_id)) throw err('المندوب غير مرتبط بفرع هذا الطلب');
     if(c.id!==o.courier_id&&c.capacity_left<=0) throw err(`بلغ المندوب حد الطلبات المتزامنة (${c.courier_max_active})`);
   }
+  if (status==='out_for_delivery' && !courier_id && o.courier_profile_id) {
+    const prof=(await delivery.profileRows(db,user)).find(x=>x.id===o.courier_profile_id);
+    if(!prof) throw err('ملف المندوب غير موجود');
+    if(!prof.active) throw err('ملف المندوب موقوف؛ أعد إسناد الطلب لمندوب نشط');
+    if(prof.status==='unavailable') throw err('المندوب غير متاح حالياً؛ أعد إسناد الطلب');
+    if(!prof.branch_ids.includes(o.branch_id)&&user.role!=='owner')
+      throw err('المندوب غير مرتبط بفرع هذا الطلب');
+  }
   if (status==='delivered' && o.courier_id && user.role==='courier'
       && String(delivery_code||'')!==o.delivery_code && !proof_photo)
     throw err('أكّد التسليم برمز العميل أو صورة تسليم');
-  await db.prepare(`UPDATE orders SET status=?,courier_id=?,updated_at=?,delivered_at=?,
+  // Conditional update on the status we read: two concurrent transitions
+  // (double accept/deliver) — only the first wins, the second is a
+  // duplicate with no second event, loyalty points or refund.
+  const upd=await db.prepare(`UPDATE orders SET status=?,courier_id=?,
+      courier_profile_id=CASE WHEN ? IS NOT NULL THEN NULL ELSE courier_profile_id END,
+      updated_at=?,delivered_at=?,
       assigned_at=CASE WHEN ? IS NOT NULL AND (?<>courier_id OR assigned_at IS NULL) THEN ? ELSE assigned_at END,
       picked_up_at=CASE WHEN ?='out_for_delivery' THEN ? ELSE picked_up_at END,
-      rejection_reason=CASE WHEN ?='cancelled' THEN ? ELSE rejection_reason END WHERE id=?`)
-    .run(status,courierId,now(),status==='delivered'?now():o.delivered_at,
-      courierId,courierId,now(),status,now(),status,note||null,id);
+      rejection_reason=CASE WHEN ?='cancelled' THEN ? ELSE rejection_reason END
+      WHERE id=? AND status=?`)
+    .run(status,courierId,courierId,now(),status==='delivered'?now():o.delivered_at,
+      courierId,courierId,now(),status,now(),status,note||null,id,o.status);
+  if (!Number(upd.changes))
+    return { ...(await getOrder(db,id)), duplicate:true,
+      note:'نُفذ الانتقال من طلب متزامن ولم يُكرر' };
   if (status==='out_for_delivery'&&courierId)
     await db.prepare("UPDATE users SET courier_status='busy' WHERE id=? AND courier_status='available'").run(courierId);
   if (status==='delivered'&&courierId) {

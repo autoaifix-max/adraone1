@@ -63,10 +63,13 @@ async function ensureDay(db, user, branchId, date=today()) {
   const prev = await db.prepare(`SELECT id,date FROM branch_days WHERE branch_id=? AND date<? AND status='closed' ORDER BY date DESC LIMIT 1`).get(branchId,date);
   for (const p of await listProducts(db,user)) {
     const exists = await db.prepare('SELECT id FROM day_lines WHERE day_id=? AND product_id=?').get(day.id,p.id);
+    const prevLine = prev ? await db.prepare('SELECT closing_remaining FROM day_lines WHERE day_id=? AND product_id=?').get(prev.id,p.id) : null;
     if (!exists) {
-      const prevLine = prev ? await db.prepare('SELECT closing_remaining FROM day_lines WHERE day_id=? AND product_id=?').get(prev.id,p.id) : null;
       await db.prepare(`INSERT INTO day_lines(day_id,product_id,carryover,updated_at) VALUES(?,?,?,?)`)
         .run(day.id,p.id,prevLine?.closing_remaining ?? 0,now());
+    } else if (prev && day.status!=='closed') {
+      await db.prepare('UPDATE day_lines SET carryover=? WHERE day_id=? AND product_id=?')
+        .run(prevLine?.closing_remaining ?? 0, day.id, p.id);
     }
   }
   return day;
@@ -100,7 +103,7 @@ async function dayView(db, user, branchId, date=today()) {
         JOIN pos_sales ps ON ps.id=pi.sale_id WHERE ps.branch_id=? AND pi.product_id=?
         AND ps.sale_date=?`).get(branchId,l.product_id,date)).s; } catch(e) {}
       const available = l.carryover + l.received + t.transfer_in;
-      const sold = l.closing_remaining===null && available>0 ? null : available - (l.closing_remaining??0) - t.transfer_out - waste;
+      const sold = l.closing_remaining===null ? null : available - l.closing_remaining - t.transfer_out - waste;
       lines.push({ ...l, ...t, waste_total:waste, available, sold, orders_qty, pos_qty });
   }
   const totals = lines.reduce((a,l)=>({ carryover:a.carryover+l.carryover, received:a.received+l.received,
@@ -177,8 +180,11 @@ async function saveClosingDraft(db,user,branchId,date,lines=[],note=null) {
 function closingErrors(view) {
   const errors=[];
   for (const l of view.lines) {
-    if (l.closing_remaining===null && l.available>0) { errors.push(`${l.product_name}: لم يُدخل المتبقي الفعلي`); continue; }
-    if (l.closing_remaining===null) continue;
+    if (l.closing_remaining===null) {
+      if (l.available>0 || l.waste_total>0 || l.transfer_out>0)
+        errors.push(`${l.product_name}: لم يُدخل المتبقي الفعلي`);
+      continue;
+    }
     if (l.sold<0) errors.push(`${l.product_name}: المباع المحسوب سالب (${l.sold}) — راجع المتاح ${l.available} والمتبقي ${l.closing_remaining} والهدر ${l.waste_total} والتحويل الصادر ${l.transfer_out}`);
     if (l.closing_remaining>l.available) errors.push(`${l.product_name}: المتبقي أكبر من المتاح`);
     const recorded = (l.orders_qty||0) + (l.pos_qty||0);

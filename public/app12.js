@@ -7,9 +7,9 @@ let dcOrders=[],dcCouriers=[],dcProfiles=[],dcKnown=new Set(),dcTimer=null,dcFir
 
 function dcBranchId(){ return Number($12('posBranch')?.value||0)||null; }
 function dcCandidates(branchId){
-  const account=dcCouriers.map(c=>({key:'u:'+c.id,label:c.name,type:'حساب تطبيق',
+  const account=dcCouriers.filter(c=>c.active).map(c=>({key:'u:'+c.id,label:c.name,type:'حساب تطبيق',
     branches:(c.branches||[]).map(b=>b.id),status:c.courier_status||'available',
-    load:Number(c.active_orders||0),phone:c.phone||''}));
+    load:Number(c.active_orders??c.active_deliveries??0),phone:c.phone||''}));
   const profile=dcProfiles.filter(p=>p.active).map(p=>({key:'p:'+p.id,label:p.name,type:'بلا حساب دخول',
     branches:p.branch_ids||[],status:p.status||'available',load:Number(p.active_orders||0),phone:p.phone||''}));
   return [...account,...profile]
@@ -39,14 +39,14 @@ function dcOrderCard(o){
   const wa=o.customer_phone?'https://wa.me/'+String(o.customer_phone).replace(/\D/g,'').replace(/^0/,'966'):'';
   return `<article class="card dc-order" data-dc-order="${o.id}">
    <div class="row wrap"><b>${esc12(o.code)}</b><span class="badge">${esc12(statusAr)}</span>
-   <span>${esc12(o.branch_name||'')}</span><span>${esc12(channel)}</span>
+   <span>${esc12(o.branch||o.branch_name||'')}</span><span>${esc12(channel)}</span>
    <span>${Number(o.total_sar).toLocaleString('ar-SA')} ر.س</span>
-   <span>${esc12(o.slot_label||o.slot||'')}</span></div>
+   <span>${esc12(o.scheduled_slot?o.scheduled_slot.replace('T',' '):(o.slot_label||o.slot||''))}</span></div>
    <p>${esc12(o.customer_name)} — ${esc12(o.customer_phone)} — ${esc12(o.customer_neighborhood||'')} — ${esc12(o.customer_address||'')}</p>
    <p class="hint">${items}${o.note?' — ملاحظة: '+esc12(o.note):''}</p>
    <p class="hint">المندوب: <b>${esc12(o.courier_name||o.courier_profile_name||'غير مسند')}</b>
-   ${o.delivery_fee_sar!=null?' — التوصيل: '+Number(o.delivery_fee_sar)+' ر.س':''}
-   ${o.verify_proximity?' — ⚠ أكّد قرب العميل':''}</p>
+   ${o.delivery_fee!=null?' — التوصيل: '+Number(o.delivery_fee)+' ر.س':''}
+   ${o.delivery_needs_confirmation?' — ⚠ أكّد قرب العميل وإمكان التوصيل':''}</p>
    ${canAssign?`<label>المندوب (فرع الطلب وحالته وحمله)
      <select data-dc-courier="${o.id}">${dcCourierOptions(o.branch_id,dcSelectedKey(o))}</select></label>`:''}
    <div class="row wrap">
