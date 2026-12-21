@@ -94,8 +94,11 @@
       <button id="loadDay">عرض</button>
     </div>
     <p id="dayStatus" class="status"></p>
-    <h3>بداية اليوم — الاستلام</h3>
-    <p class="hint">أدخل الكمية المستلمة من المطبخ المركزي؛ يُحفظ تلقائياً كمسودة. المتاح = مرحّل + مستلم + تحويل وارد مؤكد.</p>
+    <h3>بداية اليوم — إدخال منتجات أول اليوم</h3>
+    <p class="hint">أدخل الكمية المستلمة من المعمل؛ يُحفظ تلقائياً كمسودة. المتاح = مرحّل + مستلم + تحويل وارد مؤكد. أزرار +5/+10/+20 لتسريع الإدخال.</p>
+    <div class="row wrap"><button type="button" id="fillYesterdayBtn">تعبئة من مستلم أمس بضغطة</button>
+    <button type="button" id="fillPrepBtn">تعبئة من أمر تجهيز معتمد</button>
+    <span class="hint">مسودة للمراجعة والتعديل قبل «جاهز للبيع».</span></div>
     <div class="row wrap"><button id="voiceFillBtn">🎙 إدخال صوتي للاستلام/المتبقي</button>
     <button id="scanBtn">📷 مسح باركود/QR</button></div>
     <p id="voiceFillOut" class="hint"></p>
@@ -104,8 +107,9 @@
     <p id="scanOut" class="hint"></p>
     <div id="receiving"></div>
     <button id="readyBtn" class="big">جاهز للبيع</button>
-    <h3>نهاية اليوم — الإغلاق</h3>
-    <p class="hint">أدخل المتبقي الفعلي والهدر؛ يحسب أدرى المباع تلقائياً.</p>
+    <h3>نهاية اليوم — إغلاق الساعة 1 فجراً</h3>
+    <p class="hint">إغلاق موجه: 1) متبقي فعلي لكل منتج 2) هدر بأنواعه 3) راجع المباع المحسوب تلقائياً والأخطاء 4) اعتماد. تذكير قبل 1 فجراً، وتصعيد للمالك إن لم يُعتمد — لا إغلاق تلقائي بأرقام مخترعة.</p>
+    <p id="closeGuide" class="status"></p>
     <div class="row wrap smart-close"><button type="button" id="closeZeroBtn">المتبقي صفر للكل</button>
     <button type="button" id="closeSuggestBtn">تعبئة مقترحة من المباع المسجل</button>
     <span class="hint">ثم عدّل الاستثناءات فقط وراجع الأخطاء قبل الاعتماد.</span></div>
@@ -264,6 +268,10 @@
   <div class="card tab" id="tab-smart" hidden>
     <h3>الذكاء والقرار — مساعد تنفيذي ومقترحات باعتماد الإدارة</h3>
     <p class="hint">الأرقام الفعلية من بيانات أدرى الحية، والتوقعات موسومة توقعاً. لا يُنفذ أي مقترح إلا باعتماد الإدارة العليا المسجل.</p>
+    <h3>لوحة المالك AI — كل ما تحتاجه في صفحة واحدة</h3>
+    <p class="hint">مبيعات وطلبات ومباع ومتبقٍ وهدر وتوصيل وربحية، قرارات اليوم، مشاكل وإصلاحات مرتبة بخطورة وسبب ودليل وخطوة، وتنبؤ غد موسوم بفترة وعينة. المقترحات باعتمادك فقط.</p>
+    <button id="ownerBoardBtn" class="big">تحديث لوحة المالك AI</button>
+    <div id="ownerBoard"></div>
     <button id="smartOverviewBtn" class="big">ملخص تنفيذي الآن</button>
     <div id="smartOverview"></div>
     <h3>المقترحات المعلقة والمنفذة</h3>

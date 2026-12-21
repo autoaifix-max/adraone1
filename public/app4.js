@@ -6,7 +6,7 @@ const $4=id=>document.getElementById(id);
 const line4=(title,body,actions='')=>`<div class="line"><div><b>${esc(title)}</b><small>${body}</small></div><span>${actions}</span></div>`;
 document.querySelectorAll('#tabs button').forEach(b=>b.addEventListener('click',()=>{
   if(b.dataset.tab!=='smart') return;
-  loadSmartOverview(); loadProposals(); loadPrep(); loadCosts();
+  loadOwnerBoard(); loadSmartOverview(); loadProposals(); loadPrep(); loadCosts();
   if(me&&$4('costProduct')&&products.length)
     $4('costProduct').innerHTML=products.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('');
 }));
@@ -23,6 +23,34 @@ async function loadSmartOverview(){ try{
      <p class="hint">${esc(d.kind)} — ${esc(d.source)}</p>
      <p><b>إجراءات مقترحة:</b> ${d.suggested_actions.map(esc).join('؛ ')}</p>`;
 }catch(e){ $4('smartOverview').textContent=e.message; } }
+
+async function loadOwnerBoard(){ try{
+  const d=await api('/api/smart/owner-board'); const k=d.kpis;
+  const sev={3:'🔴 حرج',2:'🟠 مهم',1:'🟡 متابعة'};
+  $4('ownerBoard').innerHTML=
+   `<div class="grid">
+     <div class="kpi"><b>${k.sales_sar_today} ر.س</b>مبيعات مسلّمة اليوم</div>
+     <div class="kpi"><b>${k.orders_today}</b>طلبات اليوم (${k.delivered_today} مسلّم)</div>
+     <div class="kpi"><b>${k.sold_recorded}</b>مباع مسجل (طلبات/كاشير)</div>
+     <div class="kpi"><b>${k.waste}</b>هدر اليوم</div>
+     <div class="kpi"><b>${k.remaining_est}</b>متبقٍ تقديري</div>
+     <div class="kpi"><b>${k.late_orders}</b>طلب متأخر</div>
+     <div class="kpi"><b>${k.open_alerts}</b>تنبيه مفتوح</div>
+     <div class="kpi"><b>${k.profit_7d??'غير محسوبة'}</b>ربح 7 أيام ر.س</div></div>
+    <p class="hint">${esc(k.profit_note)}</p>
+    <h4>قرارات تحتاجك اليوم</h4>${d.decisions_today.length?d.decisions_today.map(x=>line4(x.title,esc(x.action))).join(''):'<p>لا قرارات معلقة الآن.</p>'}
+    <h4>المشاكل وما يجب إصلاحه (مرتبة بالخطورة)</h4>${d.problems.length?d.problems.map(x=>line4(
+      `${sev[x.severity]||''} ${x.title}`,`${esc(x.reason)}<br>الدليل: ${esc(x.evidence)}<br><b>الخطوة:</b> ${esc(x.action)}`)).join(''):'<p>لا مشاكل مرصودة الآن.</p>'}
+    <h4>الفروع اليوم</h4>${d.branches.map(b=>line4(`${b.branch} — ${b.status_ar}`,
+      `مستلم ${b.received} · مرحّل ${b.carryover} · وارد ${b.transfer_in} · متاح ${b.available} · مباع ${b.sold_computed??('مسجل '+b.sold_recorded)} · هدر ${b.waste} (${b.waste_pct}%) · متبقٍ ${b.remaining_entered??('تقديري '+b.remaining_est)} · طلبات ${b.orders} · مبيعات ${b.sales_sar} ر.س`)).join('')}
+    <h4>تنبؤ غد (موسوم — ليس رقماً فعلياً)</h4>${d.forecast_tomorrow.map(f=>line4(
+      `${f.branch} — ${f.target_date}`,
+      f.forecast_sold_total===null?'بيانات إغلاق غير كافية للتنبؤ بعد':
+      `مباع متوقع ${f.forecast_sold_total} · مستلم مقترح ${f.suggested_received_total} · فترة ${esc(f.period)} · عينة ${f.sample_days} يوم إغلاق<br>`+
+      f.top.map(t=>`${esc(t.product)}: متوقع ${t.forecast_sold}، مقترح ${t.suggested_received}`).join(' · '))).join('')}
+    <p class="hint">${esc(d.note)} — ${esc(d.source)}</p>`;
+}catch(e){ $4('ownerBoard').textContent=e.message; } }
+if($4('ownerBoardBtn')) $4('ownerBoardBtn').onclick=loadOwnerBoard;
 $4('smartOverviewBtn').onclick=loadSmartOverview;
 
 async function loadProposals(){ try{

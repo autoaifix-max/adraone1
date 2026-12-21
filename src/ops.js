@@ -167,6 +167,11 @@ async function checkAlerts(db, user, at=new Date()) {
     : (minutesNow>=closeMinutes ? today : null);
   const minutesLate = lateDate===null ? 0
     : (overnight ? minutesNow-closeMinutes : minutesNow-closeMinutes);
+  // Guided-close reminder 30 min before close (00:30 for 01:00 close):
+  // business date is yesterday when still before opening (overnight).
+  const minsToClose=(closeMinutes-minutesNow+1440)%1440;
+  const reminderDate=(minsToClose>0&&minsToClose<=30)
+    ?(overnight&&minutesNow<openMinutes?addDays(today,-1):today):null;
   const created=[];
   for (const branchId of await allowedBranchIds(db,user)) {
     const branch = await db.prepare('SELECT * FROM branches WHERE id=?').get(branchId);
@@ -178,7 +183,11 @@ async function checkAlerts(db, user, at=new Date()) {
         if (await raiseAlert(db,{orgId:user.org_id,branchId,kind:'late_close',level,
           title:`${level===2?'تصعيد: ':''}إغلاق متأخر — ${branch.name_ar} ${date}`,
           details:{date,status:day?day.status:'not_started',close_time:settings.close_time},
-          dedupe:`late_close:${branchId}:${date}:L${level}`})) created.push('late_close');
+          dedupe:`late_close:${branchId}:${date}:L${level}`})) { created.push('late_close');
+          await delivery.notifyBranchStaff(db,{orgId:user.org_id,branchId,kind:'late_close',
+            title:`${level===2?'تصعيد للمالك: ':''}إغلاق متأخر — ${branch.name_ar} ${date}`,
+            body:'لم يُعتمد الإغلاق بعد وقت الإغلاق؛ أدخل المتبقي والهدر واعتمد — لا إغلاق تلقائي بأرقام مخترعة',
+            dedupeBase:`late_close:${branchId}:${date}:L${level}`}).catch(()=>0); }
       }
       if (lateDate && lateDate!==today) {
         const yday = await db.prepare('SELECT * FROM branch_days WHERE branch_id=? AND date=?').get(branchId,lateDate);
@@ -187,7 +196,26 @@ async function checkAlerts(db, user, at=new Date()) {
           if (await raiseAlert(db,{orgId:user.org_id,branchId,kind:'late_close',level,
             title:`${level===2?'تصعيد: ':''}إغلاق متأخر — ${branch.name_ar} ${lateDate}`,
             details:{date:lateDate,status:yday?yday.status:'not_started',close_time:settings.close_time},
-            dedupe:`late_close:${branchId}:${lateDate}:L${level}`})) created.push('late_close');
+            dedupe:`late_close:${branchId}:${lateDate}:L${level}`})) { created.push('late_close');
+            await delivery.notifyBranchStaff(db,{orgId:user.org_id,branchId,kind:'late_close',
+              title:`${level===2?'تصعيد للمالك: ':''}إغلاق متأخر — ${branch.name_ar} ${lateDate}`,
+              body:'لم يُعتمد إغلاق أمس بعد 1 فجراً؛ أدخل المتبقي والهدر واعتمد — لا إغلاق تلقائي بأرقام مخترعة',
+              dedupeBase:`late_close:${branchId}:${lateDate}:L${level}`}).catch(()=>0); }
+        }
+      }
+      if (reminderDate) {
+        const rday=await db.prepare('SELECT * FROM branch_days WHERE branch_id=? AND date=?').get(branchId,reminderDate);
+        if (!(rday&&rday.status==='closed')) {
+          const title=`تذكير إغلاق ${settings.close_time} — ${branch.name_ar} ${reminderDate}: أدخل المتبقي الفعلي والهدر ثم اعتمد`;
+          if (await raiseAlert(db,{orgId:user.org_id,branchId,kind:'close_reminder',level:1,title,
+            details:{date:reminderDate,status:rday?rday.status:'not_started',close_time:settings.close_time,
+              guided:'متبقي فعلي + هدر بأنواعه، والمباع يحسب تلقائياً، ثم مراجعة واعتماد؛ لا إغلاق تلقائي'},
+            dedupe:`close_reminder:${branchId}:${reminderDate}`})) {
+            created.push('close_reminder');
+            await delivery.notifyBranchStaff(db,{orgId:user.org_id,branchId,kind:'close_reminder',title,
+              body:'إغلاق موجه من تبويب اليوم: متبقي فعلي وهدر ثم اعتماد',
+              dedupeBase:`close_reminder:${branchId}:${reminderDate}`}).catch(()=>0);
+          }
         }
       }
       if (day) { // waste limits from the day's current lines

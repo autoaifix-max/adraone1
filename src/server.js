@@ -413,12 +413,13 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
         const prod = url.pathname.match(/^\/api\/products\/(\d+)$/);
         if (prod && req.method === 'PUT') return send(res, 200, await mv.updateProduct(db, user, Number(prod[1]), await json(req)), undefined, {}, env);
         /* branch day */
-        const dayM = url.pathname.match(/^\/api\/branches\/(\d+)\/day(?:\/(receiving|ready|closing|approve|correct|attachment))?$/);
+        const dayM = url.pathname.match(/^\/api\/branches\/(\d+)\/day(?:\/(receiving|fill-receiving|ready|closing|approve|correct|attachment))?$/);
         if (dayM) {
           const branchId = Number(dayM[1]); const action = dayM[2];
           if (!action && req.method === 'GET') return send(res, 200, await mv.dayView(db, user, branchId, date), undefined, {}, env);
           const body = await json(req); const d = body.date || date;
           if (action === 'receiving') return send(res, 200, await mv.saveReceiving(db, user, branchId, d, body.lines || []), undefined, {}, env);
+          if (action === 'fill-receiving') return send(res, 200, await mv.fillReceiving(db, user, branchId, d, body.source), undefined, {}, env);
           if (action === 'ready') return send(res, 200, await mv.markReady(db, user, branchId, d), undefined, {}, env);
           if (action === 'closing') return send(res, 200, await mv.saveClosingDraft(db, user, branchId, d, body.lines || [], body.note ?? null), undefined, {}, env);
           if (action === 'approve') return send(res, 200, await mv.approveClose(db, user, branchId, d), undefined, {}, env);
@@ -528,6 +529,7 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
         if (url.pathname === '/api/notifications' && req.method === 'GET') {
           const settings=await ops.getSettings(db,user.org_id);
           await delivery.checkLateOrders(db,user,{lateMinutes:Number(settings.order_late_minutes||60)});
+          await ops.checkAlerts(db,user).catch(()=>[]);
           return send(res, 200, await delivery.listNotifications(db,user,{status:q.status===undefined?'open':(q.status||null)}), undefined, {}, env);
         }
         const notifM = url.pathname.match(/^\/api\/notifications\/(\d+)\/ack$/);
@@ -874,6 +876,7 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
 
         /* ---- smart decision layer: proposals execute only after owner approval ---- */
         if (url.pathname === '/api/smart/overview') return send(res, 200, await smart.overview(db, user), undefined, {}, env);
+        if (url.pathname === '/api/smart/owner-board') return send(res, 200, await smart.ownerBoard(db, user), undefined, {}, env);
         if (url.pathname === '/api/smart/anomalies') return send(res, 200, await smart.anomalies(db, user), undefined, {}, env);
         if (url.pathname === '/api/smart/prep' && req.method === 'GET') {
           const target = q.date || ops.addDays(mv.today(), 1);

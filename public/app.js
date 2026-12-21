@@ -67,7 +67,8 @@ function renderDay(){
   $('dayStatus').textContent=`${v.day.branch} — ${v.date} — الحالة: ${v.day.status_ar}`;
   $('receiving').innerHTML=v.lines.map(l=>`<div class="line">
     <div><b>${esc(l.product_name)}</b><small>${esc(l.category)} · ${esc(l.unit)} · مرحّل ${l.carryover} · تحويل وارد ${l.transfer_in} · المتاح <span data-avail="${l.product_id}">${l.available}</span></small></div>
-    <input type="number" min="0" step="any" inputmode="decimal" data-rec="${l.product_id}" value="${l.received}" ${closed?'disabled':''} aria-label="مستلم ${esc(l.product_name)}">
+    <span class="row"><input type="number" min="0" step="any" inputmode="decimal" data-rec="${l.product_id}" value="${l.received}" ${closed?'disabled':''} aria-label="مستلم ${esc(l.product_name)}">
+    ${closed?'':[5,10,20].map(n=>`<button type="button" data-rec-add="${l.product_id}" data-add="${n}">+${n}</button>`).join('')}</span>
   </div>`).join('')||'<p>لا منتجات بعد. أضفها من تبويب المنتجات.</p>';
   const recInputs=[...document.querySelectorAll('[data-rec]')];
   recInputs.forEach((inp,i)=>{ inp.oninput=()=>autosave(()=>saveReceiving(false));
@@ -81,7 +82,16 @@ function renderDay(){
       <td data-avail-cell="${l.product_id}">${l.available}</td><td><b data-sold-cell="${l.product_id}">${l.sold??'—'}</b></td>`
       +wasteCols.map(c=>`<td><input type="number" min="0" step="any" inputmode="decimal" data-waste="${c[0]}" data-pid="${l.product_id}" value="${l[c[0]]}" ${closed?'disabled':''}></td>`).join('')
       +`<td>${l.carryover}</td><td>${l.received}</td><td>${l.transfer_in}</td><td>${l.transfer_out}</td></tr>`).join('');
+  document.querySelectorAll('[data-rec-add]').forEach(b=>b.onclick=()=>{
+    const inp=document.querySelector(`[data-rec="${b.dataset.recAdd}"]`);
+    inp.value=Number(inp.value||0)+Number(b.dataset.add); autosave(()=>saveReceiving(false)); });
   document.querySelectorAll('[data-waste],[data-rem]').forEach(inp=>inp.oninput=()=>autosave(()=>saveClosing(false)));
+  const cg=$('closeGuide'); if(cg){ const nowR=new Date(new Date().toLocaleString('en-US',{timeZone:'Asia/Riyadh'}));
+    const mins=nowR.getHours()*60+nowR.getMinutes();
+    cg.textContent=closed?'الإغلاق معتمد — المباع والمتبقي والهدر مسجلة.'
+      :(mins>=30&&mins<60)?'⏰ تذكير إغلاق 1 فجراً: أدخل المتبقي الفعلي والهدر الآن ثم راجع واعتمد.'
+      :(mins>=60&&mins<540)?'⚠ تجاوز وقت الإغلاق 1 فجراً: أكمل الإغلاق الموجه واعتمد — صُعّد للمالك إن تأخر.'
+      :'الإغلاق الموجه الساعة 1 فجراً بتوقيت الرياض، مع تذكير قبلها بنصف ساعة.'; }
   $('closeNote').value=v.day.note||'';
   $('approveBtn').disabled=closed; $('readyBtn').disabled=closed; $('draftBtn').disabled=closed;
   $('closeErrors').textContent=closed?'الإغلاق معتمد. التعديل بعده للإدارة العليا فقط مع سبب ويسجل في التدقيق.':'';
@@ -98,6 +108,13 @@ async function saveReceiving(rerender=true){
     const sd=document.querySelector(`[data-sold-cell="${l.product_id}"]`); if(sd) sd.textContent=l.sold??'—';
   }
 }
+async function fillReceiving(source){ try{
+  dayView=await api(`/api/branches/${branchId()}/day/fill-receiving`,{method:'POST',
+    body:JSON.stringify({date:date(),source})}); renderDay();
+  toast('عُبّئت بداية اليوم كمسودة — راجع الكميات وعدّل الاستثناءات ثم جاهز للبيع');
+}catch(e){ alert(e.message); } }
+if($('fillYesterdayBtn')) $('fillYesterdayBtn').onclick=()=>fillReceiving('yesterday');
+if($('fillPrepBtn')) $('fillPrepBtn').onclick=()=>fillReceiving('prep');
 $('readyBtn').onclick=async()=>{ try{ await saveReceiving(true);
   dayView=await api(`/api/branches/${branchId()}/day/ready`,{method:'POST',body:JSON.stringify({date:date()})}); renderDay();
 }catch(e){alert(e.message);} };

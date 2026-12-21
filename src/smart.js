@@ -589,8 +589,143 @@ async function overview(db,user){
     source:'بيانات أدرى الحية'};
 }
 
+
+/* ---------- owner AI board: one clear page (2026-12-21) ----------
+ * Actuals only; forecasts labelled with period+sample; problems ranked by
+ * severity with reason/evidence/next step; proposals need owner approval.
+ * Nothing here executes, closes, discounts or sends anything. */
+async function ownerBoard(db,user,{at=new Date()}={}){
+  assertCan(user,'smart.read');
+  const settings=await ops.getSettings(db,user.org_id);
+  await ops.checkAlerts(db,user,at).catch(()=>[]);
+  const date=mv.today(), ids=await allowedBranchIds(db,user);
+  const riyadh=new Date(at.toLocaleString('en-US',{timeZone:'Asia/Riyadh'}));
+  const minutesNow=riyadh.getHours()*60+riyadh.getMinutes();
+  const toMin=t=>{const[a,b]=String(t||'0:0').split(':').map(Number);return a*60+(b||0);};
+  const openMin=toMin(settings.open_time||'09:00'), closeMin=toMin(settings.close_time||'01:00');
+  const problems=[], decisions=[], branches=[];
+  let salesSar=0, ordersToday=0, deliveredToday=0;
+  const allOrders=(await db.prepare(`SELECT o.*,b.name_ar branch,u.name courier_name FROM orders o
+    JOIN branches b ON b.id=o.branch_id LEFT JOIN users u ON u.id=o.courier_id
+    WHERE o.org_id=? AND o.branch_id IN (${ids.map(()=>'?').join(',')}) ORDER BY o.id DESC LIMIT 500`)
+    .all(user.org_id,...ids));
+  const todayOrders=allOrders.filter(o=>mv.riyadhDate(o.created_at)===date);
+  const lateMinutes=Number(settings.order_late_minutes||60);
+  for(const branchId of ids){
+    const view=await mv.dayView(db,user,branchId,date);
+    const yDate=addDays(date,-1);
+    const yDay=await db.prepare('SELECT status FROM branch_days WHERE branch_id=? AND date=?').get(branchId,yDate);
+    const bOrders=todayOrders.filter(o=>o.branch_id===branchId);
+    const delivered=bOrders.filter(o=>o.status==='delivered');
+    const revenue=r2(delivered.reduce((s,o)=>s+(o.total_sar||0),0));
+    salesSar+=revenue; ordersToday+=bOrders.length; deliveredToday+=delivered.length;
+    const recorded=view.lines.reduce((s,l)=>s+(l.orders_qty||0)+(l.pos_qty||0),0);
+    const remainingEst=r2(view.lines.reduce((s,l)=>s+Math.max(0,
+      l.available-l.waste_total-l.transfer_out-(l.orders_qty||0)-(l.pos_qty||0)),0));
+    const wastePct=view.totals.available>0?r2(view.totals.waste/view.totals.available*100):0;
+    branches.push({branch_id:branchId,branch:view.day.branch,status:view.day.status,
+      status_ar:view.day.status_ar,received:view.totals.received,carryover:view.totals.carryover,
+      transfer_in:view.totals.transfer_in,available:view.totals.available,
+      sold_computed:view.day.status==='closed'?view.totals.sold:null,sold_recorded:recorded,
+      waste:view.totals.waste,waste_pct:wastePct,
+      remaining_entered:view.day.status==='closed'?view.totals.remaining:null,
+      remaining_est:remainingEst,orders:bOrders.length,delivered:delivered.length,
+      open_orders:bOrders.filter(o=>!['delivered','cancelled'].includes(o.status)).length,
+      sales_sar:revenue,yesterday_status:yDay?yDay.status:'not_started'});
+    const B=view.day.branch;
+    if(view.day.status==='not_started'&&minutesNow>=openMin)
+      problems.push({severity:3,kind:'branch_not_started',branch:B,
+        title:`${B}: لم يبدأ اليوم`,reason:'لا مستلم مدخل بعد وقت الفتح، فالمتاح غير معروف والطلبات بلا مخزون مؤكد',
+        evidence:`الحالة لم يبدأ · الفتح ${settings.open_time||'09:00'}`,
+        action:'إدخال منتجات أول اليوم من تبويب اليوم (تعبئة أمس أو أمر تجهيز معتمد) ثم جاهز للبيع'});
+    if(closeMin<=openMin&&minutesNow>=closeMin&&minutesNow<openMin&&(!yDay||yDay.status!=='closed'))
+      problems.push({severity:3,kind:'branch_not_closed',branch:B,
+        title:`${B}: إغلاق ${yDate} لم يُعتمد`,reason:'تجاوز وقت الإغلاق 1 فجراً دون اعتماد؛ لا إغلاق تلقائي بأرقام مخترعة',
+        evidence:`حالة أمس ${yDay?yDay.status:'لم يبدأ'}`,
+        action:'إغلاق موجه: متبقي فعلي + هدر بأنواعه، مراجعة أخطاء، ثم اعتماد'});
+    if(wastePct>Number(settings.waste_limit_pct||5)&&view.totals.waste>0)
+      problems.push({severity:2,kind:'waste_high',branch:B,
+        title:`${B}: هدر ${wastePct}% فوق الحد`,reason:'الهدر يأكل الربحية ويشير غالباً لزيادة تجهيز أو تلف',
+        evidence:`هدر ${view.totals.waste} من متاح ${view.totals.available} · الحد ${settings.waste_limit_pct||5}%`,
+        action:'راجع أسباب الهدر بالمنتج وخفّض تجهيز الأعلى هدراً غداً'});
+    const unassigned=bOrders.filter(o=>o.status==='ready'&&!o.courier_id&&o.fulfillment==='delivery');
+    if(unassigned.length) problems.push({severity:2,kind:'unassigned_ready',branch:B,
+      title:`${B}: ${unassigned.length} طلب جاهز بلا مندوب`,reason:'طلب جاهز لا يخرج فيتأخر على العميل',
+      evidence:unassigned.map(o=>o.code).join('، '),
+      action:'إسناد من كاشير التوصيل باختيار مندوب من القائمة المنسدلة'});
+  }
+  const late=allOrders.filter(o=>['ready','out_for_delivery'].includes(o.status)
+    &&(Date.now()-new Date(o.assigned_at||o.picked_up_at||o.updated_at).getTime())>lateMinutes*60000);
+  for(const o of late.slice(0,10)) problems.push({severity:3,kind:'courier_late',branch:o.branch,
+    title:`طلب متأخر ${o.code} — ${o.branch}`,reason:`تجاوز حد التأخر ${lateMinutes} دقيقة وهو ${o.status==='ready'?'جاهز':'مع المندوب'}`,
+    evidence:`المندوب ${o.courier_name||'غير مسند'} · منذ ${o.assigned_at||o.picked_up_at||o.updated_at}`,
+    action:'اتصل بالمندوب أو أعد الإسناد من كاشير التوصيل'});
+  const [anom,churn,proposals,stock,profit,occ]=await Promise.all([
+    anomalies(db,user,{raise:false}).catch(()=>({anomalies:[]})),
+    churnRisk(db,user).catch(()=>({at_risk:[]})),
+    listProposals(db,user,{status:'pending'}).catch(()=>[]),
+    growth.stockoutForecast(db,user,settings,at).catch(()=>({branches:[]})),
+    profitability(db,user,{}).catch(()=>null),
+    occasionForecast(db,user).catch(()=>({upcoming:[]}))]);
+  for(const a of anom.anomalies.slice(0,5)) problems.push({severity:2,kind:'anomaly',branch:a.branch,
+    title:`شذوذ ${a.branch} — ${a.product}: ${a.metric_ar} ${a.value}`,
+    reason:a.possible_cause,evidence:`${a.date} · وسيط النمط ${a.baseline_median} · فرق ${a.diff_pct}%`,
+    action:'افحص الإدخال والهدر والمتبقي قبل اعتماد إغلاق اليوم'});
+  for(const b of stock.branches||[]) for(const l of Object.values(b.lines||{}))
+    if(l.at_risk) problems.push({severity:2,kind:'stockout_risk',branch:b.branch,
+      title:`نفاد متوقع ${b.branch} — ${l.product}`,reason:'معدل البيع الحالي يستنفد المتبقي التقديري قريباً',
+      evidence:`متبقٍ تقديري ${l.remaining_est} ${l.unit} · يكفي ~${l.hours_left} ساعة (تقدير)`,
+      action:l.transfer_suggestion?`اقتراح تحويل ${l.transfer_suggestion.qty} من ${l.transfer_suggestion.from_branch} باعتمادك`
+        :'طلب معمل إضافي أو تحويل باعتمادك'});
+  if(churn.at_risk.length) problems.push({severity:1,kind:'churn',branch:null,
+    title:`${churn.at_risk.length} عميل على وشك الفقد`,reason:'لم يطلبوا منذ مدة تتجاوز حد الاسترجاع المضبوط',
+    evidence:'من سجل طلبات فعلي',action:'مقترحات رسائل استرجاع باعتمادك فقط، لا إرسال تلقائي'});
+  if(proposals.length) decisions.push({kind:'proposals',title:`${proposals.length} مقترح ذكاء بانتظار اعتمادك`,
+    action:'اعتماد أو رفض من المقترحات المعلقة؛ لا تنفيذ قبل اعتمادك'});
+  const prepTomorrow=await getPrepOrder(db,user,addDays(date,1)).catch(()=>null);
+  if(prepTomorrow&&prepTomorrow.status!=='approved')
+    decisions.push({kind:'prep_draft',title:`أمر تجهيز غد ${prepTomorrow.target_date} مسودة`,
+      action:'مراجعة واعتماد حتى تُعبّأ بداية يوم الغد بضغطة'});
+  if(profit&&!profit.complete) decisions.push({kind:'missing_costs',
+    title:'الربحية غير محسوبة: تكاليف ناقصة',action:'أدخل: '+profit.missing_costs.slice(0,6).join('، ')});
+  for(const p of problems.filter(x=>x.severity===3))
+    decisions.push({kind:p.kind,title:p.title,action:p.action});
+  const forecast=[];
+  for(const branchId of ids){
+    const fc=await ops.forecastV2(db,user,branchId).catch(()=>null);
+    if(!fc) continue;
+    const rows=fc.rows.filter(r=>r.forecast_sold!==null);
+    forecast.push({branch:fc.branch,branch_id:branchId,target_date:fc.target_date,
+      based_on_closed_days:fc.based_on_closed_days,sample_days:fc.based_on_closed_days.length,
+      period:'آخر 14 يوماً (نفس يوم الأسبوع + متوسط 7 أيام)',
+      forecast_sold_total:rows.length?r2(rows.reduce((s,r)=>s+r.forecast_sold,0)):null,
+      suggested_received_total:rows.length?rows.reduce((s,r)=>s+(r.suggested_received||0),0):null,
+      top:rows.sort((a,b)=>b.forecast_sold-a.forecast_sold).slice(0,5)
+        .map(r=>({product:r.product,forecast_sold:r.forecast_sold,suggested_received:r.suggested_received})),
+      kind:'تنبؤ موسوم من مباع فعلي، ليس رقماً فعلياً ولا طلباً مؤكداً'});
+  }
+  const openAlerts=(await ops.listAlerts(db,user,{status:'open'}).catch(()=>[])).length;
+  problems.sort((a,b)=>b.severity-a.severity);
+  return {date,generated_at:now(),close_time:settings.close_time||'01:00',
+    open_time:settings.open_time||'09:00',
+    kpis:{sales_sar_today:r2(salesSar),orders_today:ordersToday,delivered_today:deliveredToday,
+      sold_recorded:branches.reduce((s,b)=>s+b.sold_recorded,0),
+      waste:branches.reduce((s,b)=>s+b.waste,0),
+      remaining_est:r2(branches.reduce((s,b)=>s+b.remaining_est,0)),
+      open_alerts:openAlerts,pending_proposals:proposals.length,
+      churn_at_risk:churn.at_risk.length,late_orders:late.length,
+      profit_7d:profit&&profit.complete?r2(profit.branches.reduce((s,b)=>s+(b.profit||0),0)):null,
+      profit_note:profit?(profit.complete?'ربح تشغيلي آخر 7 أيام من تكاليف مدخلة'
+        :'غير محسوبة — تكاليف ناقصة: '+profit.missing_costs.slice(0,6).join('، ')):'غير محسوبة'},
+    branches,decisions_today:decisions,problems,
+    forecast_tomorrow:forecast,occasion_upcoming:occ.upcoming,
+    proposals_pending:proposals.map(p=>({id:p.id,kind:p.kind,title:p.title})),
+    note:'لوحة مالك AI: أرقام فعلية، متبقٍ تقديري موسوم، تنبؤ موسوم بفترة وعينة، ومقترحات باعتمادك فقط — لا إغلاق أو تنفيذ أو إرسال تلقائي',
+    source:'بيانات أدرى الحية (طلبات وإغلاقات وتنبيهات فعلية)'};
+}
+
 module.exports={createProposal,listProposals,getProposal,decideProposal,anomalies,
   generatePrepOrder,getPrepOrder,approvePrepOrder,prepOrderCsv,
   offerSuggestions,offerImpact,churnRisk,assignmentSuggestion,courierRoute,
   occasionForecast,createPhotoReview,listPhotoReviews,reviewPhoto,
-  setProductCost,listCosts,profitability,overview};
+  setProductCost,listCosts,profitability,overview,ownerBoard};

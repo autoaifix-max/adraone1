@@ -121,6 +121,37 @@ async function saveReceiving(db, user, branchId, date, lines=[]) {
   await audit(db,{orgId:user.org_id,userId:user.id,action:'day.receiving.save',entity:`day:${day.id}`,details:{branch_id:Number(branchId),date,lines:lines.length}});
   return await dayView(db,user,branchId,date);
 }
+const addDaysStr=(dateStr,n)=>{const d=new Date(dateStr+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);};
+/** Start-of-day fill sources: yesterday's received quantities, or the
+ * APPROVED prep order for this date. Draft only — staff review/edit the
+ * filled numbers before marking ready; nothing is invented. */
+async function startSuggestions(db,user,branchId,date=today()){
+  await assertBranchAccess(db,user,branchId);
+  const yDate=addDaysStr(date,-1);
+  const yDay=await db.prepare('SELECT id,status FROM branch_days WHERE branch_id=? AND date=?').get(branchId,yDate);
+  const yesterday=yDay?await db.prepare('SELECT product_id,received FROM day_lines WHERE day_id=?').all(yDay.id):[];
+  const prep=await db.prepare("SELECT id,status FROM prep_orders WHERE org_id=? AND target_date=? AND status='approved'").get(user.org_id,date);
+  const prepLines=prep?await db.prepare('SELECT product_id,approved_qty FROM prep_order_lines WHERE prep_order_id=? AND branch_id=?').all(prep.id,branchId):[];
+  return {date,yesterday:{date:yDate,available:yesterday.some(l=>l.received>0),
+      lines:yesterday.map(l=>({product_id:l.product_id,received:l.received}))},
+    prep:{available:prepLines.some(l=>(l.approved_qty||0)>0),
+      lines:prepLines.map(l=>({product_id:l.product_id,received:l.approved_qty??0}))}};
+}
+async function fillReceiving(db,user,branchId,date,source){
+  assertCan(user,'day.write');
+  const day=await ensureDay(db,user,branchId,date); assertDayWritable(day);
+  const sug=await startSuggestions(db,user,branchId,date);
+  const src=source==='prep'?sug.prep:source==='yesterday'?sug.yesterday:null;
+  if(!src) throw err('مصدر التعبئة: yesterday أو prep');
+  if(!src.available) throw err(source==='prep'
+    ?'لا أمر تجهيز معتمد لهذا التاريخ؛ ولّده واعتمده من الذكاء والقرار أولاً'
+    :'لا كميات مستلمة أمس لهذا الفرع للتعبئة منها');
+  const view=await saveReceiving(db,user,branchId,date,src.lines.map(l=>({...l,
+    source:source==='prep'?'أمر تجهيز معتمد':'تعبئة من مستلم أمس'})));
+  await audit(db,{orgId:user.org_id,userId:user.id,action:'day.receiving.fill',entity:`day:${day.id}`,
+    details:{branch_id:Number(branchId),date,source}});
+  return {...view,filled_from:source,note:'مسودة معبأة للمراجعة والتعديل قبل جاهز للبيع'};
+}
 async function markReady(db,user,branchId,date) {
   assertCan(user,'day.write');
   const day = await ensureDay(db,user,branchId,date); assertDayWritable(day);
@@ -324,5 +355,5 @@ async function forecastTomorrow(db,user,branchId) {
     source:'سجل إغلاقات أدرى الفعلي' };
 }
 module.exports = { WASTE_FIELDS, STATUS_AR, today, riyadhDate, listProducts, createProduct, updateProduct, ensureDay, dayView,
-  saveReceiving, markReady, saveClosingDraft, closingErrors, approveClose, correctClosed, saveAttachment, getAttachment,
+  saveReceiving, startSuggestions, fillReceiving, markReady, saveClosingDraft, closingErrors, approveClose, correctClosed, saveAttachment, getAttachment,
   createTransfer, confirmTransfer, listTransfers, historyRows, dashboard, forecastTomorrow };

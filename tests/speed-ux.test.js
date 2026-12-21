@@ -58,7 +58,7 @@ test('speed-ux: store tap updates one card, branch remembered, parallel load',()
 
 test('speed-ux: lean service-worker precache (no admin/leaflet for store customers)',()=>{
   const sw=pub('sw.js');
-  assert.match(sw,/adra-v19/);
+  assert.match(sw,/adra-v20/);
   const assets=sw.slice(sw.indexOf('const ASSETS'),sw.indexOf('];',sw.indexOf('const ASSETS')));
   assert.ok(!assets.includes('app12.js')&&!assets.includes('leaflet'),
     'store first visit must not precache admin scripts or Leaflet');
