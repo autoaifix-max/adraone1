@@ -59,6 +59,18 @@
     <button type="button" id="dcAlerts">🔔 تنبيه طلب جديد</button></div>
     <p id="dcOut" class="hint" role="status"></p>
     <div id="dcOrders"></div>
+    <h4>⚙ إعدادات الكاشير — إضافة وإزالة المناديب</h4>
+    <p class="hint">للمالك ومدير الفرع لفروعه فقط. أضف المندوب بمدينته وفرعه ورقم واتسابه وحالته فيظهر فوراً في قائمة إسناد طلبات فرعه. الإزالة إيقاف يحفظ التاريخ، والحذف لملف بلا طلبات فقط.</p>
+    <div id="dcReadiness"><p class="hint">جاهزية مناديب المدن تظهر عند فتح الكاشير…</p></div>
+    <div class="row wrap" id="dcCourierForm">
+    <label>اسم المندوب<input id="dcNewName" placeholder="مثال: أبو محمد"></label>
+    <label>واتساب<input id="dcNewPhone" inputmode="tel" placeholder="05…"></label>
+    <label>المدينة والفرع<select id="dcNewBranch"></select></label>
+    <label>الحالة<select id="dcNewStatus"><option value="available">متاح</option><option value="busy">مشغول</option><option value="unavailable">غير متاح</option></select></label>
+    <button type="button" id="dcAddCourier" class="big">إضافة مندوب</button>
+    <button type="button" id="dcSettingsLoad">تحديث الجاهزية والمناديب</button></div>
+    <p id="dcSettingsOut" class="hint" role="status"></p>
+    <div id="dcCourierList"></div>
     <h4>أرشيف مبيعات كاشير سابقة</h4>
     <p class="hint">للاطلاع فقط؛ لا بيع استلام فوري جديد من هنا، وتبقى المبيعات السابقة ضمن المباع المسجل والإغلاق.</p>
     <button id="posLoad">تحديث الأرشيف</button><div id="posList"></div>

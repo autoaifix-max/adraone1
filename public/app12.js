@@ -182,3 +182,93 @@ dcTimer=setInterval(()=>{
   if(tab&&!tab.hidden&&navigator.onLine) dcLoad(true);
 },15000);
 window.loadDeliveryCashier=dcLoad;
+
+/* ---- إعدادات الكاشير: إضافة وإزالة مناديب + جاهزية المدن ---- */
+function dcCanManageCouriers(){
+  return typeof me!=='undefined'&&me&&['owner','branch_manager'].includes(me.role);
+}
+function dcFillNewBranch(){
+  const sel=$12('dcNewBranch'); if(!sel||typeof me==='undefined'||!me) return;
+  const cur=sel.value;
+  sel.innerHTML=(me.branches||[]).filter(b=>b.city!=='حفر الباطن')
+    .map(b=>`<option value="${b.id}">${esc12(b.city||'')} — ${esc12(b.name_ar)}</option>`).join('');
+  if(cur) sel.value=cur;
+}
+async function dcLoadSettings(){
+  if(!$12('dcReadiness')) return;
+  dcFillNewBranch();
+  const can=dcCanManageCouriers();
+  if($12('dcCourierForm')) $12('dcCourierForm').style.display=can?'':'none';
+  try{
+    const [ready,profiles,couriers]=await Promise.all([
+      api('/api/couriers/readiness'),
+      api('/api/courier-profiles').catch(()=>[]),
+      api('/api/couriers').catch(()=>({rows:[]}))]);
+    dcProfiles=Array.isArray(profiles)?profiles:[];
+    dcCouriers=couriers.rows||couriers||[];
+    const cityRows=ready.cities.map(c=>`<div class="line"><div><b>${esc12(c.city)}</b>
+      <span class="badge">${c.ready?'جاهز ✓':'بقي '+c.remaining}</span>
+      <small>المطلوب ${c.required} · المضاف النشط ${c.added} · المتبقي ${c.remaining}${c.inactive?' · موقوف '+c.inactive:''}</small></div>
+      <span>${c.couriers.map(x=>esc12(x.name)+(x.active?'':' (موقوف)')).join('، ')||'لا مناديب بعد'}</span></div>`).join('');
+    const branchRows=ready.branches.map(b=>`<div class="line"><div><b>${esc12(b.city)} — ${esc12(b.branch)}</b>
+      <small>نشط ${b.added}${b.inactive?' · موقوف '+b.inactive:''}</small></div>
+      <span>${b.couriers.map(x=>esc12(x.name)).join('، ')||'—'}</span></div>`).join('');
+    $12('dcReadiness').innerHTML=`<p class="hint">جاهزية المناديب (${esc12(ready.scope)}): مطلوب ${ready.totals.required} · مضاف نشط ${ready.totals.added} · متبقي ${ready.totals.remaining}. ${esc12(ready.note)}</p>`
+      +cityRows+'<h5>حسب الفرع</h5>'+branchRows
+      +(ready.unassigned.length?`<p class="hint">⚠ بلا مدينة وفرع محددين ولا يُحتسبون ولا يُسندون حتى يُحدد فرعهم: ${ready.unassigned.map(x=>esc12(x.name)).join('، ')}</p>`:'');
+    const statusAr={available:'متاح',busy:'مشغول',unavailable:'غير متاح'};
+    const profRows=dcProfiles.map(pr=>`<div class="line"><div><b>${esc12(pr.name)}</b>
+      <span class="badge">${pr.active?esc12(pr.status_ar):'موقوف'}</span>
+      <span class="badge">${pr.has_login?'مرتبط بحساب دخول':'بلا حساب دخول'}</span>
+      <small>${esc12(pr.phone)} · ${pr.branches.length?pr.branches.map(b=>esc12((b.city?b.city+' — ':'')+(b.name_ar||b.name))).join('، '):'مدينة وفرع غير محددين'} · حمل ${pr.active_orders}/${pr.max_active}</small></div>
+      ${can?`<span class="ops-actions"><button type="button" data-dc-profile-toggle="${pr.id}" data-active="${pr.active?0:1}">${pr.active?'إيقاف (إزالة من الإسناد)':'تفعيل'}</button>
+      <button type="button" data-dc-profile-delete="${pr.id}" data-name="${esc12(pr.name)}">حذف ملف بلا تاريخ</button></span>`:''}</div>`).join('');
+    const acctRows=dcCouriers.map(c=>`<div class="line"><div><b>${esc12(c.name)}</b>
+      <span class="badge">${c.active?esc12(c.courier_status_ar):'موقوف'}</span><span class="badge">حساب تطبيق</span>
+      <small>${esc12(c.phone||'')} · ${(c.branches||[]).map(b=>esc12((b.city?b.city+' — ':'')+b.name_ar)).join('، ')||'بلا فرع'} · حمل ${c.active_deliveries}/${c.courier_max_active}</small></div>
+      ${can?`<span class="ops-actions"><button type="button" data-dc-account-toggle="${c.id}" data-active="${c.active?0:1}">${c.active?'إيقاف (إزالة من الإسناد)':'تفعيل'}</button></span>`:''}</div>`).join('');
+    $12('dcCourierList').innerHTML=(profRows+acctRows)||'<p class="hint">لا مناديب مضافين بعد في نطاقك.</p>';
+    if($12('dcSettingsOut')) $12('dcSettingsOut').textContent=can?'':'الإضافة والإزالة للمالك ومدير الفرع فقط؛ أنت ترى الجاهزية والقائمة.';
+  }catch(e){ if($12('dcSettingsOut')) $12('dcSettingsOut').textContent=e.message; }
+}
+async function dcAddCourier(){
+  const name=$12('dcNewName').value.trim(),phone=$12('dcNewPhone').value.trim(),
+    branch=Number($12('dcNewBranch').value||0),status=$12('dcNewStatus').value;
+  if(!name||!phone||!branch) throw new Error('اسم المندوب وواتساب والمدينة والفرع مطلوبة');
+  const r=await api('/api/courier-profiles',{method:'POST',
+    body:JSON.stringify({name,phone,branch_ids:[branch],status})});
+  $12('dcNewName').value=''; $12('dcNewPhone').value='';
+  if(typeof toast==='function') toast('أُضيف المندوب '+r.name+' وصار في قائمة إسناد فرعه');
+  await dcLoadSettings(); await dcLoad(true);
+}
+document.addEventListener('click',async e=>{
+  const add=e.target.closest('#dcAddCourier');
+  const load=e.target.closest('#dcSettingsLoad');
+  const pt=e.target.closest('[data-dc-profile-toggle]');
+  const pd=e.target.closest('[data-dc-profile-delete]');
+  const at=e.target.closest('[data-dc-account-toggle]');
+  try{
+    if(add){ add.disabled=true; try{ await dcAddCourier(); }finally{ add.disabled=false; } }
+    else if(load) await dcLoadSettings();
+    else if(pt){
+      await api(`/api/courier-profiles/${pt.dataset.dcProfileToggle}`,
+        {method:'PUT',body:JSON.stringify({active:pt.dataset.active==='1'})});
+      if(typeof toast==='function') toast(pt.dataset.active==='1'?'فُعّل المندوب':'أُوقف المندوب وأُزيل من قائمة الإسناد، وتاريخه محفوظ');
+      await dcLoadSettings(); await dcLoad(true);
+    } else if(pd){
+      if(!confirm('حذف ملف المندوب '+pd.dataset.name+' نهائياً؟ الحذف لملف بلا طلبات فقط، ومن له تاريخ يُرفض ويُوقف بدلاً من ذلك.')) return;
+      await api(`/api/courier-profiles/${pd.dataset.dcProfileDelete}`,{method:'DELETE'});
+      if(typeof toast==='function') toast('حُذف ملف المندوب');
+      await dcLoadSettings(); await dcLoad(true);
+    } else if(at){
+      await api(`/api/couriers/${at.dataset.dcAccountToggle}`,
+        {method:'PUT',body:JSON.stringify({active:at.dataset.active==='1'})});
+      if(typeof toast==='function') toast(at.dataset.active==='1'?'فُعّل حساب المندوب':'أُوقف حساب المندوب وأُزيل من قائمة الإسناد، وتاريخه محفوظ');
+      await dcLoadSettings(); await dcLoad(true);
+    }
+  }catch(err){ alert(err.message); }
+});
+document.addEventListener('click',e=>{
+  if(e.target.closest('[data-tab="pos"]')) setTimeout(()=>dcLoadSettings(),80);
+});
+window.loadCashierCourierSettings=dcLoadSettings;

@@ -613,9 +613,13 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
           return send(res, 200, await delivery.profileRows(db,user), undefined, {}, env);
         if (url.pathname === '/api/courier-profiles' && req.method === 'POST')
           return send(res, 201, await delivery.createCourierProfile(db,user,await json(req)), undefined, {}, env);
+        if (url.pathname === '/api/couriers/readiness' && req.method === 'GET')
+          return send(res, 200, await delivery.courierReadiness(db,user), undefined, {}, env);
         const profM = url.pathname.match(/^\/api\/courier-profiles\/(\d+)$/);
         if (profM && req.method === 'PUT')
           return send(res, 200, await delivery.updateCourierProfile(db,user,Number(profM[1]),await json(req)), undefined, {}, env);
+        if (profM && req.method === 'DELETE')
+          return send(res, 200, await delivery.deleteCourierProfile(db,user,Number(profM[1])), undefined, {}, env);
         const assignM = url.pathname.match(/^\/api\/orders\/(\d+)\/(assign|assignment-suggestion|fail-delivery|print)$/);
         if (assignM && assignM[2]==='assignment-suggestion' && req.method==='GET')
           return send(res, 200, await delivery.assignmentSuggestion(db,user,Number(assignM[1])), undefined, {}, env);

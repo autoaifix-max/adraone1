@@ -101,14 +101,14 @@ async function courierRows(db,user) {
   return rows;
 }
 async function updateCourier(db,user,id,patch={}) {
-  if (!['owner','branch_manager','branch_supervisor'].includes(user.role))
-    throw err('إدارة المناديب للإدارة ومشرفي الفروع','FORBIDDEN');
+  if (!['owner','branch_manager'].includes(user.role))
+    throw err('إضافة وإزالة المناديب للمالك ومدير الفرع فقط','FORBIDDEN');
   const cur = await db.prepare("SELECT * FROM users WHERE id=? AND org_id=? AND role='courier'").get(id,user.org_id);
   if (!cur) throw err('مندوب غير موجود','NOT_FOUND');
   if (user.role!=='owner') {
     const mine = await allowedBranchIds(db,user);
     const theirs = (await db.prepare('SELECT branch_id FROM user_branches WHERE user_id=?').all(id)).map(r=>r.branch_id);
-    if (theirs.length && !theirs.some(b=>mine.includes(b)))
+    if (!theirs.some(b=>mine.includes(b)))
       throw err('هذا المندوب ليس في فرعك','FORBIDDEN');
   }
   const next = {
@@ -171,8 +171,22 @@ async function profileRows(db,user){
   }
   return out;
 }
+/* أعداد المناديب المطلوبة لكل مدينة كما قالها المالك (2026-12-21):
+   عنيزة 2 معروفان، بريدة 3، حائل 5، الرياض 1، الرس 1. لا توزيع
+   مفروض على فرع بعينه داخل المدينة حتى يحدده المالك. */
+const COURIER_CITY_TARGETS={'عنيزة':2,'بريدة':3,'حائل':5,'الرياض':1,'الرس':1};
+function assertCourierAdmin(user){
+  if(!['owner','branch_manager'].includes(user.role))
+    throw err('إضافة وإزالة المناديب للمالك ومدير الفرع فقط','FORBIDDEN');
+}
+async function assertProfileScope(db,user,branchIds){
+  if(user.role==='owner') return;
+  const mine=await allowedBranchIds(db,user);
+  if(!branchIds.length||!branchIds.some(id=>mine.includes(id)))
+    throw err('هذا المندوب ليس في فرعك','FORBIDDEN');
+}
 async function createCourierProfile(db,user,{name,phone,zone=null,branch_ids=[],max_active=5,status='available'}={}){
-  if(!['owner','branch_manager','order_taker'].includes(user.role)) throw err('إنشاء ملف مندوب للإدارة فقط','FORBIDDEN');
+  assertCourierAdmin(user);
   name=String(name||'').trim(); phone=String(phone||'').trim();
   if(!name||phone.replace(/\D/g,'').length<9) throw err('اسم المندوب ورقم واتساب صحيح مطلوبان');
   if(!COURIER_STATUS[status]) throw err('حالة مندوب غير صحيحة');
@@ -187,9 +201,11 @@ async function createCourierProfile(db,user,{name,phone,zone=null,branch_ids=[],
   return (await profileRows(db,user)).find(x=>x.id===Number(r.lastInsertRowid));
 }
 async function updateCourierProfile(db,user,id,patch={}){
-  if(!['owner','branch_manager','order_taker'].includes(user.role)) throw err('تعديل ملف مندوب للإدارة فقط','FORBIDDEN');
+  assertCourierAdmin(user);
   const r=await db.prepare('SELECT * FROM courier_profiles WHERE id=? AND org_id=?').get(id,user.org_id);
   if(!r) throw err('ملف مندوب غير موجود','NOT_FOUND');
+  let curIds; try{curIds=JSON.parse(r.branch_ids_json||'[]')}catch{curIds=[]}
+  await assertProfileScope(db,user,curIds);
   const name=patch.name!==undefined?String(patch.name).trim():r.name;
   const phone=patch.phone!==undefined?String(patch.phone).trim():r.phone;
   if(!name||phone.replace(/\D/g,'').length<9) throw err('اسم المندوب ورقم واتساب صحيح مطلوبان');
@@ -197,6 +213,7 @@ async function updateCourierProfile(db,user,id,patch={}){
   if(!COURIER_STATUS[status]) throw err('حالة مندوب غير صحيحة');
   let ids; try{ids=JSON.parse(r.branch_ids_json||'[]')}catch{ids=[]}
   if(patch.branch_ids!==undefined){ ids=(patch.branch_ids||[]).map(Number).filter(Boolean);
+    if(!ids.length) throw err('حدد مدينة وفرع المندوب؛ لا مندوب بلا فرع');
     for(const b of ids) await assertBranchAccess(db,user,b); }
   await db.prepare(`UPDATE courier_profiles SET name=?,phone=?,zone=?,branch_ids_json=?,active=?,status=?,max_active=?,updated_at=? WHERE id=?`)
     .run(name,phone,patch.zone!==undefined?(patch.zone||null):r.zone,JSON.stringify(ids),
@@ -204,6 +221,76 @@ async function updateCourierProfile(db,user,id,patch={}){
       patch.max_active!==undefined?Math.max(1,Math.min(20,Number(patch.max_active)||5)):r.max_active,now(),id);
   await audit(db,{orgId:user.org_id,userId:user.id,action:'courier_profile.update',entity:`courier_profile:${id}`,details:{name,status}});
   return (await profileRows(db,user)).find(x=>x.id===Number(id));
+}
+async function deleteCourierProfile(db,user,id){
+  assertCourierAdmin(user);
+  const r=await db.prepare('SELECT * FROM courier_profiles WHERE id=? AND org_id=?').get(id,user.org_id);
+  if(!r) throw err('ملف مندوب غير موجود','NOT_FOUND');
+  let ids; try{ids=JSON.parse(r.branch_ids_json||'[]')}catch{ids=[]}
+  await assertProfileScope(db,user,ids);
+  if(r.user_id) throw err('هذا الملف مرتبط بحساب دخول مندوب؛ أوقفه بدل حذفه حتى لا ينكسر حسابه وتاريخه');
+  const hist=Number((await db.prepare('SELECT COUNT(*) n FROM orders WHERE courier_profile_id=?').get(id)).n);
+  if(hist>0) throw err(`للمندوب تاريخ ${hist} طلب؛ أوقفه بدل حذفه حتى يبقى سجل الطلبات سليماً`);
+  await db.prepare('DELETE FROM courier_profiles WHERE id=? AND org_id=?').run(id,user.org_id);
+  await audit(db,{orgId:user.org_id,userId:user.id,action:'courier_profile.delete',
+    entity:`courier_profile:${id}`,details:{name:r.name,branch_ids:ids}});
+  return {ok:true,deleted:true,id:Number(id),name:r.name};
+}
+/** لوحة جاهزية مناديب لكل مدينة وفرع: المطلوب كما قاله المالك،
+    والمضاف النشط فعلياً (ملف أو حساب دخول، بلا عدّ مكرر للمرتبط)،
+    والمتبقي. مدير الفرع يرى نطاق فروعه فقط. */
+async function courierReadiness(db,user){
+  if(user.role==='courier') throw err('جاهزية المناديب للإدارة فقط','FORBIDDEN');
+  assertCan(user,'couriers.read');
+  const allowed=user.role==='owner'?null:await allowedBranchIds(db,user);
+  const allBranches=await db.prepare('SELECT id,name_ar,city,slug FROM branches WHERE org_id=? ORDER BY id').all(user.org_id);
+  const branches=allBranches.filter(b=>COURIER_CITY_TARGETS[b.city]!==undefined
+    &&(!allowed||allowed.includes(b.id)));
+  const branchById=Object.fromEntries(allBranches.map(b=>[b.id,b]));
+  const entities=[]; const linkedUserIds=new Set();
+  const profiles=await db.prepare('SELECT * FROM courier_profiles WHERE org_id=? ORDER BY name').all(user.org_id);
+  for(const pr of profiles){
+    let ids; try{ids=JSON.parse(pr.branch_ids_json||'[]')}catch{ids=[]}
+    if(pr.user_id) linkedUserIds.add(Number(pr.user_id));
+    entities.push({key:'p:'+pr.id,name:pr.name,active:!!Number(pr.active),
+      has_login:!!pr.user_id,branch_ids:ids});
+  }
+  for(const c of await courierRows(db,user)){
+    if(linkedUserIds.has(Number(c.id))){
+      const prof=profiles.find(pr=>Number(pr.user_id)===Number(c.id));
+      const ent=entities.find(x=>x.key==='p:'+prof.id);
+      ent.branch_ids=[...new Set([...ent.branch_ids,...c.branches.map(b=>b.id)])];
+      ent.active=ent.active&&c.active;
+      continue;
+    }
+    entities.push({key:'u:'+c.id,name:c.name,active:c.active,has_login:true,
+      branch_ids:c.branches.map(b=>b.id)});
+  }
+  const visible=e=>!allowed||e.branch_ids.some(id=>allowed.includes(id));
+  const cities=Object.entries(COURIER_CITY_TARGETS)
+    .filter(([city])=>branches.some(b=>b.city===city))
+    .map(([city,required])=>{
+      const inCity=entities.filter(e=>visible(e)&&e.branch_ids.some(id=>branchById[id]?.city===city));
+      const added=inCity.filter(e=>e.active).length;
+      return {city,required,added,inactive:inCity.filter(e=>!e.active).length,
+        remaining:Math.max(0,required-added),ready:added>=required,
+        couriers:inCity.map(e=>({name:e.name,active:e.active,has_login:e.has_login}))};
+    });
+  const branchRows=branches.map(b=>{
+    const here=entities.filter(e=>e.branch_ids.includes(b.id));
+    return {branch_id:b.id,branch:b.name_ar,city:b.city,
+      added:here.filter(e=>e.active).length,inactive:here.filter(e=>!e.active).length,
+      couriers:here.map(e=>({name:e.name,active:e.active,has_login:e.has_login}))};
+  });
+  const unassigned=user.role==='owner'
+    ?entities.filter(e=>!e.branch_ids.length).map(e=>({name:e.name,active:e.active,has_login:e.has_login}))
+    :[];
+  return {targets:COURIER_CITY_TARGETS,cities,branches:branchRows,unassigned,
+    totals:{required:cities.reduce((a,c)=>a+c.required,0),
+      added:cities.reduce((a,c)=>a+c.added,0),
+      remaining:cities.reduce((a,c)=>a+c.remaining,0)},
+    scope:user.role==='owner'?'كل المدن والفروع':'فروعك فقط',
+    note:'المطلوب عدد لكل مدينة كما حدده المالك؛ توزيعه على فروع المدينة لم يُفرض بعد. المضاف النشط فقط، والملف المرتبط بحساب دخول يُعد مرة واحدة. المندوب بلا فرع لا يُحتسب لمدينة حتى يُحدد فرعه.'};
 }
 async function customerCourierWhatsapp(db,order,settings){
   if(!settings||settings.expose_courier_whatsapp_to_customer!=='1') return null;
@@ -519,7 +606,7 @@ async function customerCourierLocation(db,order,settings={}) {
   return { ...loc,note:loc.stale?'آخر موقع معروف للمندوب وقد يكون قديماً':'موقع المندوب أثناء توصيل طلبك' };
 }
 
-module.exports = { profileRows,createCourierProfile,updateCourierProfile,customerCourierWhatsapp,COURIER_STATUS,notify,notifyBranchStaff,listNotifications,ackNotification,
+module.exports = { COURIER_CITY_TARGETS,profileRows,createCourierProfile,updateCourierProfile,deleteCourierProfile,courierReadiness,customerCourierWhatsapp,COURIER_STATUS,notify,notifyBranchStaff,listNotifications,ackNotification,
   checkLateOrders,courierRows,updateCourier,setOwnCourierStatus,assignmentSuggestion,
   assignCourier,failDelivery,courierPerformance,printOrder,waLink,normalizePhone,
   updateCourierLocation,locationView,courierMap,customerCourierLocation,validLatLng };
