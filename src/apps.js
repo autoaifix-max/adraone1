@@ -45,7 +45,26 @@ async function homeSummary(db, user) {
   badges.smart = await count(`SELECT COUNT(*) c FROM smart_proposals WHERE org_id=? AND status='pending'`, [user.org_id]);
   badges.couriers = await count(`SELECT COUNT(*) c FROM orders WHERE org_id=? AND branch_id IN (${inIds})
     AND status='ready' AND fulfillment='delivery'`, [user.org_id, ...ids]);
-  return { date: mv.today(), role: user.role, badges,
+  /* شارة لكل أيقونة مهمة من مصدرها الفعلي، لا عند فتح القسم فقط */
+  const today = mv.today();
+  badges.pos = await count(`SELECT COUNT(*) c FROM orders WHERE org_id=? AND branch_id IN (${inIds})
+    AND status='new'`, [user.org_id, ...ids]);
+  badges.store = badges.pos;
+  badges.labapp = badges.factory;
+  const cfgRow = await db.prepare("SELECT value FROM settings WHERE org_id=? AND key='branch_settings_json'").get(user.org_id);
+  let branchCfg={}; try{branchCfg=JSON.parse(cfgRow?.value||'{}');}catch(e){}
+  const openIds = ids.filter(id=>!(branchCfg[id]||branchCfg[String(id)]||{}).coming_soon);
+  badges.day = openIds.length ? await count(`SELECT COUNT(*) c FROM branches b WHERE b.org_id=? AND b.id IN (${openIds.map(()=>'?').join(',')})
+    AND NOT EXISTS (SELECT 1 FROM branch_days d WHERE d.branch_id=b.id AND d.date=? AND d.status<>'not_started')`,
+    [user.org_id, ...openIds, today]) : 0;
+  badges.warehouse = badges.day;
+  badges.purchases = await count(`SELECT COUNT(*) c FROM purchase_orders WHERE org_id=?
+    AND status IN ('proposed','pending_approval')`, [user.org_id]).catch(()=>0);
+  badges.marketing = await count(`SELECT COUNT(*) c FROM marketing_campaigns WHERE org_id=?
+    AND status='draft'`, [user.org_id]).catch(()=>0);
+  badges.overview = user.role==='owner'
+    ? badges.alerts + badges.smart + badges.purchases + badges.pos : 0;
+  return { date: today, role: user.role, badges,
     branches: user.branches.map(b=>({id:b.id,name_ar:b.name_ar})) };
 }
 

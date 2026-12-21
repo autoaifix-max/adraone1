@@ -452,6 +452,64 @@ async function ownerHub(db,user,{at=new Date()}={}){
     note:'إضافات مالك: كلها مالك فقط، أرقام فعلية، مقترحات باعتماد، لا إرسال أو خصم أو دفع تلقائي'};
 }
 
-module.exports={assertOwner,morningSummary,ownerAlertsCheck,comparison,
+
+/* ---------- owner overview: one quick glance (2026-12-21) ---------- */
+async function ownerOverview(db,user,{at=new Date()}={}){
+  assertOwner(user);
+  const opsPlus=require('./ops-plus');
+  const board=await smart.ownerBoard(db,user,{at});
+  const date=board.date;
+  const [fin,exp,readiness,lab,purchases,approvalsList]=await Promise.all([
+    db.prepare('SELECT branch_id,cash_sales,card_sales,other_sales FROM day_financials WHERE org_id=? AND date=?').all(user.org_id,date),
+    db.prepare('SELECT branch_id,COALESCE(SUM(amount),0) total FROM day_expenses WHERE org_id=? AND date=? GROUP BY branch_id').all(user.org_id,date),
+    delivery.courierReadiness(db,user).catch(()=>null),
+    opsPlus.labBoard(db,user,{date}).catch(()=>null),
+    opsPlus.purchaseBoard(db,user).catch(()=>null),
+    approvals(db,user).catch(()=>({rows:[]})),
+  ]);
+  const finBy=Object.fromEntries(fin.map(r=>[r.branch_id,r]));
+  const expBy=Object.fromEntries(exp.map(r=>[r.branch_id,Number(r.total||0)]));
+  const branches=board.branches.map(b=>{const f=finBy[b.branch_id];
+    return {...b,cash_sar:f?r2(f.cash_sales):null,card_sar:f?r2(f.card_sales):null,
+      other_sar:f?r2(f.other_sales):null,expenses_sar:r2(expBy[b.branch_id]||0),
+      financials_entered:!!f,
+      net_sar:f?r2(f.cash_sales+f.card_sales+f.other_sales-(expBy[b.branch_id]||0)):null};});
+  const cash=r2(fin.reduce((s,r)=>s+Number(r.cash_sales||0),0));
+  const card=r2(fin.reduce((s,r)=>s+Number(r.card_sales||0),0));
+  const expenses=r2(exp.reduce((s,r)=>s+Number(r.total||0),0));
+  const notStarted=branches.filter(b=>b.status==='not_started');
+  const notClosedYesterday=board.problems.filter(p=>p.kind==='branch_not_closed');
+  const closedToday=branches.filter(b=>b.status==='closed').length;
+  const labTotals=(lab?.labs||[]).reduce((a,l)=>({produced:a.produced+(l.totals?.produced||0),
+    dispatched:a.dispatched+(l.totals?.dispatched||0),received:a.received+(l.totals?.received||0)}),
+    {produced:0,dispatched:0,received:0});
+  const decision=board.decisions_today[0]||(board.problems[0]
+    ?{kind:board.problems[0].kind,title:board.problems[0].title,action:board.problems[0].action}:null);
+  const cards=[
+    {key:'sales',label:'مبيعات مسلّمة اليوم',value:board.kpis.sales_sar_today,unit:'ر.س',target:'orders',severity:0},
+    {key:'orders',label:'طلبات اليوم',value:board.kpis.orders_today,sub:`مسلّم ${board.kpis.delivered_today} · متأخر ${board.kpis.late_orders}`,target:'pos',severity:board.kpis.late_orders?3:0},
+    {key:'cash',label:'كاش مدخل',value:cash,unit:'ر.س',sub:`شبكة ${card} ر.س`,target:'day',severity:0},
+    {key:'expenses',label:'مصروفات اليوم',value:expenses,unit:'ر.س',target:'day',severity:0},
+    {key:'closings',label:'إغلاقات اليوم',value:`${closedToday}/${branches.length}`,sub:notClosedYesterday.length?`إغلاق أمس معلق: ${notClosedYesterday.length}`:'لا إغلاق أمس معلق',target:'day',severity:notClosedYesterday.length?3:0},
+    {key:'not_started',label:'فروع لم تبدأ',value:notStarted.length,sub:notStarted.map(b=>b.branch).join('، ')||'كل الفروع بدأت',target:'day',severity:notStarted.length?2:0},
+    {key:'waste',label:'هدر اليوم',value:board.kpis.waste,sub:`مباع مسجل ${board.kpis.sold_recorded}`,target:'warehouse',severity:board.problems.some(p=>p.kind==='waste_high')?2:0},
+    {key:'couriers',label:'مناديب جاهزون',value:readiness?`${readiness.totals.added}/${readiness.totals.required}`:'—',sub:readiness?`بقي ${readiness.totals.remaining} · بلا فرع ${readiness.unassigned.length}`:'',target:'couriers',severity:readiness&&readiness.totals.remaining?2:0},
+    {key:'labs',label:'خرج المعامل اليوم',value:labTotals.dispatched,sub:`إنتاج ${labTotals.produced} · استلمت الفروع ${labTotals.received}`,target:'labapp',severity:0},
+    {key:'purchases',label:'مشتريات بانتظار اعتمادك',value:purchases?.summary?.pending_approval??0,sub:purchases?`غير مدفوع ${purchases.summary.unpaid_total} ر.س · مخزون منخفض ${purchases.summary.low_stock}`:'',target:'purchases',severity:purchases?.summary?.pending_approval?2:0},
+    {key:'alerts',label:'تنبيهات مفتوحة',value:board.kpis.open_alerts,sub:`مشاكل مرتبة ${board.problems.length}`,target:'alerts',severity:board.kpis.open_alerts?2:0},
+    {key:'approvals',label:'اعتمادات بانتظارك',value:approvalsList.rows.length,sub:'مقترحات وتجهيز وحملات',target:'smart',severity:approvalsList.rows.length?1:0},
+  ];
+  return {date,generated_at:now(),cards,branches,problems:board.problems.slice(0,8),
+    decision_one:decision,kpis:board.kpis,
+    money:{cash_sar:cash,card_sar:card,expenses_sar:expenses,
+      entered_branches:fin.length,total_branches:branches.length,
+      note:'الكاش والشبكة والمصروفات مما أُدخل في إغلاق اليوم فقط؛ فرع بلا إدخال يظهر غير مدخل لا صفراً مخترعاً'},
+    couriers:readiness,labs:lab?{totals:labTotals,labs:lab.labs.map(l=>({lab:l.lab.name_ar,...l.totals}))}:null,
+    purchases:purchases?.summary||null,
+    note:'نظرة عامة للمالك: أرقام فعلية اليوم، بضغطة لكل تفصيل، ولا تنفيذ أو إرسال تلقائي',
+    source:'طلبات وإغلاقات ومناديب ومعامل ومشتريات وتنبيهات أدرى الفعلية'};
+}
+
+module.exports={assertOwner,ownerOverview,morningSummary,ownerAlertsCheck,comparison,
   setGoal,listGoals,deleteGoal,approvals,decideApproval,decisionLog,
   ownerMap,ownerProfit,emergencyState,emergencyStop,ownerAssistant,ownerHub};

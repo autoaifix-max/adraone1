@@ -121,3 +121,16 @@ html[data-theme="light"] th.sticky-col,html[data-theme="light"] td.sticky-col{ba
 /* Durat Alenab logo (admin + cashier) */
 header .brand-logo{width:92px;height:auto;background:#fff;border-radius:16px;padding:5px;box-shadow:0 4px 16px rgba(0,0,0,.18)}
 .pos-title{display:flex;align-items:center;gap:10px}.pos-logo{width:44px;height:auto;background:#fff;border-radius:10px;padding:3px;flex:none}
+
+/* Owner overview: quick-glance cards, two per row on mobile, tap = detail */
+.ov-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0}
+@media(min-width:900px){.ov-cards{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.ov-card{display:flex;flex-direction:column;align-items:flex-start;gap:3px;text-align:right;
+  min-height:96px;padding:13px;border-radius:16px;background:var(--card);color:inherit;
+  border:1.5px solid var(--line,#334155);cursor:pointer}
+.ov-card .ov-label{font-size:13px;opacity:.82;font-weight:700}
+.ov-card .ov-value{font-size:23px;line-height:1.15}
+.ov-card small{opacity:.75}
+.ov-card.sev-3{border-color:#dc2626}.ov-card.sev-2{border-color:#d97706}.ov-card.sev-1{border-color:#0284c7}
+.ov-decision{border-inline-start:5px solid #dc2626}
+.owner-overview-tile{outline:2.5px solid var(--accent)}

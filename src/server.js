@@ -1015,6 +1015,8 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
         if (url.pathname === '/api/marketing/first-order-coupon' && req.method === 'POST')
           return send(res, 200, await storePlus.approveFirstOrderCoupon(db, user,
             await json(req), await ops.getSettings(db, user.org_id)), undefined, {}, env);
+        if (url.pathname === '/api/owner/overview' && req.method === 'GET')
+          return send(res, 200, await owner.ownerOverview(db, user), undefined, {}, env);
         if (url.pathname === '/api/owner/hub' && req.method === 'GET')
           return send(res, 200, await owner.ownerHub(db, user), undefined, {}, env);
         if (url.pathname === '/api/owner/morning' && req.method === 'GET')
