@@ -79,7 +79,7 @@ test('store improvement HTTP: catalog cache header + order + track end to end',a
     assert.equal(catRes.status,200);
     assert.match(catRes.headers.get('cache-control')||'',/max-age=30/);
     const cat=await catRes.json();
-    assert.equal(cat.products.length,20); assert.equal(cat.branches.length,2);
+    assert.equal(cat.products.length,20); assert.equal(cat.branches.length,3);
     const box=cat.products.find(p=>p.name==='بوكس العائلة 50 حبة');
     const created=await fetch(base+'/api/store/orders',{method:'POST',
       headers:{'Content-Type':'application/json'},

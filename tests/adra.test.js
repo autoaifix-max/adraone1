@@ -26,7 +26,7 @@ T4,al-qadisiyah,2020-01-01T10:00:00Z,60,"فتة:1",preparing,,`;
 
 test('auth: wrong password rejected, owner sees both branches', async () => {
   assert.equal(await login(db, 'admin@durat.local', 'wrong'), null);
-  assert.equal(owner.branches.length, 2);
+  assert.equal(owner.branches.length, 3);
   assert.equal(mgrF.branches.length, 1);
 });
 test('import: inserts, dedupes on re-import, records source', async () => {

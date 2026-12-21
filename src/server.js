@@ -24,6 +24,7 @@ const authority = require('./authority');
 const restaurant = require('./restaurant');
 const platform = require('./platform');
 const modern = require('./modern');
+const launch = require('./launch');
 const { toCsv, toXlsx, toCsvRows, toXlsxRows } = require('./exporter');
 const { backupDb, verifyBackup, POSTGRES_BACKUP_MSG } = require('./backup');
 const { createLoginLimiter } = require('./ratelimit');
@@ -136,6 +137,15 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
         // server-side at order time, so 30s staleness cannot mis-sell.
         return send(res, 200, await ops.storeCatalog(db, q.restaurant||null), undefined,
           { 'Cache-Control': 'public, max-age=30, stale-while-revalidate=120' }, env);
+      }
+      const prodImgM = url.pathname.match(/^\/api\/store\/products\/(\d+)\/image$/);
+      if (prodImgM && req.method === 'GET') {
+        const img = await launch.publicProductImage(db, Number(prodImgM[1]), q.restaurant || null);
+        if (!img) return send(res, 404, { error: 'لا صورة لهذا المنتج' }, undefined, {}, env);
+        return send(res, 200, img.data, img.mime,
+          { 'Cache-Control': 'public, max-age=3600, stale-while-revalidate=86400',
+            'ETag': `"${img.size}-${Date.parse(img.updated_at) || 0}"`,
+            'Content-Disposition': `inline; filename="${img.filename.replace(/[^\w.\-]/g, '_')}"` }, env);
       }
       if (url.pathname === '/api/store/orders' && req.method === 'POST') {
         const key = `${clientIp(req, env)}|store-order`;
@@ -709,6 +719,41 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
         if (url.pathname === '/api/modern/accounting-export' && req.method === 'GET')
           return send(res, 200, await modern.accountingExport(db, user,
             { provider:q.provider||'qoyod', from:q.from||null, to:q.to||null }), undefined, {}, env);
+
+        /* ---- launch batch: first day / WhatsApp / Haseem / trials / images /
+           payment readiness / weekly / external backup / morning (owner) ---- */
+        if (url.pathname === '/api/launch/first-day' && req.method === 'GET')
+          return send(res, 200, await launch.firstDay(db, user, { branch_id:q.branch_id||null, env }), undefined, {}, env);
+        if (url.pathname === '/api/launch/first-day/confirm' && req.method === 'POST')
+          return send(res, 200, await launch.confirmFirstDayStore(db, user, await json(req), env), undefined, {}, env);
+        if (url.pathname === '/api/launch/whatsapp' && req.method === 'GET')
+          return send(res, 200, await launch.whatsappLaunch(db, user, env), undefined, {}, env);
+        if (url.pathname === '/api/launch/haseem' && req.method === 'GET')
+          return send(res, 200, await launch.haseemDraft(db, user, { from:q.from||null, to:q.to||null, env }), undefined, {}, env);
+        if (url.pathname === '/api/launch/trial-clients' && req.method === 'GET')
+          return send(res, 200, await launch.listTrialClients(db, user), undefined, {}, env);
+        if (url.pathname === '/api/launch/trial-clients' && req.method === 'POST')
+          return send(res, 201, await launch.createTrialClient(db, user, await json(req)), undefined, {}, env);
+        const trialM = url.pathname.match(/^\/api\/launch\/trial-clients\/(\d+)\/followup$/);
+        if (trialM && req.method === 'POST')
+          return send(res, 200, await launch.followupTrialClient(db, user, Number(trialM[1]), await json(req)), undefined, {}, env);
+        const launchImgM = url.pathname.match(/^\/api\/launch\/products\/(\d+)\/image$/);
+        if (launchImgM && req.method === 'POST')
+          return send(res, 200, await launch.saveProductImage(db, user, Number(launchImgM[1]), await json(req)), undefined, {}, env);
+        if (launchImgM && req.method === 'DELETE')
+          return send(res, 200, await launch.deleteProductImage(db, user, Number(launchImgM[1])), undefined, {}, env);
+        if (url.pathname === '/api/launch/payment/readiness' && req.method === 'GET')
+          return send(res, 200, await launch.paymentReadiness(db, user, env), undefined, {}, env);
+        if (url.pathname === '/api/launch/payment/test' && req.method === 'POST')
+          return send(res, 200, await launch.paymentTest(db, user, env), undefined, {}, env);
+        if (url.pathname === '/api/launch/weekly' && req.method === 'GET')
+          return send(res, 200, await launch.weeklyReport(db, user, { to:q.to||null }), undefined, {}, env);
+        if (url.pathname === '/api/launch/backup/external' && req.method === 'GET')
+          return send(res, 200, await launch.backupExternalStatus(db, user, env), undefined, {}, env);
+        if (url.pathname === '/api/launch/backup/external/run' && req.method === 'POST')
+          return send(res, 200, await launch.backupExternalRun(db, user, { env }), undefined, {}, env);
+        if (url.pathname === '/api/launch/morning' && req.method === 'GET')
+          return send(res, 200, await launch.morningLaunch(db, user, { date:q.date||null }), undefined, {}, env);
 
         /* ---- smart decision layer: proposals execute only after owner approval ---- */
         if (url.pathname === '/api/smart/overview') return send(res, 200, await smart.overview(db, user), undefined, {}, env);

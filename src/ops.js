@@ -60,7 +60,11 @@ const DEFAULT_SETTINGS = { close_time:'23:00', escalation_minutes:'60', waste_li
   dynamic_pricing_enabled:'0', dynamic_max_discount_pct:'20', dynamic_min_margin_pct:'15',
   customer_marketing_enabled:'0', abandoned_cart_reminder_enabled:'0',
   realtime_sales_deviation_pct:'20', realtime_waste_deviation_pct:'50',
-  integrations_enabled:'0' };
+  integrations_enabled:'0',
+  // Launch batch (2026-12-21): owner confirmations/schedules, empty/0 = not done.
+  first_day_store_confirmed_at:'', weekly_report_enabled:'0',
+  weekly_report_day:'saturday', weekly_report_time:'09:00',
+  haseem_enabled:'0', backup_external_enabled:'0' };
 async function getSettings(db, orgId) {
   const rows = await db.prepare('SELECT key,value FROM settings WHERE org_id=?').all(orgId);
   const settings = { ...DEFAULT_SETTINGS, ...Object.fromEntries(rows.map(r=>[r.key,r.value])) };
@@ -76,7 +80,7 @@ async function setSettings(db, user, patch={}) {
     const v = String(patch[k]).trim();
     if (k==='close_time' && !/^\d{2}:\d{2}$/.test(v)) throw err('وقت الإغلاق بصيغة HH:MM');
     if (k==='whatsapp_number' && v && !/^\d{9,15}$/.test(v.replace(/[+\s-]/g,''))) throw err('رقم واتساب غير صالح');
-    if (['open_time','close_time_slots','export_schedule_time','owner_report_time','backup_schedule_time'].includes(k) && v && !/^\d{2}:\d{2}$/.test(v)) throw err('الوقت بصيغة HH:MM');
+    if (['open_time','close_time_slots','export_schedule_time','owner_report_time','backup_schedule_time','weekly_report_time'].includes(k) && v && !/^\d{2}:\d{2}$/.test(v)) throw err('الوقت بصيغة HH:MM');
     if (['delivery_fee_default','delivery_min_order','delivery_free_over','delivery_near_minutes','slot_minutes','slot_capacity_per_branch',
       'stockout_threshold_hours','loyalty_points_per_10sar','loyalty_max_discount_pct','churn_days','anomaly_threshold_pct'].includes(k)
       && (!Number.isFinite(Number(v))||Number(v)<0)) throw err(`قيمة رقمية غير صالحة: ${k}`);
@@ -91,7 +95,7 @@ async function setSettings(db, user, patch={}) {
     if (k==='receipt_paper_size' && v && !['80mm','a4'].includes(v)) throw err('حجم ورق الإيصال: 80mm أو a4');
     if (k==='theme_default' && v && !['dark','light'].includes(v)) throw err('المظهر الافتراضي: dark أو light');
     if (k==='alerts_enabled' && v && !['0','1'].includes(v)) throw err('تفعيل التنبيهات: 0 أو 1');
-    if (['ai_enabled','ai_share_customer_data','work_hours_enforced','customer_location_tracking_enabled','delivery_approved','delivery_near_free','work_hours_approved','store_public_enabled','payment_enabled','owner_report_enabled','backup_schedule_enabled','ai_vision_enabled','export_schedule_enabled','whatsapp_order_enabled','phone_agent_enabled','kds_enabled','inventory_deduct_enabled','agent_api_enabled','dynamic_pricing_enabled','customer_marketing_enabled','abandoned_cart_reminder_enabled','integrations_enabled'].includes(k) && v && !['0','1'].includes(v)) throw err('قيمة تفعيل الذكاء: 0 أو 1');
+    if (['ai_enabled','ai_share_customer_data','work_hours_enforced','customer_location_tracking_enabled','delivery_approved','delivery_near_free','work_hours_approved','store_public_enabled','payment_enabled','owner_report_enabled','backup_schedule_enabled','ai_vision_enabled','export_schedule_enabled','whatsapp_order_enabled','phone_agent_enabled','kds_enabled','inventory_deduct_enabled','agent_api_enabled','dynamic_pricing_enabled','customer_marketing_enabled','abandoned_cart_reminder_enabled','integrations_enabled','weekly_report_enabled','haseem_enabled','backup_external_enabled'].includes(k) && v && !['0','1'].includes(v)) throw err('قيمة تفعيل الذكاء: 0 أو 1');
     if (k==='ai_authority_level' && v==='max_auto') throw err('أقصى تنفيذ يُفعّل من قسم صلاحيات الذكاء بتأكيد صريح فقط');
     if (k==='ai_authority_level' && v && !['read_only','proposals','limited_auto'].includes(v)) throw err('مستوى صلاحية ذكاء غير صالح');
     if (['ai_max_discount_percent','ai_max_coupon_uses','ai_max_transfer_qty','ai_max_prep_qty'].includes(k) && (!Number.isFinite(Number(v))||Number(v)<0)) throw err('حد صلاحية ذكاء غير صالح');
@@ -100,7 +104,7 @@ async function setSettings(db, user, patch={}) {
     if (['whatsapp_monthly_limit','health_slow_catalog_ms'].includes(k) && (!Number.isInteger(Number(v))||Number(v)<0)) throw err('قيمة عددية غير صالحة: '+k);
     if (k==='whatsapp_cost_per_message_sar' && v!=='' && (!Number.isFinite(Number(v))||Number(v)<0)) throw err('تكلفة رسالة واتساب رقم غير سالب أو فارغ');
     if (k==='payment_provider' && v && !/^[a-z0-9-]{2,40}$/i.test(v)) throw err('اسم مزود الدفع غير صالح');
-    if (['export_schedule_day','backup_schedule_day'].includes(k) && v && !['saturday','sunday','monday','tuesday','wednesday','thursday','friday'].includes(v)) throw err('يوم الجدولة غير صالح');
+    if (['export_schedule_day','backup_schedule_day','weekly_report_day'].includes(k) && v && !['saturday','sunday','monday','tuesday','wednesday','thursday','friday'].includes(v)) throw err('يوم الجدولة غير صالح');
     if (k==='export_schedule_format' && v && !['csv','xlsx'].includes(v)) throw err('صيغة التصدير csv أو xlsx');
     if (['kds_target_minutes','labor_orders_per_staff_hour'].includes(k) && (!Number.isFinite(Number(v))||Number(v)<=0)) throw err('قيمة تشغيل موجبة مطلوبة: '+k);
     if (['labor_target_pct','labor_default_hourly_cost','dynamic_max_discount_pct','dynamic_min_margin_pct','realtime_sales_deviation_pct','realtime_waste_deviation_pct'].includes(k) && v!=='' && (!Number.isFinite(Number(v))||Number(v)<0)) throw err('قيمة رقمية غير صالحة: '+k);
@@ -368,12 +372,19 @@ function assertWorkHours(settings,branchId,scheduledSlot=null,at=new Date()) {
 }
 async function storeCatalog(db,slug=null) {
   const org=await orgBySlug(db,slug); const oid=org?.id; if(!oid) return {branches:[],products:[],whatsapp_number:'',restaurant:null};
-  const [settings,branches,productRows]=await Promise.all([
+  const [settings,branches,productRows,imageRows]=await Promise.all([
     getSettings(db,oid),
-    db.prepare('SELECT id,name_ar,city FROM branches WHERE org_id=? ORDER BY id').all(oid),
-    db.prepare('SELECT id,name,unit,category,reference_price,notes,min_qty FROM products WHERE org_id=? AND active=1 ORDER BY sort_order,id').all(oid)]);
+    db.prepare('SELECT id,name_ar,city,slug FROM branches WHERE org_id=? ORDER BY id').all(oid),
+    db.prepare('SELECT id,name,unit,category,reference_price,notes,min_qty FROM products WHERE org_id=? AND active=1 ORDER BY sort_order,id').all(oid),
+    // Image metadata only (never bytes in the catalog): one indexed query.
+    db.prepare('SELECT product_id,mime,size,updated_at FROM product_images WHERE org_id=?').all(oid).catch(()=>[])]);
+  const imageByProduct=Object.fromEntries(imageRows.map(r=>[r.product_id,r]));
   const products=productRows
     .map(p=>({...p,price:p.reference_price,price_known:p.reference_price!==null,
+      has_image:Boolean(imageByProduct[p.id]),
+      image_url:imageByProduct[p.id]
+        ?`/api/store/products/${p.id}/image?restaurant=${encodeURIComponent(org.slug)}&v=${encodeURIComponent(imageByProduct[p.id].updated_at)}`:null,
+      image_updated_at:imageByProduct[p.id]?.updated_at||null,
       // Featured = family/gathering boxes the owner already priced; the
       // store highlights them, it never invents an offer or a discount.
       featured:/بوكس/.test(p.category||'')&&p.reference_price!==null&&p.reference_price>=50,
@@ -389,7 +400,8 @@ async function storeCatalog(db,slug=null) {
     products,categories:[...new Set(products.map(p=>p.category))],
     whatsapp_number:settings.whatsapp_number||'',
     customer_location_tracking_enabled:settings.customer_location_tracking_enabled==='1',
-    delivery:growth.deliveryConfig(settings), slots:growth.slotConfig(settings),
+    delivery:growth.deliveryConfig(settings, branches[0]?.city),
+    delivery_by_branch:Object.fromEntries(branches.map(b=>[b.id,growth.deliveryConfig(settings,b.city)])), slots:growth.slotConfig(settings),
     slot_times:growth.slotTimes(settings),
     loyalty:{points_per_10sar:Number(settings.loyalty_points_per_10sar||1),
       max_discount_pct:Number(settings.loyalty_max_discount_pct||20),
@@ -460,7 +472,7 @@ async function createOrder(db,{branch_id,customer_name,customer_phone,customer_a
   const branchLoc=branchHours(settings,branch_id);
   const quote=growth.quoteDelivery(settings,{fulfillment:fulfil,zone:delivery_zone,
     near:delivery_near,subtotal:discounted,customer_lat:custLat,customer_lng:custLng,
-    branch_lat:branchLoc.lat,branch_lng:branchLoc.lng});
+    branch_lat:branchLoc.lat,branch_lng:branchLoc.lng,branch_city:branch.city});
   if (coupon?.free_delivery) { quote.fee=0; quote.free_applied=true;
     quote.reason='توصيل مجاني بكوبون '+coupon.code; }
   if (fulfil==='delivery' && complete && subtotal<quote.min_order)

@@ -24,9 +24,10 @@ const normalizePhone = p => { let d=String(p||'').replace(/\D/g,'');
 const DEFAULT_ZONES = [
   { name:'داخل الحي (قريب)', fee:5, min_order:20, free_over:80 },
   { name:'داخل عنيزة', fee:10, min_order:20, free_over:80 },
-  { name:'أطراف عنيزة (بعيد)', fee:15, min_order:30, free_over:120 },
+  { name:'أطراف المدينة (بعيد)', fee:15, min_order:30, free_over:120 },
 ];
-function deliveryConfig(settings={}) {
+function deliveryConfig(settings={}, city='عنيزة') {
+  city=String(city||'عنيزة').trim()||'عنيزة';
   const approved = settings.delivery_approved==='1';
   const nearFree = settings.delivery_near_free==='1';
   const nearMinutes = Math.max(1, Number(settings.delivery_near_minutes ?? 5) || 5);
@@ -38,11 +39,11 @@ function deliveryConfig(settings={}) {
     if (Array.isArray(z) && z.length) zones = z; } catch(e) {}
   if (nearFree) zones = [
     { name:`قريب ضمن ${nearMinutes} دقائق`, fee:0, min_order:0, free_over:freeOver, near:true },
-    { name:`أبعد من ${nearMinutes} دقائق داخل عنيزة`, fee:defaultFee,
+    { name:`أبعد من ${nearMinutes} دقائق داخل ${city}`, fee:defaultFee,
       min_order:minOrder, free_over:freeOver, near:false },
   ];
   const rule = nearFree
-    ? `التوصيل مجاني للقريب ضمن ${nearMinutes} دقائق من الفرع المنفذ، ومجاني لأي طلب ${freeOver} ر.س فأكثر داخل عنيزة، و${defaultFee} ر.س للطلب تحت ${freeOver} ر.س والأبعد من ${nearMinutes} دقائق`
+    ? `التوصيل مجاني للقريب ضمن ${nearMinutes} دقائق من الفرع المنفذ، ومجاني لأي طلب ${freeOver} ر.س فأكثر داخل ${city}، و${defaultFee} ر.س للطلب تحت ${freeOver} ر.س والأبعد من ${nearMinutes} دقائق`
     : `رسوم التوصيل ${defaultFee} ر.س، حد أدنى ${minOrder} ر.س، مجاني فوق ${freeOver} ر.س`;
   const label = approved
     ? `رسوم توصيل معتمدة من أبو مانع: ${rule}.`
@@ -66,10 +67,10 @@ function estimateDriveMinutes(distanceKm){ return distanceKm*1.3/30*60; }
 /** Quote only; min-order enforcement lives in createOrder. Free-over is
  * judged on the discounted subtotal. Pickup is always free, no minimum.
  * Approved Durat rule: near (<= near_minutes) free at any subtotal;
- * subtotal >= free_over free anywhere in Unaizah; otherwise default fee. */
+ * subtotal >= free_over free anywhere in the branch city (Unaizah/Riyadh); otherwise default fee. */
 function quoteDelivery(settings, { fulfillment='pickup', zone=null, subtotal=0,
-    near=null, customer_lat=null, customer_lng=null, branch_lat=null, branch_lng=null }={}) {
-  const cfg = deliveryConfig(settings);
+    near=null, customer_lat=null, customer_lng=null, branch_lat=null, branch_lng=null, branch_city=null }={}) {
+  const city=String(branch_city||'عنيزة').trim()||'عنيزة'; const cfg = deliveryConfig(settings, city);
   if (fulfillment !== 'delivery')
     return { fulfillment:'pickup', zone:null, fee:0, min_order:0, free_over:null,
       free_applied:false, reason:'استلام من الفرع — بلا رسوم توصيل', near:false,
@@ -81,7 +82,7 @@ function quoteDelivery(settings, { fulfillment='pickup', zone=null, subtotal=0,
     : near===false||near==='0'||near==='far' ? false : null;
   if (explicitNear===null && zone) {
     if (/قريب|ضمن\s*5/.test(String(zone))) explicitNear=true;
-    else if (/بعيد|أبعد|داخل عنيزة|أطراف/.test(String(zone))) explicitNear=false;
+    else if (/بعيد|أبعد|داخل|أطراف/.test(String(zone))) explicitNear=false;
   }
   let distanceKm=null, etaMinutes=null, nearByCoords=null;
   if (validCoord(branch_lat,branch_lng)&&validCoord(customer_lat,customer_lng)) {
@@ -106,17 +107,17 @@ function quoteDelivery(settings, { fulfillment='pickup', zone=null, subtotal=0,
   const base={ fulfillment:'delivery', fee_before_free:fee0, min_order:cfg.min_order,
     free_over:freeOver, distance_km:distanceKm, eta_minutes:etaMinutes };
   if (freeOver>0 && subtotal>=freeOver)
-    return { ...base, zone:`طلب ${freeOver} ر.س فأكثر داخل عنيزة`, fee:0, free_applied:true,
+    return { ...base, zone:`طلب ${freeOver} ر.س فأكثر داخل ${city}`, fee:0, free_applied:true,
       near:nearByCoords??explicitNear,
       proximity_source:nearByCoords!==null?'coordinates':(explicitNear!==null?'choice':null),
       needs_supervisor_confirmation:false,
-      reason:`توصيل مجاني لأن طلبك ${subtotal} ر.س (${freeOver} ر.س فأكثر داخل عنيزة)` };
+      reason:`توصيل مجاني لأن طلبك ${subtotal} ر.س (${freeOver} ر.س فأكثر داخل ${city})` };
   if (nearByCoords===true)
     return { ...base, zone:`قريب ضمن ${cfg.near_minutes} دقائق`, fee:0, free_applied:true,
       near:true, proximity_source:'coordinates', needs_supervisor_confirmation:false,
       reason:`توصيل مجاني لأن موقعك قريب من الفرع المنفذ تقديرياً (${distanceKm} كم، نحو ${etaMinutes} دقيقة قيادة تقديرية ضمن ${cfg.near_minutes} دقائق)` };
   if (nearByCoords===false)
-    return { ...base, zone:`أبعد من ${cfg.near_minutes} دقائق داخل عنيزة`, fee:fee0,
+    return { ...base, zone:`أبعد من ${cfg.near_minutes} دقائق داخل ${city}`, fee:fee0,
       free_applied:false, near:false, proximity_source:'coordinates',
       needs_supervisor_confirmation:explicitNear===true,
       reason:`رسوم توصيل ${fee0} ر.س لأن طلبك تحت ${freeOver} ر.س وموقعك أبعد من ${cfg.near_minutes} دقائق تقديرياً (${distanceKm} كم، نحو ${etaMinutes} دقيقة قيادة تقديرية)${explicitNear===true?'؛ اخترت «قريب» فيؤكد المشرف القرب عند المراجعة':''}` };
@@ -124,7 +125,7 @@ function quoteDelivery(settings, { fulfillment='pickup', zone=null, subtotal=0,
     return { ...base, zone:`قريب ضمن ${cfg.near_minutes} دقائق`, fee:0, free_applied:true,
       near:true, proximity_source:'choice', needs_supervisor_confirmation:true,
       reason:`توصيل مجاني لاختيارك «قريب ضمن ${cfg.near_minutes} دقائق» — يؤكد المشرف القرب عند مراجعة الطلب` };
-  return { ...base, zone:`أبعد من ${cfg.near_minutes} دقائق داخل عنيزة`, fee:fee0,
+  return { ...base, zone:`أبعد من ${cfg.near_minutes} دقائق داخل ${city}`, fee:fee0,
     free_applied:false, near:false,
     proximity_source:explicitNear===false?'choice':null,
     needs_supervisor_confirmation:false,

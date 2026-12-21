@@ -121,8 +121,8 @@ function cardHtml(p,featured=false){
   const badge=featured?( /جمعات/.test(p.name)?'للجمعات':/عائلة/.test(p.name)?'للعائلة':'بوكس مميز')
     :(/سبايسي/.test(p.name)?'🌶 سبايسي':'');
   return `<article class="p-card${qty?' in-cart':''}" data-pid="${p.id}">
-    <div class="p-art">${artFor(p)}${badge?`<span class="p-badge">${badge}</span>`:''}
-    <span class="art-tag">رسم توضيحي</span></div>
+    <div class="p-art">${p.has_image&&p.image_url?`<img class="p-photo" src="${esc(p.image_url)}" alt="${esc(p.name)}" loading="lazy">`:artFor(p)}${badge?`<span class="p-badge">${badge}</span>`:''}
+    ${p.has_image?'':'<span class="art-tag">رسم توضيحي</span>'}</div>
     <div class="p-body"><h3>${esc(p.name)}</h3>
     ${p.min_qty>1||p.notes?`<span class="p-meta">${p.min_qty>1?`حد أدنى ${p.min_qty} ${esc(p.unit)}`:''}${p.min_qty>1&&p.notes?' · ':''}${p.notes?esc(p.notes):''}</span>`:''}
     ${p.price_known?`<span class="p-price">${fmt(p.price)} ر.س <small>/ ${esc(p.unit)}${p.min_qty>1?` · حد ${p.min_qty}`:''}</small></span>`

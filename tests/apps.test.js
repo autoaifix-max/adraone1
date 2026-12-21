@@ -27,7 +27,7 @@ test('apps home: icon sections in HTML with inline SVG, badges endpoint counts',
   await ops.createOrder(db,{branch_id:branches[0].id,customer_name:'عميل اختبار',
     customer_phone:'0500000000',items:[{product_id:byName('كبة').id,qty:5}]});
   const home=await apps.homeSummary(db,owner);
-  assert.equal(home.badges.orders,1); assert.equal(home.branches.length,2);
+  assert.equal(home.badges.orders,1); assert.equal(home.branches.length,3);
   await db.close();
 });
 
@@ -76,7 +76,7 @@ test('warehouse: carryover/received/available/recorded per branch, isolated',asy
   await apps.createPosSale(db,owner,{branch_id:branches[0].id,payment_method:'card',
     items:[{product_id:byName('كبة').id,qty:10}]});
   const wh=await apps.warehouse(db,owner,{date:today});
-  assert.equal(wh.branches.length,2);
+  assert.equal(wh.branches.length,3);
   const line=wh.branches[0].lines.find(l=>l.product==='كبة');
   assert.equal(line.received,80); assert.equal(line.available,80);
   assert.equal(line.pos_qty,10); assert.equal(line.available_now,70);
@@ -146,7 +146,7 @@ test('apps HTTP: home/pos/warehouse/factory routes + courier blocked',async()=>{
       items:[{product_id:byName('كبة').id,qty:10}]})});
     assert.equal(r.status,201); assert.equal((await r.json()).total_sar,20);
     r=await fetch(base+'/api/warehouse',{headers:H}); assert.equal(r.status,200);
-    assert.equal((await r.json()).branches.length,2);
+    assert.equal((await r.json()).branches.length,3);
     r=await fetch(base+'/api/factory-orders',{method:'POST',headers:H,body:JSON.stringify({
       branch_id:branches[1].id,items:[{product_id:byName('كبة').id,qty:30}]})});
     assert.equal(r.status,201);

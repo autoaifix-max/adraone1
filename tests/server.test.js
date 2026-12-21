@@ -33,7 +33,7 @@ test('login sets HttpOnly cookie; cookie and Bearer both authenticate; headers p
   assert.equal(r.headers.get('x-frame-options'), 'DENY');
   assert.match(r.headers.get('content-security-policy'), /default-src 'self'/);
   const { token, user } = await r.json();
-  assert.ok(token); assert.equal(user.branches.length, 2);
+  assert.ok(token); assert.equal(user.branches.length, 3);
   const viaCookie = await fetch(base + '/api/me', { headers: { Cookie: cookie.split(';')[0] } });
   assert.equal(viaCookie.status, 200);
   const viaBearer = await fetch(base + '/api/me', { headers: { Authorization: 'Bearer ' + token } });

@@ -27,14 +27,14 @@ test('approved work hours seeded once for both branches; admin edits win',async(
   assert.equal(cat.slots.open,'09:00'); assert.equal(cat.slots.close,'01:00');
   assert.match(cat.slots.policy_label,/أوقات عمل معتمدة/);
   assert.doesNotMatch(cat.slots.policy_label,/افتراضية/);
-  assert.deepEqual(cat.branches.map(b=>b.name_ar),['الفاخرية','القادسية']);
+  assert.deepEqual(cat.branches.map(b=>b.name_ar),['الفاخرية','القادسية','الرياض']);
   for(const b of cat.branches){ assert.equal(b.open,'09:00'); assert.equal(b.close,'01:00'); }
-  assert.equal(branches.length,2);
+  assert.equal(branches.length,3);
   const ready=await platform.readiness(db,owner,{});
   const item=ready.items.find(i=>i.key==='work_hours_approved');
   assert.equal(item.done,true);
   assert.match(item.detail,/09:00–01:00 بعد منتصف الليل/);
-  assert.match(item.detail,/الفاخرية والقادسية/);
+  assert.match(item.detail,/الفاخرية والقادسية والرياض/);
   assert.doesNotMatch(item.detail,/غير معتمدة/);
   // One-time seed never overwrites a later admin correction.
   await ops.setSettings(db,owner,{open_time:'08:00'});

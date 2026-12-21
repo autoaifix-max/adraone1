@@ -958,6 +958,7 @@ const INTEGRATION_CATALOG=[
  {kind:'delivery',provider:'mrsool',name:'Mrsool'},
  {kind:'delivery',provider:'keeta',name:'Keeta'},
  {kind:'accounting',provider:'qoyod',name:'Qoyod قيود'},
+ {kind:'accounting',provider:'haseem',name:'حسيم Haseem'},
  {kind:'accounting',provider:'wafeq',name:'Wafeq وافق'},
  {kind:'accounting',provider:'zoho_books',name:'Zoho Books'},
  {kind:'accounting',provider:'xero',name:'Xero'},

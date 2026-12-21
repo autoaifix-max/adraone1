@@ -97,6 +97,7 @@ async function ensureOrg(db) {
   const insB = db.prepare('INSERT INTO branches(org_id,name_ar,name_en,city,slug) VALUES(?,?,?,?,?)');
   await insB.run(orgId, 'الفاخرية', 'Al Fakhriyah', 'عنيزة', 'al-fakhriyah');
   await insB.run(orgId, 'القادسية', 'Al Qadisiyah', 'عنيزة', 'al-qadisiyah');
+  await insB.run(orgId, 'الرياض', 'Riyadh', 'الرياض', 'riyadh');
   await seedCatalog(db, orgId);
   return { orgId, created: true };
 }
@@ -168,6 +169,24 @@ async function ensureWorkHoursPolicy(db, orgId, { enforce=true }={}) {
       .run(orgId,k,k==='work_hours_enforced'&&!enforce?'0':v);
   return true;
 }
+/** Riyadh branch (owner decision 2026-12-21): same catalog/prices (org-wide
+ * products), same approved delivery fees with free-over scope inside Riyadh,
+ * same 09:00-01:00 hours (org settings, editable), NO invented location.
+ * Idempotent; links existing owner accounts only — no manager/courier
+ * accounts or passwords are created here. */
+async function ensureRiyadhBranch(db, orgId) {
+  let branch = await db.prepare("SELECT * FROM branches WHERE org_id=? AND slug='riyadh'").get(orgId);
+  let created = false;
+  if (!branch) {
+    const id = Number((await db.prepare('INSERT INTO branches(org_id,name_ar,name_en,city,slug) VALUES(?,?,?,?,?)')
+      .run(orgId, 'الرياض', 'Riyadh', 'الرياض', 'riyadh')).lastInsertRowid);
+    branch = await db.prepare('SELECT * FROM branches WHERE id=?').get(id); created = true;
+  }
+  const owners = await db.prepare("SELECT id FROM users WHERE org_id=? AND role='owner'").all(orgId);
+  for (const o of owners)
+    await db.prepare('INSERT INTO user_branches(user_id,branch_id) VALUES(?,?) ON CONFLICT DO NOTHING').run(o.id, branch.id);
+  return { branch, created };
+}
 async function userCount(db, orgId) {
   const r = await db.prepare('SELECT COUNT(*) AS c FROM users WHERE org_id=?').get(orgId);
   return Number(r.c);
@@ -207,13 +226,14 @@ async function completeSetup(db, passwords, opts = {}) {
   const mgrQ = Number((await insU.run(orgId, 'qadisiyah@durat.local', 'مدير القادسية', 'branch_manager',
     hashPassword(valid.ADRA_QADISIYAH_PASSWORD), now())).lastInsertRowid);
   const link = db.prepare('INSERT INTO user_branches(user_id,branch_id) VALUES(?,?)');
-  await link.run(owner, bySlug['al-fakhriyah']); await link.run(owner, bySlug['al-qadisiyah']);
+  for (const bid of Object.values(bySlug)) await link.run(owner, bid);
   await link.run(mgrF, bySlug['al-fakhriyah']); await link.run(mgrQ, bySlug['al-qadisiyah']);
   return { orgId, users: { owner, mgrF, mgrQ } };
 }
 async function seed(db, env = process.env, { enforceWorkHours=true }={}) {
   const { orgId, created } = await ensureOrg(db);
   await seedCatalog(db, orgId);
+  await ensureRiyadhBranch(db, orgId);
   await ensureBranchLocations(db, orgId);
   await ensureDeliveryPolicy(db, orgId);
   await ensureWorkHoursPolicy(db, orgId, { enforce:enforceWorkHours });
@@ -235,4 +255,4 @@ if (require.main === module) {
     try { console.log(await seed(db)); } finally { await db.close(); }
   })().catch(e => { console.error(e.message); process.exit(1); });
 }
-module.exports = { seed, resolveSeedPasswords, needsSetup, completeSetup, ensureCatalog, ensureBranchLocations, BRANCH_LOCATIONS, ensureDeliveryPolicy, DELIVERY_POLICY, ensureWorkHoursPolicy, WORK_HOURS_POLICY, CATALOG };
+module.exports = { seed, resolveSeedPasswords, needsSetup, completeSetup, ensureCatalog, ensureBranchLocations, BRANCH_LOCATIONS, ensureDeliveryPolicy, DELIVERY_POLICY, ensureWorkHoursPolicy, WORK_HOURS_POLICY, ensureRiyadhBranch, CATALOG };

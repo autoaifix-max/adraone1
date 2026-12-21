@@ -245,7 +245,7 @@ test('HTTP growth: slots, coupon validate, feedback, profile, export download, r
     const cat=await fetch(base+'/api/store/catalog').then(r=>r.json());
     assert.ok(cat.delivery.zones.length>=1); assert.ok(cat.slot_times.length>=1);
     const slots=await fetch(base+'/api/store/slots').then(r=>r.json());
-    assert.equal(slots.branches.length,2); assert.ok(slots.suggestion.suggested_branch);
+    assert.equal(slots.branches.length,3); assert.ok(slots.suggestion.suggested_branch);
     const kubba=cat.products.find(p=>p.name==='كبة');
     const created=await post('/api/store/orders',{branch_id:cat.branches[0].id,customer_name:'عميل',
       customer_phone:'0500000011',coupon_code:'HTTP10',items:[{product_id:kubba.id,qty:20}]}).then(r=>r.json());
@@ -266,7 +266,7 @@ test('HTTP growth: slots, coupon validate, feedback, profile, export download, r
     const setup=await fetch(base+'/api/whatsapp/setup',{headers:{Authorization:'Bearer '+ownerToken}}).then(r=>r.json());
     assert.equal(setup.live_activation,false);
     const stock=await fetch(base+'/api/stockout',{headers:{Authorization:'Bearer '+ownerToken}}).then(r=>r.json());
-    assert.equal(stock.branches.length,2);
+    assert.equal(stock.branches.length,3);
   } finally { server.close(); await db.close(); }
 });
 

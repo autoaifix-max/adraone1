@@ -43,8 +43,8 @@ test('forecast v2 + owner decision + weekly comparison',async()=>{
   const f2=await ops.forecastV2(db,owner,b.id);
   assert.equal(f2.rows.find(r=>r.product==='كبة').approved_qty,90);
   const w=await ops.weeklyComparison(db,owner);
-  assert.equal(w.branches.length,2); assert.ok(w.biggest_differences.length>=1);
-  const now=await ops.todayNow(db,owner); assert.equal(now.branches.length,2);
+  assert.equal(w.branches.length,3); assert.ok(w.biggest_differences.length>=1);
+  const now=await ops.todayNow(db,owner); assert.equal(now.branches.length,3);
   await db.close();
 });
 test('store catalog: only approved prices, min qty, order + tracking',async()=>{
@@ -129,7 +129,7 @@ test('HTTP: public store + courier isolation guard',async()=>{
   await new Promise(r=>server.listen(0,r)); const base=`http://127.0.0.1:${server.address().port}`;
   try{
     const cat=await fetch(base+'/api/store/catalog').then(r=>r.json());
-    assert.ok(cat.products.length>=10); assert.equal(cat.branches.length,2);
+    assert.ok(cat.products.length>=10); assert.equal(cat.branches.length,3);
     const kubba=cat.products.find(p=>p.name==='كبة');
     const created=await fetch(base+'/api/store/orders',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({branch_id:cat.branches[0].id,customer_name:'عميل اختبار',customer_phone:'0500000000',

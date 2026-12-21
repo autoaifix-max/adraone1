@@ -255,3 +255,5 @@ input[type=checkbox]{width:24px;height:24px;min-height:0;-webkit-appearance:auto
   .bottom-nav-item svg{width:20px;height:20px}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+.p-photo{width:100%;height:100%;object-fit:cover;display:block}
