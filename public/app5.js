@@ -4,6 +4,28 @@
 const $5 = id => document.getElementById(id);
 const money = n => (Math.round(Number(n||0)*100)/100).toLocaleString('ar-SA');
 
+/* زر رجوع داخلي + زر رجوع الجوال: كل قسم خطوة في سجل المتصفح،
+   فالرجوع يعود للقسم السابق ولا يغلق النظام إلا من الرئيسية.
+   المسودات والسلال في DOM/التخزين المحلي فلا تضيع بالتنقل. */
+let navDepth=0,navPop=false,currentTab='home';
+function updateBackBtn(){ const b=$5('backBtn'); if(b) b.hidden=currentTab==='home'&&navDepth===0; }
+function pushTabHistory(name){
+  if(navPop||name===currentTab) { currentTab=name; updateBackBtn(); return; }
+  currentTab=name; navDepth++;
+  try{ history.pushState({adraTab:name,depth:navDepth},'','#'+name); }catch(e){}
+  updateBackBtn();
+}
+try{ history.replaceState({adraTab:'home',depth:0},'',location.pathname+location.search); }catch(e){}
+window.addEventListener('popstate',e=>{
+  const name=e.state?.adraTab||'home';
+  navDepth=Math.max(0,Number(e.state?.depth||0));
+  navPop=true; showTab(name); navPop=false;
+  currentTab=name; updateBackBtn();
+});
+if($5('backBtn')) $5('backBtn').onclick=()=>{
+  if(navDepth>0) history.back();
+  else showTab('home');
+};
 function showTab(name){
   if(name==='store'){ window.open('/store','_blank','noopener'); return; }
   if(name==='courier-app'){ window.open('/courier','_blank','noopener'); return; }
@@ -16,6 +38,7 @@ document.querySelectorAll('[data-app]').forEach(b=>b.onclick=()=>showTab(b.datas
 document.querySelectorAll('[data-nav]').forEach(b=>b.onclick=()=>showTab(b.dataset.nav));
 document.querySelectorAll('[data-goto]').forEach(b=>b.onclick=()=>showTab(b.dataset.goto));
 document.querySelectorAll('#tabs button').forEach(b=>b.addEventListener('click',()=>{
+  pushTabHistory(b.dataset.tab);
   document.querySelectorAll('#bottomNav button').forEach(x=>
     x.classList.toggle('active',x.dataset.nav===b.dataset.tab));
   if(b.dataset.tab==='home') loadHome();

@@ -154,6 +154,44 @@ async function refresh({silent=false}={}){
 }
 function showLogin(){$('loginBox').hidden=false;$('appBox').hidden=true;$('logoutBtn').hidden=true;state=null;}
 
+/* رجوع داخلي: تبويب أو تفاصيل طلب = خطوة في سجل المتصفح، فزر
+   رجوع الجوال يغلق التفاصيل/يعود للتبويب السابق ولا يخرج إلا من
+   طلبات اليوم. قائمة المزامنة محفوظة فلا تضيع إجراءات. */
+let courierNavDepth=0,courierNavPop=false,courierTab='today',courierModal=false;
+function updateCourierBack(){ const b=$('courierBackBtn');
+  if(b) b.hidden=!courierModal&&courierTab==='today'&&courierNavDepth===0; }
+function pushCourierHistory(state){
+  if(courierNavPop) return;
+  courierNavDepth++;
+  try{ history.pushState({...state,depth:courierNavDepth},'',
+    location.pathname+location.search); }catch(e){}
+  updateCourierBack();
+}
+try{ history.replaceState({courierTab:'today',depth:0},'',
+  location.pathname+location.search); }catch(e){}
+function showCourierTab(tab){
+  document.querySelectorAll('[data-tab]').forEach(x=>
+    x.classList.toggle('active',x.dataset.tab===tab));
+  for(const t of ['today','map','perf','notifs'])
+    $('tab-'+t).hidden=t!==tab;
+  courierTab=tab;
+  if(tab==='map') drawMap();
+  updateCourierBack();
+}
+window.addEventListener('popstate',e=>{
+  courierNavDepth=Math.max(0,Number(e.state?.depth||0));
+  if(courierModal&&!e.state?.courierModal){
+    courierModal=false; $('orderModal').hidden=true;
+  }
+  courierNavPop=true;
+  if(e.state?.courierTab) showCourierTab(e.state.courierTab);
+  courierNavPop=false; updateCourierBack();
+});
+if($('courierBackBtn')) $('courierBackBtn').onclick=()=>{
+  if(courierNavDepth>0) history.back();
+  else if(courierModal){ courierModal=false; $('orderModal').hidden=true; updateCourierBack(); }
+  else showCourierTab('today');
+};
 function openOrder(id){
   const o=state.orders.find(x=>x.id===id); if(!o)return;
   $('orderTitle').textContent='طلب '+o.code;
@@ -179,8 +217,9 @@ function openOrder(id){
       <button id="failBtn" class="big danger-outline" type="button">تعذر التسليم — إعادة للجاهزية</button>`:''}
     <p id="orderErr" class="error" role="alert"></p>`;
   $('orderModal').hidden=false;
+  courierModal=true; pushCourierHistory({courierTab,courierModal:id});
   const done=async(promise)=>{try{const r=await promise;
-      toast(r.queued?'حُفظ الإجراء للمزامنة':'تم');$('orderModal').hidden=true;refresh({silent:true});}
+      toast(r.queued?'حُفظ الإجراء للمزامنة':'تم');courierModal=false;$('orderModal').hidden=true;updateCourierBack();refresh({silent:true});}
     catch(e){$('orderErr').textContent=e.message;}};
   if(canPickup) $('pickupBtn').onclick=()=>done(courierAction({kind:'pickup',order_id:o.id}));
   if(canDeliver) $('deliverBtn').onclick=async()=>{
@@ -197,8 +236,8 @@ function openOrder(id){
     if(!reason){$('orderErr').textContent='سبب تعذر التسليم مطلوب';return;}
     done(courierAction({kind:'fail',order_id:o.id,reason}));};
 }
-$('modalClose').onclick=()=>$('orderModal').hidden=true;
-$('orderModal').addEventListener('click',e=>{if(e.target.id==='orderModal')$('orderModal').hidden=true;});
+$('modalClose').onclick=()=>{ if(courierNavDepth>0) history.back(); else { courierModal=false; $('orderModal').hidden=true; updateCourierBack(); } };
+$('orderModal').addEventListener('click',e=>{if(e.target.id==='orderModal')$('modalClose').click();});
 
 /* ---- map (Leaflet lazy-loaded only when the map tab opens) ---- */
 function loadLeaflet(){
@@ -270,10 +309,8 @@ document.querySelectorAll('[data-status]').forEach(b=>b.onclick=async()=>{
       navigator.geolocation.clearWatch(watchId);watchId=null;}
     refresh({silent:true});}catch(e){toast(e.message);}});
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{
-  document.querySelectorAll('[data-tab]').forEach(x=>x.classList.toggle('active',x===b));
-  for(const t of ['today','map','perf','notifs'])
-    $('tab-'+t).hidden=t!==b.dataset.tab;
-  if(b.dataset.tab==='map') drawMap();
+  if(b.dataset.tab!==courierTab) pushCourierHistory({courierTab:b.dataset.tab});
+  showCourierTab(b.dataset.tab);
 });
 $('refreshBtn').onclick=()=>refresh();
 $('soundToggle').checked=localStorage.getItem(LS.sound)==='1';

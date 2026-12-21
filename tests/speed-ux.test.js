@@ -53,17 +53,17 @@ test('speed-ux: store tap updates one card, branch remembered, parallel load',()
     'catalog and slots load in parallel');
   assert.match(js,/normDigits/);
   assert.match(html,/عنيزة والرياض/);
-  assert.ok(html.includes('store.js?v=store6'));
+  assert.ok(html.includes('store.js?v=store7'));
 });
 
 test('speed-ux: lean service-worker precache (no admin/leaflet for store customers)',()=>{
   const sw=pub('sw.js');
-  assert.match(sw,/adra-v17/);
+  assert.match(sw,/adra-v18/);
   const assets=sw.slice(sw.indexOf('const ASSETS'),sw.indexOf('];',sw.indexOf('const ASSETS')));
   assert.ok(!assets.includes('app12.js')&&!assets.includes('leaflet'),
     'store first visit must not precache admin scripts or Leaflet');
   const csw=pub('courier-sw.js');
-  assert.match(csw,/adra-courier-v5/);
+  assert.match(csw,/adra-courier-v6/);
   assert.ok(!csw.slice(0,csw.indexOf('];')).includes('leaflet'));
 });
 
@@ -80,4 +80,23 @@ test('speed-ux: courier direct pickup action and throttled location',()=>{
   assert.match(js,/data-pickup/,'ready order picked up from the card, no detail detour');
   assert.match(js,/lastLocSent/,'GPS sends throttled');
   assert.ok(!js.includes('الفرعان'),'no stale two-branch fallback');
+});
+
+test('back-nav: internal back button + phone back via History API in all three apps',()=>{
+  const admin=pub('app5.js'), index=pub('index.html');
+  assert.match(index,/id="backBtn"/);
+  assert.match(admin,/history\.pushState\(\{adraTab:name/);
+  assert.match(admin,/addEventListener\('popstate'/);
+  assert.match(admin,/navDepth>0\) history\.back\(\)/);
+  const store=pub('store.js'), storeHtml=pub('store.html');
+  assert.match(storeHtml,/id="storeBackBtn"/);
+  assert.match(store,/history\.pushState\(\{adraSection:key/);
+  assert.match(store,/addEventListener\('popstate'/);
+  assert.match(store,/storeNavDepth>0\) history\.back\(\)/);
+  const courier=pub('courier.js'), courierHtml=pub('courier.html');
+  assert.match(courierHtml,/id="courierBackBtn"/);
+  assert.match(courier,/pushCourierHistory\(\{courierTab,courierModal:id\}\)/,
+    'order detail is a history step: phone back closes it, not the app');
+  assert.match(courier,/addEventListener\('popstate'/);
+  assert.match(courier,/courierNavDepth>0\) history\.back\(\)/);
 });

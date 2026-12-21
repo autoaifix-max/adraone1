@@ -38,6 +38,8 @@ html[data-theme="light"] .kpi,html[data-theme="light"] .bubble{background:#f8faf
 html[data-theme="light"] .hint{color:var(--muted)}
 html[data-theme="light"] td,html[data-theme="light"] th{border-color:var(--line)}
 .topbar{display:flex;gap:8px;align-items:center;margin:4px 0 10px}
+.back-btn{flex:none;font-weight:900;min-height:48px;padding:10px 16px;border-radius:12px;background:#0284c7;color:#fff;border:0;cursor:pointer}
+.back-btn[hidden]{display:none}
 .topbar input{flex:1}.store-link{color:#38bdf8;font-weight:800;text-decoration:none;white-space:nowrap}
 .shell{display:block}.content{min-width:0}
 #tabs{display:none}

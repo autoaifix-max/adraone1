@@ -50,3 +50,6 @@ button:active{transform:scale(.99)}button:disabled{opacity:.55}
 /* Durat Alenab logo */
 .brand-logo{width:48px;height:auto;background:#fff;border-radius:12px;padding:3px;flex:none}
 .login-logo{display:block;width:150px;height:auto;margin:4px auto 10px;background:#fff;border-radius:18px;padding:6px}
+
+.back-btn{font-weight:900;background:#fff;color:var(--brand2);border:0}
+.back-btn[hidden]{display:none}

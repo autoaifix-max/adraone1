@@ -361,7 +361,7 @@ $('stOnlyAvail').onchange=renderCatalog;
 $('stZone').onchange=renderCart;
 $('stPoints').oninput=renderSummary;
 $('stBranch').onchange=()=>{ persist.set('adra_store_branch'+(STORE_SLUG?'_'+STORE_SLUG:''),Number($('stBranch').value)); updateBranchContact(); loadSlots(); renderCatalog(); renderCart(); };
-$('stickyGo').onclick=()=>$('checkoutSection').scrollIntoView({behavior:'smooth'});
+$('stickyGo').onclick=()=>goNavSection('cart');
 $('stLocBtn').onclick=()=>{
   if(!navigator.geolocation) return alert('المتصفح لا يدعم تحديد الموقع؛ اكتب الحي والعنوان يدوياً.');
   const btn=$('stLocBtn'); btn.disabled=true;
@@ -555,9 +555,10 @@ function showInstallSheet(){
   $('installSteps').innerHTML='<ol>'+steps+'</ol>'
     +'<p class="hint">بعد التثبيت يفتح المتجر كتطبيق بأيقونته، وسلتك وبياناتك محفوظة.</p>';
   $('installSheet').hidden=false;
+  pushStoreHistory('install');
   $('installClose').focus();
 }
-$('installClose').onclick=()=>{ $('installSheet').hidden=true; };
+$('installClose').onclick=()=>{ if(storeNavDepth>0) history.back(); else $('installSheet').hidden=true; };
 $('installSheet').addEventListener('click',e=>{
   if(e.target===$('installSheet')) $('installSheet').hidden=true; });
 if(isStandalone()) $('installBtn').hidden=true;
@@ -577,6 +578,32 @@ function setActiveNav(key){
     if(on) el.setAttribute('aria-current','page'); else el.removeAttribute('aria-current');
   });
 }
+/* رجوع داخلي: كل قسم/خطوة في سجل المتصفح فزر رجوع الجوال يعود
+   للخطوة السابقة ولا يخرج إلا من المنتجات (الرئيسية). السلة وبيانات
+   العميل محفوظة محلياً فلا تضيع. */
+let storeNavDepth=0,storeNavPop=false,storeNavKey='products';
+function updateStoreBack(){ const b=$('storeBackBtn');
+  if(b) b.hidden=storeNavKey==='products'&&storeNavDepth===0; }
+function pushStoreHistory(key){
+  if(storeNavPop||key===storeNavKey){ storeNavKey=key; updateStoreBack(); return; }
+  storeNavKey=key; storeNavDepth++;
+  try{ history.pushState({adraSection:key,depth:storeNavDepth},'',
+    location.pathname+location.search+'#'+key); }catch(e){}
+  updateStoreBack();
+}
+try{ history.replaceState({adraSection:'products',depth:0},'',
+  location.pathname+location.search); }catch(e){}
+window.addEventListener('popstate',e=>{
+  const key=e.state?.adraSection||'products';
+  storeNavDepth=Math.max(0,Number(e.state?.depth||0));
+  if(!$('installSheet').hidden) $('installSheet').hidden=true;
+  storeNavPop=true; goNavSection(key); storeNavPop=false;
+  storeNavKey=key; updateStoreBack();
+});
+if($('storeBackBtn')) $('storeBackBtn').onclick=()=>{
+  if(storeNavDepth>0) history.back();
+  else goNavSection('products');
+};
 function goNavSection(key){
   let targetId={products:'catalogSection',boxes:'featuredSection',cart:'checkoutSection',
     track:'trackSection',account:'accountSection'}[key];
@@ -588,12 +615,16 @@ function goNavSection(key){
   }
   if(key==='account') $('accountSection').open=true;
   const el=$(targetId); if(!el) return;
+  pushStoreHistory(key);
   setActiveNav(key);
   el.scrollIntoView({behavior:'smooth',block:'start'});
   try{ history.replaceState(null,'','#'+targetId); }catch(e){ /* file:// etc. */ }
 }
 document.querySelectorAll('.bottom-nav-item[data-target]').forEach(el=>
   el.addEventListener('click',()=>goNavSection(el.dataset.nav)));
+document.querySelectorAll('a[href="#catalogSection"],a[href="#trackSection"]').forEach(a=>
+  a.addEventListener('click',e=>{ e.preventDefault();
+    goNavSection(a.getAttribute('href')==='#trackSection'?'track':'products'); }));
 if('IntersectionObserver' in window){
   const sectionNav={catalogSection:'products',featuredSection:'boxes',
     checkoutSection:'cart',accountSection:'account',trackSection:'track'};
