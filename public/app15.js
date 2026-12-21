@@ -76,11 +76,11 @@ function renderLabApp(){
   $15('labOut').innerHTML=`
     <div class="line"><div><b>${esc(x.lab.name_ar)} — ${esc(labState.date)}</b>
     <small>إنتاج مسجل ${x.totals.produced} · خرج للفروع ${x.totals.dispatched} · أكدت الفروع استلام ${x.totals.received}</small></div><span></span></div>
-    <h4>إنتاج اليوم</h4>
+    <p class="hint">${esc(labState.note||'المعمل لورق العنب والملفوف والمحاشي فقط.')}</p><h4>إنتاج اليوم — ورق عنب وملفوف ومحاشي فقط</h4>
     ${labState.products.map(p=>`<div class="line"><div><b>${esc(p.name)}</b><small>${esc(p.category)} · ${esc(p.unit)}</small></div>
       <input type="number" min="0" step="any" inputmode="decimal" data-lab-prod="${p.id}" value="${prod.get(p.id)??0}" style="width:110px"></div>`).join('')}
     <button id="labProdSave" class="big" type="button">حفظ إنتاج اليوم</button>
-    <h4>خروج جديد من المعمل لفرع</h4>
+    <h4>خروج جديد من المعمل لفرع — ورق عنب وملفوف ومحاشي فقط</h4>
     <div class="row wrap"><label>الفرع<select id="labDispatchBranch">${x.branches.map(b=>`<option value="${b.id}">${esc(b.city)} — ${esc(b.name_ar)}</option>`).join('')}</select></label>
     <label>السائق<input id="labDriver" placeholder="اسم السائق"></label>
     <label>المستلم<input id="labReceiver" placeholder="اسم المستلم بالفرع"></label>
