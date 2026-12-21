@@ -17,7 +17,8 @@ const mv = require('./movement');
 const err = (m, code='VALIDATION') => { const e=new Error(m); e.code=code; return e; };
 const num = (v,name) => { const n=Number(v??0); if(!Number.isFinite(n)||n<0) throw err(`قيمة غير صالحة: ${name}`); return n; };
 const round2 = n => Math.round(n*100)/100;
-const normalizePhone = p => { let d=String(p||'').replace(/\D/g,'');
+const arabicDigits = s => String(s??'').replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[۰-۹]/g,d=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d));
+const normalizePhone = p => { let d=arabicDigits(p).replace(/\D/g,'');
   if (d.startsWith('966')) return d; if (d.startsWith('0')) return '966'+d.slice(1); return d; };
 
 /* ---------- 1) delivery fees / minimum / free-over, by zone ---------- */
@@ -494,7 +495,7 @@ function whatsappSetup(env=process.env, settings={}) {
     note:'تجهيز فقط: لا تفعيل حي ولا إرسال رسمي دون بيانات WhatsApp Business من أبو مانع. روابط wa.me تعمل الآن.' };
 }
 
-module.exports = { normalizePhone, DEFAULT_ZONES, deliveryConfig, quoteDelivery, haversineKm, estimateDriveMinutes, slotConfig, slotTimes,
+module.exports = { normalizePhone, arabicDigits, DEFAULT_ZONES, deliveryConfig, quoteDelivery, haversineKm, estimateDriveMinutes, slotConfig, slotTimes,
   listSlots, validateSlot, suggestBranch, createCoupon, updateCoupon, validateCoupon, listCoupons,
   upsertCustomer, saveAddress, loyaltyMove, customerProfile, submitFeedback, listFeedback,
   stockoutForecast, courierBoard, saveDeliveryProof, weeklyExportRows, exportStatus,

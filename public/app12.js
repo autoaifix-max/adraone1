@@ -50,7 +50,8 @@ function dcOrderCard(o){
    ${canAssign?`<label>المندوب (فرع الطلب وحالته وحمله)
      <select data-dc-courier="${o.id}">${dcCourierOptions(o.branch_id,dcSelectedKey(o))}</select></label>`:''}
    <div class="row wrap">
-   ${o.status==='new'?`<button class="big" data-dc-act="confirmed" data-id="${o.id}">قبول الطلب</button>
+   ${o.status==='new'?`<button class="big" data-dc-accept-assign="${o.id}">قبول وإسناد للمندوب المختار</button>
+     <button data-dc-act="confirmed" data-id="${o.id}">قبول فقط</button>
      <button data-dc-act="cancelled" data-id="${o.id}">رفض بسبب</button>`:''}
    ${o.status==='confirmed'?`<button class="big" data-dc-act="preparing" data-id="${o.id}">بدء التجهيز</button>`:''}
    ${o.status==='preparing'?`<button class="big" data-dc-act="ready" data-id="${o.id}">جاهز للتسليم للمندوب</button>`:''}
@@ -83,8 +84,15 @@ async function dcLoad(silent=false){
     else rows=rows.filter(o=>!['delivered','cancelled'].includes(o.status));
     if(q) rows=rows.filter(o=>(o.code+' '+o.customer_phone+' '+o.customer_name).includes(q));
     dcOrders=rows;
+    /* التحديث الدوري لا يمسح اختيار مندوب لم يُسند بعد */
+    const chosen={};
+    document.querySelectorAll('[data-dc-courier]').forEach(s=>{ if(s.value) chosen[s.dataset.dcCourier]=s.value; });
     $12('dcOrders').innerHTML=rows.length?rows.map(dcOrderCard).join('')
       :'<p class="hint">لا طلبات توصيل مطابقة الآن. طلب المتجر الجديد يظهر هنا تلقائياً خلال ثوانٍ.</p>';
+    for(const [id,key] of Object.entries(chosen)){
+      const sel=document.querySelector(`[data-dc-courier="${id}"]`);
+      if(sel&&!sel.value) sel.value=key;
+    }
     // اقتراح مندوب مسبقاً للطلب الجديد غير المسند
     for(const o of rows.filter(x=>x.status==='new'&&!x.courier_id&&!x.courier_profile_id)){
       api(`/api/orders/${o.id}/assignment-suggestion`).then(s=>{
@@ -125,11 +133,25 @@ async function dcAct(orderId,status){
   await dcLoad(true);
 }
 document.addEventListener('click',async e=>{
+  const aa=e.target.closest('[data-dc-accept-assign]');
   const act=e.target.closest('[data-dc-act]');
   const asg=e.target.closest('[data-dc-assign]');
   const out=e.target.closest('[data-dc-out]');
   try{
-    if(act) await dcAct(Number(act.dataset.id),act.dataset.dcAct);
+    if(aa){
+      /* ضغطة واحدة: قبول + إسناد للمندوب المختار من القائمة المنسدلة */
+      const id=Number(aa.dataset.dcAcceptAssign);
+      const key=document.querySelector(`[data-dc-courier="${id}"]`)?.value;
+      if(!key){ alert('اختر مندوباً من القائمة المنسدلة أولاً، أو «قبول فقط»'); return; }
+      aa.disabled=true;
+      await api(`/api/orders/${id}/transition`,{method:'POST',body:JSON.stringify({status:'confirmed'})});
+      const r=await dcAssign(id,key);
+      if(typeof toast==='function') toast('قُبل الطلب وأُسند إلى '+r.courier_name+
+        (r.has_login?' ووصل إشعار تطبيق المندوب':' — بلا حساب دخول، استخدم واتساب اليدوي'));
+      if(r.courier_whatsapp_link&&!r.has_login) window.open(r.courier_whatsapp_link,'_blank','noopener');
+      await dcLoad(true);
+    }
+    else if(act) await dcAct(Number(act.dataset.id),act.dataset.dcAct);
     else if(asg){
       const id=Number(asg.dataset.dcAssign);
       const key=document.querySelector(`[data-dc-courier="${id}"]`)?.value;
@@ -149,7 +171,8 @@ document.addEventListener('click',async e=>{
 });
 if($12('dcLoad')) $12('dcLoad').onclick=()=>dcLoad();
 if($12('dcStatus')) $12('dcStatus').onchange=()=>dcLoad(true);
-if($12('dcQ')) $12('dcQ').addEventListener('input',()=>dcLoad(true));
+let dcQTimer=null;
+if($12('dcQ')) $12('dcQ').addEventListener('input',()=>{clearTimeout(dcQTimer);dcQTimer=setTimeout(()=>dcLoad(true),250);});
 if($12('posBranch')) $12('posBranch').addEventListener('change',()=>dcLoad(true));
 if($12('dcAlerts')) $12('dcAlerts').onclick=async()=>{
   if(!('Notification' in window)){ alert('المتصفح لا يدعم إشعارات سطح المكتب؛ الصوت والتحديث التلقائي يعملان داخل الصفحة'); return; }

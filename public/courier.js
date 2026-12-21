@@ -72,13 +72,15 @@ function orderCard(o){
       <a href="${esc(o.call_link)}">📞 اتصال</a>
       <a href="${esc(o.whatsapp_link)}" target="_blank" rel="noopener">واتساب</a>
       ${o.maps_link?`<a href="${esc(o.maps_link)}" target="_blank" rel="noopener">🧭 ملاحة</a>`:''}
-      <button type="button" data-detail="${o.id}">التفاصيل والإجراءات</button>
+      ${o.status==='ready'?`<button type="button" class="primary" data-pickup="${o.id}">استلمت — خروج للتوصيل</button>`:''}
+      ${o.status==='out_for_delivery'?`<button type="button" class="primary" data-detail="${o.id}">تم التسليم — رمز العميل</button>`
+        :`<button type="button" data-detail="${o.id}">التفاصيل والإجراءات</button>`}
     </div></article>`;
 }
 function render(){
   if(!state) return;
   $('loginBox').hidden=true;$('appBox').hidden=false;$('logoutBtn').hidden=false;
-  $('who').textContent=state.courier.name+' · '+(state.courier.branches.map(b=>b.name_ar).join('، ')||'الفرعان');
+  $('who').textContent=state.courier.name+' · '+(state.courier.branches.map(b=>b.name_ar).join('، ')||'فروعه');
   const shift=state.shift;
   $('shiftState').textContent=shift?'وردية بدأت '+new Date(shift.started_at).toLocaleTimeString('ar-SA',{hour:'2-digit',minute:'2-digit'}):'لا وردية';
   $('shiftState').className='badge '+(shift?'ok':'warn');
@@ -89,6 +91,11 @@ function render(){
   $('orders').innerHTML=state.orders.length?state.orders.map(orderCard).join('')
     :'<div class="card"><p>لا طلبات مسندة إليك الآن. عند إسناد طلب سيظهر هنا مع تنبيه.</p></div>';
   document.querySelectorAll('[data-detail]').forEach(b=>b.onclick=()=>openOrder(Number(b.dataset.detail)));
+  document.querySelectorAll('[data-pickup]').forEach(b=>b.onclick=async()=>{
+    b.disabled=true;
+    try{const r=await courierAction({kind:'pickup',order_id:Number(b.dataset.pickup)});
+      toast(r.queued?'حُفظ الاستلام للمزامنة':'استلمت الطلب — بالتوفيق');refresh({silent:true});}
+    catch(e){b.disabled=false;toast(e.message);}});
   const p=state.performance||{};
   $('perf').innerHTML=[
     ['مسلّم اليوم',p.delivered_today??0],['نشط الآن',p.active_deliveries??active.length],
@@ -222,7 +229,15 @@ async function drawMap(){
 }
 
 /* ---- location sharing: explicit consent, shift only ---- */
+let lastLocSent=0,lastLocPos=null;
 function sendLocation(pos){
+  /* GPS fires every second or two; sending+refreshing each time drains
+     battery and data. Send at most every 20s or after ~40m movement. */
+  const now=Date.now();
+  const moved=!lastLocPos||Math.abs(pos.coords.latitude-lastLocPos.lat)>0.00036
+    ||Math.abs(pos.coords.longitude-lastLocPos.lng)>0.00036;
+  if(now-lastLocSent<20000&&!moved) return;
+  lastLocSent=now; lastLocPos={lat:pos.coords.latitude,lng:pos.coords.longitude};
   courierAction({kind:'location',location:{sharing:true,
     lat:pos.coords.latitude,lng:pos.coords.longitude,accuracy:pos.coords.accuracy}},
     {queueIfOffline:false}).then(()=>refresh({silent:true})).catch(e=>toast(e.message));

@@ -1,8 +1,10 @@
 /* Courier app service worker: app shell offline, API never cached here
  * (last today payload + action queue live in localStorage in courier.js). */
-const C='adra-courier-v4';
-const ASSETS=['courier.html','courier.css','courier.js','courier-manifest.webmanifest',
-  '/api/brand/logo.jpg','/api/store/icon/192.png','vendor/leaflet/leaflet.css','vendor/leaflet/leaflet.js'];
+const C='adra-courier-v5';
+/* Leaflet (~160KB) loads lazily with the map tab and runtime-caches then;
+   first courier install stays light on mobile data. */
+const ASSETS=['courier.html','courier.css?v=courier2','courier.js?v=courier2','courier-manifest.webmanifest',
+  '/api/brand/logo.jpg','/api/store/icon/192.png'];
 self.addEventListener('install',e=>{ self.skipWaiting();
   e.waitUntil(caches.open(C).then(c=>c.addAll(ASSETS)).catch(()=>{})); });
 self.addEventListener('activate',e=>e.waitUntil(

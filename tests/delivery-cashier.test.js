@@ -137,7 +137,7 @@ test('delivery cashier HTTP: pos sale blocked 410, archive kept, push routes cou
 test('frontend assets: delivery cashier dropdown + courier push handlers',()=>{
   const pub=path.join(__dirname,'..','public');
   const app12=fs.readFileSync(path.join(pub,'app12.js'),'utf8');
-  assert.match(app12,/data-dc-courier/); assert.match(app12,/قبول الطلب/);
+  assert.match(app12,/data-dc-courier/); assert.match(app12,/قبول وإسناد/);
   assert.match(app12,/رفض بسبب/); assert.match(app12,/assignment-suggestion/);
   const sw=fs.readFileSync(path.join(pub,'courier-sw.js'),'utf8');
   assert.match(sw,/addEventListener\('push'/); assert.match(sw,/notificationclick/);

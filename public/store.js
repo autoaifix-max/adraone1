@@ -9,6 +9,8 @@
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const fmt=n=>{const v=Math.round(Number(n||0)*100)/100;return Number.isInteger(v)?String(v):v.toFixed(2);};
+/* جوال العميل قد يُكتب بأرقام عربية (٠٥…) — تطبيعها قبل التحقق والإرسال */
+const normDigits=s=>String(s??'').replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[۰-۹]/g,d=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d));
 let catalog={products:[],branches:[],whatsapp_number:''};
 const STORE_SLUG=(location.pathname.match(/^\/store\/([a-z0-9-]+)$/)||[])[1]||'';
 const cartKey='adra_store_cart'+(STORE_SLUG?'_'+STORE_SLUG:'');
@@ -39,7 +41,7 @@ function deliveryQuote(){
       eta=Math.round(dist*1.3/30*60*100)/100; nearByCoords=eta<=nearMin; }
     const choice=$('stZone').value;
     if(freeOver>0&&sub>=freeOver) return {fee:0,min:d.min_order??0,free_over:freeOver,
-      reason:`توصيل مجاني لأن طلبك ${fmt(sub)} ر.س (${freeOver} ر.س فأكثر داخل عنيزة)`};
+      reason:`توصيل مجاني لأن طلبك ${fmt(sub)} ر.س (${freeOver} ر.س فأكثر داخل ${branch?.city||'مدينة الفرع'})`};
     if(nearByCoords===true) return {fee:0,min:d.min_order??0,free_over:freeOver,
       reason:`توصيل مجاني لأن موقعك قريب من الفرع المنفذ تقديرياً (${dist} كم، نحو ${eta} دقيقة قيادة تقديرية ضمن ${nearMin} دقائق)`};
     if(nearByCoords===false) return {fee:fee0,min:d.min_order??0,free_over:freeOver,
@@ -159,23 +161,33 @@ function renderChips(){
   $('catChips').querySelectorAll('.cat-chip').forEach(b=>b.onclick=()=>{
     $('stCategory').value=b.dataset.cat; renderChips(); renderCatalog(); });
 }
-window.setQty=(id,value)=>{ const p=productById(id); let qty=Number(value||0);
+/* تحديث بطاقة الصنف وحده (كتالوج + بوكسات) بدل إعادة رسم ٢٠ بطاقة عند
+   كل نقرة: أسرع على الجوال ولا يقفز التمرير ولا يضيع تركيز حقل الكمية. */
+function refreshCard(id){ const p=productById(id); if(!p) return;
+  document.querySelectorAll(`.p-card[data-pid="${id}"]`).forEach(card=>{
+    card.classList.toggle('in-cart',!!cart.get(id));
+    const act=card.querySelector('.p-actions');
+    if(act) act.innerHTML=availInfo(p).out
+      ?'<button type="button" class="add-btn" disabled>غير متوفر</button>':stepperHtml(p);
+  }); }
+function refreshAllCards(){ for(const p of catalog.products) refreshCard(p.id); }
+window.setQty=(id,value)=>{ const p=productById(id); let qty=Number(normDigits(value)||0);
   if(qty>0&&qty<(p.min_qty||1)){ qty=p.min_qty||1; toast(`${p.name}: الحد الأدنى ${qty} ${p.unit}`); }
   if(qty>0) cart.set(id,qty); else cart.delete(id);
-  couponState=null; renderCart(); renderCatalog(); };
+  couponState=null; renderCart(); refreshCard(id); };
 window.stepQty=(id,dir)=>{ const p=productById(id); const min=p.min_qty||1;
   const cur=cart.get(id)||0; let qty=cur+dir*min;
   if(dir>0&&cur===0) qty=min;
   if(qty<min) qty=0;
   if(qty) cart.set(id,qty); else cart.delete(id);
-  couponState=null; renderCart(); renderCatalog(); };
+  couponState=null; renderCart(); refreshCard(id); };
 window.addQty=(id,n)=>{ const p=productById(id);
-  cart.set(id,(cart.get(id)||0)+n); couponState=null; renderCart(); renderCatalog();
+  cart.set(id,(cart.get(id)||0)+n); couponState=null; renderCart(); refreshCard(id);
   toast(`أُضيف ${n} ${p.unit} من ${p.name}`); };
-window.removeFromCart=id=>{ cart.delete(id); couponState=null; renderCart(); renderCatalog(); };
+window.removeFromCart=id=>{ cart.delete(id); couponState=null; renderCart(); refreshCard(id); };
 window.applySuggestion=()=>{ const s=freeDeliverySuggestion(); if(!s) return;
   cart.set(s.p.id,(cart.get(s.p.id)||0)+s.qty); couponState=null;
-  renderCart(); renderCatalog(); toast(`أُضيف ${s.p.name} ×${s.qty} — توصيلك الآن مجاني`); };
+  renderCart(); refreshCard(s.p.id); toast(`أُضيف ${s.p.name} ×${s.qty} — توصيلك الآن مجاني`); };
 function renderCart(){ saveStoreCart();
   const rows=[...cart.entries()].map(([id,qty])=>{ const p=productById(id); if(!p) return '';
     return `<div class="cart-line"><div><b>${esc(p.name)}</b>
@@ -271,8 +283,8 @@ function updateBranchContact(){
   if(call){ call.hidden=false; call.href='tel:+'+number; }
   const heroCall=$('heroCallBtn'); if(heroCall) heroCall.href='tel:+'+number;
 }
-async function loadSlots(){
-  try{ const d=await api('/api/store/slots'+(STORE_SLUG?'?restaurant='+STORE_SLUG:''));
+async function loadSlots(preloaded=null){
+  try{ const d=preloaded||await api('/api/store/slots'+(STORE_SLUG?'?restaurant='+STORE_SLUG:''));
     const branchId=Number($('stBranch').value);
     const b=d.branches.find(x=>x.branch_id===branchId)||d.branches[0];
     $('stSlot').innerHTML='<option value="">أقرب وقت ممكن</option>'+(b?b.slots.map(s=>
@@ -282,13 +294,23 @@ async function loadSlots(){
   }catch(e){ /* slots optional */ }
 }
 async function load(){
-  catalog=await api('/api/store/catalog'+(STORE_SLUG?'?restaurant='+STORE_SLUG:''));
+  /* الكتالوج والفتحات بالتوازي: رحلة شبكة واحدة بدل رحلتين متتابعتين */
+  const [cat,slotsData]=await Promise.all([
+    api('/api/store/catalog'+(STORE_SLUG?'?restaurant='+STORE_SLUG:'')),
+    api('/api/store/slots'+(STORE_SLUG?'?restaurant='+STORE_SLUG:'')).catch(()=>null)]);
+  catalog=cat;
   if(catalog.restaurant?.slug && catalog.restaurant.slug!=='durat-alenab'){ const bl=$('brandLogo'); if(bl) bl.hidden=true; }
   if(catalog.restaurant?.name){ document.title='متجر '+catalog.restaurant.name;
     $('storeTitle').textContent=catalog.restaurant.name; }
   $('storeNote').textContent='الأسعار المعروضة من قائمة المطعم المعتمدة؛ اضغط «إضافة للسلة» ثم عدّل الكمية.';
   $('stBranch').innerHTML=catalog.branches.map(b=>
     `<option value="${b.id}">${esc(b.name_ar)} — ${esc(b.city)} (${esc(b.open||'')}–${esc(b.close||'')})</option>`).join('');
+  /* فرع العميل العائد محفوظ: عميل الرياض لا يعيد الاختيار كل مرة */
+  const savedBranch=Number(persist.get('adra_store_branch'+(STORE_SLUG?'_'+STORE_SLUG:''),0));
+  if(savedBranch&&catalog.branches.some(b=>b.id===savedBranch)) $('stBranch').value=String(savedBranch);
+  const kicker=document.querySelector('.hero-kicker');
+  if(kicker) kicker.textContent=[...new Set(catalog.branches.map(b=>b.city))].join(' وال')
+    +' · '+catalog.branches.map(b=>b.name_ar).join(' · ');
   updateBranchContact();
   if(catalog.delivery?.near_free){
     const n=catalog.delivery.near_minutes??5;
@@ -305,9 +327,13 @@ async function load(){
     `(نقطة = 1 ر.س، حد الاستبدال ${catalog.loyalty.max_discount_pct}% من الأصناف، وتكسب نقطة لكل ${catalog.loyalty.points_per_10sar?Math.round(10/catalog.loyalty.points_per_10sar):10} ر.س)`;
   const pay=$('stPayment');
   if(catalog.payment_methods&&!catalog.payment_methods.electronic_enabled){
-    [...pay.options].forEach(o=>{ if(o.value!=='cash_on_delivery'){ o.disabled=true; o.textContent+=' — غير مفعّلة بعد'; } });
+    /* لا خيارات معطلة تربك العميل: الدفع عند التسليم فقط حتى التفعيل */
+    pay.closest('label').hidden=true;
+    const note=document.createElement('p'); note.className='hint';
+    note.textContent='💵 الدفع عند الاستلام/التسليم.';
+    pay.closest('label').after(note);
   }
-  renderHero(); renderChips(); renderCatalog(); renderCart(); loadSlots();
+  renderHero(); renderChips(); renderCatalog(); renderCart(); loadSlots(slotsData);
   const q=new URLSearchParams(location.search);
   if(q.get('code')){ $('trCode').value=q.get('code'); $('trToken').value=q.get('token')||'';
     track(); $('trackSection').scrollIntoView({behavior:'smooth'}); }
@@ -328,12 +354,13 @@ function setFulfil(v){
 }
 $('segDelivery').onclick=()=>setFulfil('delivery');
 $('segPickup').onclick=()=>setFulfil('pickup');
-$('stSearch').oninput=renderCatalog;
+let searchTimer=null;
+$('stSearch').oninput=()=>{ clearTimeout(searchTimer); searchTimer=setTimeout(renderCatalog,120); };
 $('stSort').onchange=renderCatalog;
 $('stOnlyAvail').onchange=renderCatalog;
 $('stZone').onchange=renderCart;
 $('stPoints').oninput=renderSummary;
-$('stBranch').onchange=()=>{ updateBranchContact(); loadSlots(); renderCatalog(); renderCart(); };
+$('stBranch').onchange=()=>{ persist.set('adra_store_branch'+(STORE_SLUG?'_'+STORE_SLUG:''),Number($('stBranch').value)); updateBranchContact(); loadSlots(); renderCatalog(); renderCart(); };
 $('stickyGo').onclick=()=>$('checkoutSection').scrollIntoView({behavior:'smooth'});
 $('stLocBtn').onclick=()=>{
   if(!navigator.geolocation) return alert('المتصفح لا يدعم تحديد الموقع؛ اكتب الحي والعنوان يدوياً.');
@@ -359,11 +386,17 @@ $('couponBtn').onclick=async()=>{ try{
   renderCart();
 }catch(e){ couponState=null; $('couponOut').textContent='⚠ '+e.message; renderCart(); } };
 $('stOrder').onclick=async()=>{
-  if(!cart.size) return alert('السلة فارغة — أضف منتجات أولاً');
-  if(!$('stName').value.trim()){ alert('اكتب اسمك'); $('stName').focus(); return; }
-  if($('stPhone').value.replace(/\D/g,'').length<9){ alert('اكتب رقم جوال صحيحاً'); $('stPhone').focus(); return; }
-  if($('stFulfil').value==='delivery'&&!$('stAddr').value.trim()){
-    alert('اكتب عنوان التوصيل'); $('stAddr').focus(); return; }
+  const fieldErr=(id,msg)=>{ const el=$(id);
+    $('stOut').innerHTML='<p class="error" role="alert">⚠ '+esc(msg)+'</p>';
+    el.scrollIntoView({behavior:'smooth',block:'center'});
+    setTimeout(()=>el.focus({preventScroll:true}),350); };
+  if(!cart.size){ $('catalogSection').scrollIntoView({behavior:'smooth'});
+    return toast('السلة فارغة — أضف منتجات أولاً'); }
+  if(!$('stName').value.trim()) return fieldErr('stName','اكتب اسمك لإتمام الطلب');
+  $('stPhone').value=normDigits($('stPhone').value).replace(/[^\d+]/g,'');
+  if($('stPhone').value.replace(/\D/g,'').length<9) return fieldErr('stPhone','اكتب رقم جوال صحيحاً (مثال 05xxxxxxxx)');
+  if($('stFulfil').value==='delivery'&&!$('stAddr').value.trim())
+    return fieldErr('stAddr','اكتب عنوان التوصيل: الحي والشارع وأقرب معلم');
   const btn=$('stOrder'); btn.disabled=true; btn.textContent='جارٍ إرسال الطلب…';
   try{
     const r=await post('/api/store/orders',{restaurant_slug:STORE_SLUG,branch_id:Number($('stBranch').value),customer_name:$('stName').value,
@@ -385,7 +418,7 @@ $('stOrder').onclick=async()=>{
         if(pay.checkout_url)paymentNote+=` <a href="${esc(pay.checkout_url)}">إكمال الدفع</a>`;
       }catch(e){paymentNote=' تعذر بدء الدفع الإلكتروني: '+e.message+' — يبقى الدفع عند التسليم.';}
     }
-    cart.clear(); persist.clear(cartKey); couponState=null; renderCart(); renderCatalog();
+    cart.clear(); persist.clear(cartKey); couponState=null; renderCart(); refreshAllCards();
     $('stOut').innerHTML=`✅ تم استلام طلبك <b>${esc(r.code)}</b> في ${esc(r.branch)}${r.scheduled_slot?' لفتحة '+esc(r.scheduled_slot.replace('T',' ')):''}.<br>
       الإجمالي <b>${fmt(r.total_sar)} ر.س</b>${r.discount_sar?' (خصم '+fmt(r.discount_sar)+')':''}${r.fulfillment==='delivery'?(r.delivery_fee?' شامل توصيل '+fmt(r.delivery_fee)+' ر.س':' والتوصيل مجاني'):''}${r.delivery_fee_reason?' — '+esc(r.delivery_fee_reason):''}.<br>
       رمز تأكيد التسليم: <span class="delivery-code">${esc(r.delivery_code)}</span> أعطه المندوب عند الاستلام.<br>
@@ -424,7 +457,7 @@ $('pfBtn').onclick=async()=>{ try{
   }catch(e){ alert(e.message); } };
   const rc=$('reorderCartBtn'); if(rc) rc.onclick=()=>{
     for(const i of p.last_order.items) if(productById(i.product_id)) cart.set(i.product_id,i.qty);
-    couponState=null; renderCart(); renderCatalog();
+    couponState=null; renderCart(); refreshAllCards();
     $('checkoutSection').scrollIntoView({behavior:'smooth'}); toast('وُضع طلبك السابق في السلة'); };
 }catch(e){ $('pfOut').textContent=e.message; } };
 document.querySelectorAll('.stars button').forEach(b=>b.onclick=()=>{
@@ -488,6 +521,7 @@ async function track(silent=false){
 $('trBtn').onclick=()=>track();
 const CUSTOMER_FIELDS=['stName','stPhone','stAddr','stNeighborhood','stNote'];
 (function restoreCustomer(){ const saved=persist.get('adra_store_customer',{});
+  if(saved.stPhone&&$('pfPhone')) $('pfPhone').value=saved.stPhone;
   for(const id of CUSTOMER_FIELDS){ const el=$(id); if(el&&saved[id]) el.value=saved[id]; }
   const save=()=>persist.set('adra_store_customer',
     Object.fromEntries(CUSTOMER_FIELDS.map(id=>[id,$(id)?.value||''])));

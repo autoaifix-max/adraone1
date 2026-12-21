@@ -340,27 +340,39 @@ async function orgBySlug(db,slug){
 async function branchAvailability(db,oid,branchId,date=mv.today()) {
   const day=await db.prepare('SELECT * FROM branch_days WHERE branch_id=? AND date=?').get(branchId,date);
   if (!day || day.status==='not_started') return { known:false,status:day?.status||'not_started',by_product:{} };
-  const lines=await db.prepare(`SELECT l.*,p.name FROM day_lines l JOIN products p ON p.id=l.product_id
-    WHERE l.day_id=?`).all(day.id);
+  /* Grouped queries (5 total) instead of 4 per product: with 20 products
+     and 3 branches the old loop meant ~240 DB round-trips per catalog
+     load once the day had started — the catalog got slower exactly when
+     real selling began. */
+  const [lines,tinRows,toutRows,reservedRows,posRows]=await Promise.all([
+    db.prepare(`SELECT l.*,p.name FROM day_lines l JOIN products p ON p.id=l.product_id
+      WHERE l.day_id=?`).all(day.id),
+    db.prepare(`SELECT product_id,COALESCE(SUM(qty_received),0) s FROM transfers
+      WHERE to_branch_id=? AND received_date=? AND status='confirmed' GROUP BY product_id`).all(branchId,date),
+    db.prepare(`SELECT product_id,COALESCE(SUM(qty_sent),0) s FROM transfers
+      WHERE from_branch_id=? AND sent_date=? AND status IN ('pending','confirmed') GROUP BY product_id`).all(branchId,date),
+    db.prepare(`SELECT oi.product_id,oi.qty,o.scheduled_slot,o.created_at,o.status,o.delivered_at
+      FROM order_items oi JOIN orders o ON o.id=oi.order_id
+      WHERE o.branch_id=? AND o.status IN ('new','confirmed','preparing','ready','out_for_delivery','delivered')`)
+      .all(branchId),
+    db.prepare(`SELECT pi.product_id,COALESCE(SUM(pi.qty),0) s FROM pos_sale_items pi
+      JOIN pos_sales ps ON ps.id=pi.sale_id WHERE ps.branch_id=? AND ps.sale_date=? GROUP BY pi.product_id`)
+      .all(branchId,date)]);
+  const sumBy=rows=>Object.fromEntries(rows.map(r=>[r.product_id,Number(r.s)]));
+  const tinBy=sumBy(tinRows),toutBy=sumBy(toutRows),posBy=sumBy(posRows);
+  const reservedBy={};
+  for (const r of reservedRows) {
+    const counts=r.status==='delivered'
+      ? mv.riyadhDate(r.delivered_at)===date
+      : (r.scheduled_slot?r.scheduled_slot.slice(0,10)===date:mv.riyadhDate(r.created_at)===date);
+    if (counts) reservedBy[r.product_id]=(reservedBy[r.product_id]||0)+r.qty;
+  }
   const by={};
   for (const l of lines) {
-    const tin=Number((await db.prepare(`SELECT COALESCE(SUM(qty_received),0) s FROM transfers
-      WHERE to_branch_id=? AND received_date=? AND product_id=? AND status='confirmed'`).get(branchId,date,l.product_id)).s);
-    const tout=Number((await db.prepare(`SELECT COALESCE(SUM(qty_sent),0) s FROM transfers
-      WHERE from_branch_id=? AND sent_date=? AND product_id=? AND status IN ('pending','confirmed')`).get(branchId,date,l.product_id)).s);
+    const tin=tinBy[l.product_id]||0, tout=toutBy[l.product_id]||0;
     const waste=['waste_damaged','waste_broken','waste_burnt','waste_unfit','waste_internal','waste_adjustment']
       .reduce((a,f)=>a+(l[f]||0),0);
-    const reservedRows=await db.prepare(`SELECT oi.qty,o.scheduled_slot,o.created_at,o.status,o.delivered_at
-      FROM order_items oi JOIN orders o ON o.id=oi.order_id
-      WHERE o.branch_id=? AND oi.product_id=? AND o.status IN ('new','confirmed','preparing','ready','out_for_delivery','delivered')`)
-      .all(branchId,l.product_id);
-    const reserved=reservedRows.filter(r=>r.status==='delivered'
-      ? mv.riyadhDate(r.delivered_at)===date
-      : (r.scheduled_slot?r.scheduled_slot.slice(0,10)===date:mv.riyadhDate(r.created_at)===date))
-      .reduce((a,r)=>a+r.qty,0);
-    const pos=Number((await db.prepare(`SELECT COALESCE(SUM(pi.qty),0) s FROM pos_sale_items pi
-      JOIN pos_sales ps ON ps.id=pi.sale_id WHERE ps.branch_id=? AND pi.product_id=? AND ps.sale_date=?`)
-      .get(branchId,l.product_id,date)).s);
+    const reserved=reservedBy[l.product_id]||0, pos=posBy[l.product_id]||0;
     const available=(l.carryover||0)+(l.received||0)+tin;
     by[l.product_id]={ product_id:l.product_id,product:l.name,available,
       reserved_orders:reserved,pos_qty:pos,waste,transfer_out:tout,
@@ -424,7 +436,7 @@ async function storeCatalog(db,slug=null) {
   for (const p of products) p.availability=Object.fromEntries(branches.map(b=>{
     const a=availability[b.id]; const line=a.by_product[p.id];
     return [b.id,a.known?{known:true,remaining_est:line?.remaining_est??0}
-      :{known:false,remaining_est:null,note:'المتاح يُؤكد عند تأكيد الطلب'}];}));
+      :{known:false,remaining_est:null}];}));
   return { branches:branches.map(b=>({...b,...branchHours(settings,b.id),
       day_status:availability[b.id].status,availability_known:availability[b.id].known})),
     products,categories:[...new Set(products.map(p=>p.category))],
@@ -453,7 +465,7 @@ async function createOrder(db,{branch_id,customer_name,customer_phone,customer_a
   const branch=branchRow&&branchRow.org_id===oid?branchRow:null;
   if(!branch) throw err('فرع غير معروف');
   if(!String(customer_name||'').trim()) throw err('اسم العميل مطلوب');
-  const phone=String(customer_phone||'').replace(/[^\d+]/g,'');
+  const phone=growth.arabicDigits?growth.arabicDigits(customer_phone).replace(/[^\d+]/g,''):String(customer_phone||'').replace(/[^\d+]/g,'');
   if(phone.replace(/\D/g,'').length<9) throw err('رقم جوال العميل مطلوب بصيغة صحيحة');
   if(!Array.isArray(items)||!items.length) throw err('الطلب بلا أصناف');
   const lines=[]; let subtotal=0, complete=true;

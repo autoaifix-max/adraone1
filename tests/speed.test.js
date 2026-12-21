@@ -72,7 +72,13 @@ test('speed UI: lazy leaflet, day bottom-nav, sticky POS, quick qty, toasts, per
   assert.ok(app7.includes('المقترح مختار مسبقاً'),'suggested courier preselected');
   assert.ok(app7.includes('savedAssign'),'poll preserves courier selection');
   const sw=pub('sw.js');
-  for(const a of ['ui.js','app6.js','app7.js','vendor/leaflet/leaflet.js'])
-    assert.ok(sw.includes(a),'PWA cache includes '+a);
+  /* Lean precache (2026-12-21): store customers must not download admin
+     scripts + Leaflet; those runtime-cache when actually opened. */
+  for(const a of ['ui.js','store.js?v=store6','store.html'])
+    assert.ok(sw.includes(a),'PWA precache includes '+a);
+  assert.ok(!sw.slice(0,sw.indexOf('];')).includes('app6.js'),
+    'admin scripts are not precached for store customers');
+  assert.ok(sw.includes('caches.open(C).then(c => c.put(e.request, cp))'),
+    'runtime caching still covers admin/leaflet after first open');
   assert.ok(sw.includes('caches.delete'),'old PWA caches cleaned');
 });
