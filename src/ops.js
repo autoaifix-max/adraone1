@@ -282,7 +282,7 @@ async function forecastV2(db,user,branchId) {
     const forecast = aSame!==null&&a7!==null ? aSame*0.6+a7*0.4 : (aSame??a7);
     const decision = await db.prepare('SELECT * FROM forecast_decisions WHERE branch_id=? AND product_id=? AND target_date=?')
       .get(branchId,p.id,target);
-    rows.push({ product_id:p.id,product:p.name,unit:p.unit,target_date:target,
+    rows.push({ product_id:p.id,product:p.name,unit:p.unit,category:p.category,source_type:require('./product-source').productSource(p).source_type,lab_allowed:require('./product-source').isLabProduct(p),target_date:target,
       same_weekday_avg:aSame===null?null:+aSame.toFixed(1),same_weekday_days:sameDow.length,
       avg_7d:a7===null?null:+a7.toFixed(1),days_7:last7.length,actual_remaining:remaining,
       forecast_sold:forecast===null?null:+forecast.toFixed(1),
