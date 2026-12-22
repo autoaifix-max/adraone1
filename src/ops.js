@@ -14,6 +14,7 @@ const delivery = require('./delivery');
 const push = require('./push');
 const marketing = require('./marketing');
 const storePlus = require('./store-plus');
+const fieldBest = require('./field-best');
 
 const err = (m, code='VALIDATION') => { const e=new Error(m); e.code=code; return e; };
 const num = (v,name) => { const n=Number(v??0); if(!Number.isFinite(n)||n<0) throw err(`قيمة غير صالحة: ${name}`); return n; };
@@ -491,7 +492,9 @@ async function storeCatalog(db,slug=null) {
       // Featured = family/gathering boxes the owner already priced; the
       // store highlights them, it never invents an offer or a discount.
       featured:/بوكس/.test(p.category||'')&&p.reference_price!==null&&p.reference_price>=50,
-      best_seller_rank:best[p.id]?.rank||null,best_seller_qty_28d:best[p.id]?.qty_28d||0,
+      best_seller_rank:(best[p.id]?.orders_28d||0)>=(Number(settings.field_best_min_orders)||5)?best[p.id].rank:null,
+      best_seller_min_orders:Number(settings.field_best_min_orders)||5,
+      best_seller_qty_28d:best[p.id]?.qty_28d||0,
       best_seller_orders_28d:best[p.id]?.orders_28d||0,
       min_qty:p.min_qty??(/حد أدنى 5/.test(p.notes||'')?5:1)}));
   const openBranches=branches.filter(b=>!branchHours(settings,b.id).coming_soon);
@@ -503,8 +506,14 @@ async function storeCatalog(db,slug=null) {
     const a=availability[b.id]; const line=a.by_product[p.id];
     return [b.id,a.known?{known:true,remaining_est:line?.remaining_est??0}
       :{known:false,remaining_est:null}];}));
-  return { branches:openBranches.map(b=>({...b,...branchHours(settings,b.id),
-      day_status:availability[b.id].status,availability_known:availability[b.id].known})),
+  const gates={}; await Promise.all(openBranches.map(async b=>{
+    gates[b.id]=await fieldBest.branchGate(db,oid,b.id).catch(()=>null);}));
+  return { branches:openBranches.map(b=>{const h=branchHours(settings,b.id);
+      const label=String(b.name_ar||'').replace(new RegExp(`^${b.city}\\s*[—-]\\s*`),'');
+      return {...b,...h,display_name:`${b.city} — ${label}`,branch_label:label,
+      coords_missing:h.lat===null,coords_note:h.lat===null?'إحداثيات الفرع غير مدخلة — تُدخل من الإدارة ولا تُخترع':null,
+      gate:gates[b.id],order_allowed:gates[b.id]?gates[b.id].allowed:true,
+      day_status:availability[b.id].status,availability_known:availability[b.id].known};}),
     products,categories:[...new Set(products.map(p=>p.category))],
     whatsapp_number:settings.whatsapp_number||'',
     customer_location_tracking_enabled:settings.customer_location_tracking_enabled==='1',
@@ -529,7 +538,7 @@ async function storeCatalog(db,slug=null) {
     note:'الأسعار المعروضة من قائمة المطعم المعتمدة؛ الأصناف بلا سعر يُؤكد سعرها عند تأكيد الطلب.' };
 }
 async function createOrder(db,{branch_id,customer_name,customer_phone,customer_address=null,note=null,items=[],channel='store',created_by=null,org_id=null,
-    fulfillment=null,delivery_zone=null,delivery_near=null,scheduled_slot=null,coupon_code=null,loyalty_redeem_points=0,address_label=null,customer_neighborhood=null,customer_lat=null,customer_lng=null,at=null}={}) {
+    fulfillment=null,delivery_zone=null,delivery_near=null,scheduled_slot=null,coupon_code=null,loyalty_redeem_points=0,address_label=null,customer_neighborhood=null,customer_lat=null,customer_lng=null,at=null,source_ref=null,owner_override=false}={}) {
   const branchRow=await db.prepare('SELECT * FROM branches WHERE id=?').get(branch_id);
   const oid=org_id||branchRow?.org_id||await orgId(db); if(!oid) throw err('المتجر غير مهيأ بعد','NOT_FOUND');
   const branch=branchRow&&branchRow.org_id===oid?branchRow:null;
@@ -561,6 +570,9 @@ async function createOrder(db,{branch_id,customer_name,customer_phone,customer_a
   const settings=await getSettings(db,oid);
   if (branchHours(settings,branch_id).coming_soon)
     throw err(`فرع ${branch.city} قريباً وغير مفتوح للطلب بعد؛ اختر مدينة أخرى`);
+  { const gate=await fieldBest.branchGate(db,oid,branch_id,
+      {fulfillment:fulfillment==='pickup'?'pickup':'delivery'}).catch(()=>null);
+    if(gate&&gate.blocked&&!owner_override) throw err(gate.customer_reason); }
   // No address + no explicit fulfillment = pickup (legacy/admin orders unchanged).
   const fulfil = fulfillment==='delivery' ? 'delivery'
     : fulfillment==='pickup' ? 'pickup' : (customer_address ? 'delivery' : 'pickup');
@@ -617,6 +629,7 @@ async function createOrder(db,{branch_id,customer_name,customer_phone,customer_a
       quote.near===null||quote.near===undefined?null:(quote.near?1:0),
       quote.distance_km??null,quote.eta_minutes??null,quote.proximity_source||null,
       quote.needs_supervisor_confirmation?1:0)).lastInsertRowid);
+  if(source_ref) await fieldBest.recordSource(db,oid,id,branch_id,source_ref).catch(()=>{});
   for (const {p,qty} of lines)
     await db.prepare('INSERT INTO order_items(order_id,product_id,product_name,unit,qty,unit_price) VALUES(?,?,?,?,?,?)')
       .run(id,p.id,p.name,p.unit,qty,p.reference_price);
@@ -713,6 +726,11 @@ async function transitionOrder(db,user,id,{status,courier_id=null,delivery_code=
   if (status==='delivered' && o.courier_id && user.role==='courier'
       && String(delivery_code||'')!==o.delivery_code && !proof_photo)
     throw err('أكّد التسليم برمز العميل أو صورة تسليم');
+  if (status==='delivered' && !proof_photo) {
+    const cfg=await fieldBest.getConfig(db,user.org_id).catch(()=>null);
+    if(cfg&&fieldBest.proofRequired(cfg,o)&&!note)
+      throw err(`إثبات تسليم بصورة إلزامي للطلبات من ${cfg.proof_photo_threshold_sar} ر.س فأكثر (حد ضبطه المالك)؛ أرفق صورة أو سجل تجاوزاً موثقاً في الملاحظة`);
+  }
   // Conditional update on the status we read: two concurrent transitions
   // (double accept/deliver) — only the first wins, the second is a
   // duplicate with no second event, loyalty points or refund.

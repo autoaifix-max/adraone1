@@ -57,7 +57,8 @@ test('best sellers from real orders + clearer tracking fields', async () => {
     items: [{ product_id: prod.id, qty: Math.max(5, prod.min_qty || 1) }] });
   const catalog = await ops.storeCatalog(db);
   const p = catalog.products.find(x => x.id === prod.id);
-  assert.equal(p.best_seller_rank, 1);
+  assert.equal(p.best_seller_rank, null, 'below trust threshold 5 orders');
+  assert.equal(p.best_seller_orders_28d, 1);
   assert.ok(p.best_seller_qty_28d >= 5);
   const track = await ops.trackOrder(db, order.code, order.tracking_token);
   assert.ok(Array.isArray(track.tracking_steps) && track.tracking_steps.length === 6);

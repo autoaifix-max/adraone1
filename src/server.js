@@ -36,6 +36,7 @@ const x20System = require('./x20-system');
 const x20Store = require('./x20-store');
 const x20Courier = require('./x20-courier');
 const x20Lab = require('./x20-lab');
+const fieldBest = require('./field-best');
 const { toCsv, toXlsx, toCsvRows, toXlsxRows } = require('./exporter');
 const { backupDb, verifyBackup, POSTGRES_BACKUP_MSG } = require('./backup');
 const { createLoginLimiter } = require('./ratelimit');
@@ -437,7 +438,7 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
       if (url.pathname.startsWith('/api/')) {
         const user = await authed(req); if (!user) return send(res, 401, { error: 'يلزم تسجيل الدخول' }, undefined, {}, env);
         // Courier isolation: own assigned orders only.
-        if (user.role === 'courier' && !['/api/me','/api/logout','/api/orders','/api/scan','/api/courier/board','/api/smart/route','/api/notifications','/api/courier/status','/api/courier/location','/api/couriers/performance','/api/courier-app/today','/api/courier-app/shift/start','/api/courier-app/shift/end','/api/courier-app/action','/api/courier-app/push/config','/api/courier-app/push/subscribe','/api/courier-app/push/unsubscribe','/api/courier-app/push/test','/api/courier/batch','/api/courier/cash-settlement','/api/courier/eta','/api/courier/incentives','/api/courier/safety'].includes(url.pathname)
+        if (user.role === 'courier' && !['/api/me','/api/logout','/api/orders','/api/scan','/api/courier/board','/api/smart/route','/api/notifications','/api/courier/status','/api/courier/location','/api/couriers/performance','/api/courier-app/today','/api/courier-app/shift/start','/api/courier-app/shift/end','/api/courier-app/action','/api/courier-app/push/config','/api/courier-app/push/subscribe','/api/courier-app/push/unsubscribe','/api/courier-app/push/test','/api/courier/batch','/api/courier/cash-settlement','/api/courier/eta','/api/courier/incentives','/api/courier/safety','/api/field/route','/api/field/config'].includes(url.pathname)
             && !/^\/api\/orders\/\d+\/(transition|fail-delivery|print)$/.test(url.pathname)
             && !/^\/api\/notifications\/\d+\/ack$/.test(url.pathname))
           return send(res, 403, { error: 'حساب المندوب يصل إلى طلباته المسندة فقط' }, undefined, {}, env);
@@ -458,13 +459,13 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
         if (user.role === 'order_receiver' && url.pathname === '/api/settings' && req.method !== 'GET')
           return send(res, 403, { error: 'الإعدادات للإدارة العليا' }, undefined, {}, env);
         if (user.role === 'lab_manager'
-            && !['/api/me','/api/logout','/api/change-password','/api/products','/api/notifications','/api/lab/board','/api/lab/production','/api/lab/dispatch','/api/lab/labs','/api/factory-orders','/api/purchases/board','/api/purchases','/api/suppliers','/api/home','/api/lab/plan','/api/lab/batches','/api/lab/yield','/api/lab/qc','/api/lab/raw-draft','/api/lab/production-log'].includes(url.pathname)
+            && !['/api/me','/api/logout','/api/change-password','/api/products','/api/notifications','/api/lab/board','/api/lab/production','/api/lab/dispatch','/api/lab/labs','/api/factory-orders','/api/purchases/board','/api/purchases','/api/suppliers','/api/home','/api/lab/plan','/api/lab/batches','/api/lab/yield','/api/lab/qc','/api/lab/raw-draft','/api/lab/production-log','/api/field/lab','/api/field/config'].includes(url.pathname)
             && !/^\/api\/factory-orders\/\d+\/transition$/.test(url.pathname)
             && !/^\/api\/purchases\/\d+\/(ordered|receive|cancel)$/.test(url.pathname)
             && !/^\/api\/notifications\/\d+\/ack$/.test(url.pathname))
           return send(res, 403, { error: 'حساب المعمل يصل إلى معمله ومشترياته فقط' }, undefined, {}, env);
         if (user.role === 'purchasing_manager'
-            && !['/api/me','/api/logout','/api/change-password','/api/products','/api/notifications','/api/purchases/board','/api/purchases','/api/suppliers','/api/purchases/material-stock/adjust','/api/modern/inventory','/api/home'].includes(url.pathname)
+            && !['/api/me','/api/logout','/api/change-password','/api/products','/api/notifications','/api/purchases/board','/api/purchases','/api/suppliers','/api/purchases/material-stock/adjust','/api/modern/inventory','/api/home','/api/field/invoices','/api/field/config'].includes(url.pathname)
             && !/^\/api\/purchases\/\d+\/(ordered|receive|cancel)$/.test(url.pathname)
             && !/^\/api\/supplier-invoices\/\d+\/file$/.test(url.pathname)
             && !/^\/api\/notifications\/\d+\/ack$/.test(url.pathname))
@@ -1365,6 +1366,52 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
             return send(res,200,await x20Lab.rawMaterialDraft(db,user.org_id,b.date||date,b),undefined,{},env);
           }
         }
+
+        /* ---- Field-best eight (2026-12-22) ---- */
+        if (url.pathname.startsWith('/api/field/')) {
+          const seg=url.pathname.split('/')[3];
+          if (seg==='config' && req.method==='GET')
+            return send(res,200,await fieldBest.getConfig(db,user.org_id),undefined,{},env);
+          if (seg==='config' && req.method==='POST')
+            return send(res,200,await fieldBest.setConfig(db,user,await json(req)),undefined,{},env);
+          if (seg==='gate' && req.method==='GET')
+            return send(res,200,await fieldBest.branchGate(db,user.org_id,Number(q.branch_id||0),
+              {fulfillment:q.fulfillment||'delivery',date:q.date||date}),undefined,{},env);
+          if (seg==='invoices' && req.method==='GET')
+            return send(res,200,await fieldBest.listInvoices(db,user.org_id),undefined,{},env);
+          if (seg==='invoices' && req.method==='POST')
+            return send(res,201,await fieldBest.createInvoiceDraft(db,user,await json(req)),undefined,{},env);
+          const invM=url.pathname.match(/^\/api\/field\/invoices\/(\d+)\/approve$/);
+          if (invM && req.method==='POST')
+            return send(res,200,await fieldBest.approveInvoice(db,user,Number(invM[1]),await json(req)),undefined,{},env);
+          if (seg==='labor' && req.method==='GET')
+            return send(res,200,await fieldBest.laborPlan(db,user.org_id,{branch_id:q.branch_id?Number(q.branch_id):null}),undefined,{},env);
+          if (seg==='labor' && req.method==='POST')
+            return send(res,201,await fieldBest.createLaborDraft(db,user,await json(req)),undefined,{},env);
+          if (seg==='route' && req.method==='GET')
+            return send(res,200,await fieldBest.promiseRoute(db,user,{courier_id:q.courier_id?Number(q.courier_id):null}),undefined,{},env);
+          if (seg==='lab' && req.method==='GET')
+            return send(res,200,await fieldBest.labFefo(db,user.org_id),undefined,{},env);
+          const recM=url.pathname.match(/^\/api\/field\/lab\/(\d+)\/recall$/);
+          if (recM && req.method==='POST')
+            return send(res,200,await fieldBest.recallBatch(db,user,Number(recM[1]),await json(req)),undefined,{},env);
+          const trM=url.pathname.match(/^\/api\/field\/lab\/trace\/(.+)$/);
+          if (trM && req.method==='GET')
+            return send(res,200,await fieldBest.batchTrace(db,user.org_id,decodeURIComponent(trM[1])),undefined,{},env);
+          if (seg==='health' && req.method==='GET') {
+            if(user.role!=='owner') return send(res,403,{error:'صحة النظام للمالك فقط'},undefined,{},env);
+            return send(res,200,await fieldBest.health(db,user.org_id),undefined,{},env); }
+          if (seg==='health' && req.method==='POST') {
+            const b=await json(req);
+            await fieldBest.recordHealth(db,user.org_id,b.kind||'client_error',b.detail,b.ms??null);
+            return send(res,201,{ok:true},undefined,{},env); }
+          if (seg==='backup' && req.method==='POST') {
+            if(user.role!=='owner') return send(res,403,{error:'النسخ للمالك فقط'},undefined,{},env);
+            return send(res,200,await fieldBest.logicalBackup(db,user),undefined,{},env); }
+          if (seg==='qr' && req.method==='GET')
+            return send(res,200,await fieldBest.branchQr(db,user.org_id),undefined,{},env);
+          return send(res,404,{error:'مسار أفضل المجال غير موجود'},undefined,{},env);
+        }
         return send(res, 404, { error: 'غير موجود' }, undefined, {}, env);
       }
       // Static files (local dev; on Vercel public/ is served by the platform).
@@ -1378,7 +1425,7 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
       const code = e.code === 'FORBIDDEN' ? 403 : e.code === 'NOT_FOUND' ? 404
         : e.code === 'VALIDATION' || e.code === 'CLOSED' ? 422
         : e.code === 'TOO_LARGE' ? 413 : ['BACKUP_POSTGRES','PAYMENT_NOT_CONFIGURED','PHONE_NOT_CONFIGURED','INTEGRATION_NOT_CONFIGURED'].includes(e.code) ? 501 : ['PAYMENT_PROVIDER','AI_PROVIDER','STT_PROVIDER'].includes(e.code) ? 502 : 500;
-      if (code === 500) console.error('ADRA handler error:', e);
+      if (code === 500) { console.error('ADRA handler error:', e); fieldBest.recordHealth(db,null,'api_500',e.message).catch(()=>{}); }
       if (!res.headersSent) return send(res, code, { error: e.message }, undefined, {}, env);
       res.end();
     }

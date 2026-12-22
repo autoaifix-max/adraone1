@@ -55,13 +55,14 @@ test('2 slots: config, capacity, branch suggestion by load',async()=>{
   const settings=await ops.getSettings(db,owner.org_id);
   const slots=await growth.listSlots(db,owner.org_id,settings,mv.today());
   assert.deepEqual(slots.branches[0].slots.map(s=>s.time),['12:00','13:00','14:00']);
-  const slot=`${mv.today()}T13:00`;
+  const tomorrow=new Date(Date.now()+864e5).toLocaleDateString('en-CA',{timeZone:'Asia/Riyadh'});
+  const slot=`${tomorrow}T13:00`; const fixedNow=new Date(`${tomorrow}T09:00:00+03:00`).toISOString();
   await ops.createOrder(db,{branch_id:branches[0].id,customer_name:'عميل',customer_phone:'0500000002',
-    scheduled_slot:slot,items:[{product_id:byName('كبة').id,qty:5}]});
+    scheduled_slot:slot,at:fixedNow,items:[{product_id:byName('كبة').id,qty:5}]});
   await assert.rejects(()=>ops.createOrder(db,{branch_id:branches[0].id,customer_name:'عميل',customer_phone:'0500000002',
-    scheduled_slot:slot,items:[{product_id:byName('كبة').id,qty:5}]}),/ممتلئة/);
+    scheduled_slot:slot,at:fixedNow,items:[{product_id:byName('كبة').id,qty:5}]}),/ممتلئة/);
   await assert.rejects(()=>ops.createOrder(db,{branch_id:branches[1].id,customer_name:'عميل',customer_phone:'0500000002',
-    scheduled_slot:`${mv.today()}T09:00`,items:[{product_id:byName('كبة').id,qty:5}]}),/فتحة الاستلام غير صالحة/);
+    scheduled_slot:`${tomorrow}T09:00`,at:fixedNow,items:[{product_id:byName('كبة').id,qty:5}]}),/فتحة الاستلام غير صالحة/);
   const sug=await growth.suggestBranch(db,owner.org_id,settings,slot);
   assert.equal(sug.suggested_branch_id,branches[1].id,'emptier branch suggested');
   await db.close();
