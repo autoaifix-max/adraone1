@@ -312,3 +312,17 @@ test('platform/modern HTTP: landing/customer/plans/openapi public, owner routes 
   assert.match(vercel,/\/landing/);assert.match(vercel,/\/customer/);
   await db.close();
 });
+
+test('whatsapp voice note: prepared path, honest inactive STT, nothing sent',async()=>{
+  const {db}=await fixture();
+  const r=await modern.whatsappWebhook(db,{entry:[{changes:[{value:{messages:[
+    {from:'0500000099',type:'audio',audio:{id:'media1'},id:'wamid.voice1'}]}}]}]},{env:{}});
+  assert.equal(r.stored,1);assert.equal(r.turns.length,1);
+  assert.match(r.turns[0].reply,/تفريغها غير مفعّل/);
+  assert.equal(r.turns[0].delivery.sent,false);
+  assert.equal(r.turns[0].order,null);
+  const t=await modern.telnyxWhatsappWebhook(db,{data:{event_type:'message.received',
+    payload:{id:'tel-voice1',from:{phone_number:'+966500000098'},body:{type:'audio',audio:{}}}}},{env:{}});
+  assert.match(t.turns[0].reply,/تفريغها غير مفعّل/);
+  assert.equal(t.turns[0].delivery.sent,false);
+});

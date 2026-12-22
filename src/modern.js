@@ -95,15 +95,19 @@ async function transcribeAudio(audioBase64,mime,env,fetchImpl){
   return clean(data.text,2000);
 }
 async function conversationTurn(db,{restaurant_slug=null,channel='whatsapp',phone,name=null,text='',
-    transcript=null,audio_base64=null,audio_mime=null,branch_id=null,simulate=true,at=null,provider_id=null}={},
+    transcript=null,audio_base64=null,audio_mime=null,audio_pending=false,branch_id=null,simulate=true,at=null,provider_id=null}={},
     {env=process.env,fetchImpl=globalThis.fetch}={}){
   const org=await conversationOrg(db,restaurant_slug);
   const settings=await ops.getSettings(db,org.id);
   const ph=phoneNorm(phone);if(ph.length<9)throw err('رقم جوال العميل مطلوب');
   let input=clean(transcript||text,2000),voiceNote=null;
-  if(!input&&audio_base64){
-    input=await transcribeAudio(audio_base64,audio_mime,env,fetchImpl);
-    if(!input)voiceNote='الصوت وصل لكن تفريغه غير مفعّل: يلزم مزود STT في الخادم أو نص مفرّغ من المتصفح.';
+  if(!input&&(audio_base64||audio_pending)){
+    // WhatsApp voice note path (prepared 2026-12-22): once server STT
+    // (ADRA_STT_*) and official WhatsApp are activated, the transcript
+    // flows into this same conversation parser and cart. Until then the
+    // reply is honest and nothing is sent (delivery gating below).
+    if(audio_base64)input=await transcribeAudio(audio_base64,audio_mime,env,fetchImpl);
+    if(!input)voiceNote='وصلت ملاحظتك الصوتية لكن تفريغها غير مفعّل بعد: يلزم تفعيل واتساب الرسمي ومزود تفريغ صوتي في الخادم.';
   }
   if(!input&&!voiceNote)throw err('رسالة المحادثة فارغة');
   const s=await getSession(db,org.id,channel,ph);
@@ -257,7 +261,10 @@ async function whatsappWebhook(db,payload,{env=process.env,fetchImpl=globalThis.
       const slug=env.ADRA_WHATSAPP_ORG_SLUG||null;
       const text=m.text?.body||m.button?.text||m.interactive?.button_reply?.title||'';
       if(text)turns.push(await conversationTurn(db,{restaurant_slug:slug,channel:'whatsapp',
-        phone:m.from,text,simulate:false},{env,fetchImpl}));
+        phone:m.from,text,simulate:false,provider_id:m.id||null},{env,fetchImpl}));
+      else if(m.type==='audio'||m.audio)turns.push(await conversationTurn(db,
+        {restaurant_slug:slug,channel:'whatsapp',phone:m.from,audio_pending:true,
+         simulate:false,provider_id:m.id||null},{env,fetchImpl}));
       else await db.prepare('INSERT INTO whatsapp_messages(org_id,direction,phone,body,status,provider_id,created_at) VALUES(?,?,?,?,?,?,?)')
         .run((await conversationOrg(db,slug)).id,'in',m.from||null,m.type||'','received_needs_transcript',m.id||null,now());
     }
@@ -283,6 +290,14 @@ async function telnyxWhatsappWebhook(db,payload,{env=process.env,fetchImpl=globa
     if(await seen(providerId))return {stored:0,duplicate:true,event:eventType};
     const from=p.from?.phone_number||p.from||'';
     const text=textOf();
+    const isAudio=p.body?.type==='audio'||p.type==='audio'||!!p.body?.audio||!!p.audio;
+    if(isAudio&&!text){
+      const turn=await conversationTurn(db,{restaurant_slug:slug,channel:'whatsapp',
+        phone:from,name:p.from?.name||null,audio_pending:true,simulate:false,
+        provider_id:providerId},{env,fetchImpl});
+      return {stored:1,event:eventType,
+        turns:[{reply:turn.reply,order:turn.order,state:turn.state,delivery:turn.delivery}]};
+    }
     if(!text||['edit','revoke'].includes(p.body?.type)){
       await db.prepare('INSERT INTO whatsapp_messages(org_id,direction,phone,body,status,provider_id,created_at) VALUES(?,?,?,?,?,?,?)')
         .run(org.id,'in',String(from).replace(/\D/g,'')||null,

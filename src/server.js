@@ -272,6 +272,11 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
         return send(res, 200, await growth.requestOtp(db,
           (await ops.orgBySlug(db, body.restaurant_slug||null))?.id, body.phone, env), undefined, {}, env);
       }
+      if (url.pathname === '/api/store/voice/synonym-proposal' && req.method === 'POST') {
+        const body = await json(req);
+        return send(res, 201, await growth.voiceSynonymProposal(db,
+          (await ops.orgBySlug(db, body.restaurant_slug||null))?.id, body), undefined, {}, env);
+      }
       if (url.pathname === '/api/store/orders/manage' && req.method === 'POST') {
         const body = await json(req);
         return send(res, 200, await growth.manageScheduledOrder(db,

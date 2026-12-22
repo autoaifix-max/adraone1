@@ -595,9 +595,39 @@ async function customerPrivacy(db, orgId, { phone, token, action, name } = {}) {
   throw err('إجراء غير معروف');
 }
 
+/** Voice synonym learning (2026-12-22): a failed spoken phrase, TEXT ONLY
+ * with explicit consent, becomes a pending smart_proposals row for the
+ * owner to approve as a synonym. Nothing self-activates; no audio and no
+ * personal data is stored (digits/phone-like sequences stripped here too). */
+function sanitizeVoicePhrase(phrase) {
+  const clean = String(phrase || '')
+    .replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
+    .replace(/\+?\d[\d\s-]{5,}\d/g, ' ').replace(/\d+/g, ' ')
+    .replace(/[^\u0600-\u06FFa-zA-Z\s]/g, ' ')
+    .replace(/\s+/g, ' ').trim().slice(0, 80);
+  return clean.length >= 3 ? clean : null;
+}
+async function voiceSynonymProposal(db, orgId, { phrase, consent } = {}) {
+  if (consent !== true) throw err('يلزم موافقة صريحة على إرسال العبارة نصاً', 'FORBIDDEN');
+  const clean = sanitizeVoicePhrase(phrase);
+  if (!clean) throw err('عبارة غير صالحة');
+  const existing = await db.prepare(`SELECT id FROM smart_proposals
+    WHERE org_id=? AND kind='voice_synonym' AND status='pending'
+    AND payload_json LIKE ?`).get(orgId, '%"' + clean.replace(/[%_]/g, '') + '"%');
+  if (existing) return { recorded: true, duplicate: true, status: 'pending_owner_approval' };
+  const r = await db.prepare(`INSERT INTO smart_proposals(org_id,branch_id,kind,title,
+    payload_json,status,created_by,created_at) VALUES(?,NULL,'voice_synonym',?,?, 'pending',NULL,?)`)
+    .run(orgId, 'مرادف صوتي مقترح: ' + clean,
+      JSON.stringify({ phrase: clean, source: 'store_voice_failure', consent: true }), now());
+  await audit(db, { orgId, userId: null, action: 'voice.synonym_proposal',
+    entity: `proposal:${r.lastInsertRowid}` });
+  return { recorded: true, duplicate: false, status: 'pending_owner_approval',
+    note: 'اقتراح بانتظار اعتماد المالك — لا تفعيل ذاتي.' };
+}
+
 module.exports = { normalizePhone, arabicDigits, DEFAULT_ZONES, deliveryConfig, quoteDelivery, haversineKm, estimateDriveMinutes, slotConfig, slotTimes,
   listSlots, validateSlot, suggestBranch, createCoupon, updateCoupon, validateCoupon, listCoupons,
   upsertCustomer, saveAddress, loyaltyMove, customerProfile, submitFeedback, listFeedback,
-  otpStatus, requestOtp, manageScheduledOrder, customerPrivacy,
+  otpStatus, requestOtp, manageScheduledOrder, customerPrivacy, voiceSynonymProposal, sanitizeVoicePhrase,
   stockoutForecast, courierBoard, saveDeliveryProof, weeklyExportRows, exportStatus,
   createStaff, listStaff, whatsappSetup, round2 };

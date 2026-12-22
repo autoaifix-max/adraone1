@@ -293,3 +293,17 @@ test('migration: pre-growth SQLite DB gains roles, order columns, new tables',as
   assert.ok(await db.prepare("SELECT id FROM coupons LIMIT 1").get()===undefined);
   await db.close(); fs.rmSync(file,{force:true});
 });
+
+test('voice synonym proposal: consent required, text-only sanitised, owner-pending, deduped',async()=>{
+  const {db,owner}=await fixture();
+  await assert.rejects(()=>growth.voiceSynonymProposal(db,owner.org_id,{phrase:'ابغى ورق عنب',consent:false}),/موافقة/);
+  const r=await growth.voiceSynonymProposal(db,owner.org_id,
+    {phrase:'ابغى حلا 0501234567 ورق عنب',consent:true});
+  assert.equal(r.status,'pending_owner_approval');
+  const row=await db.prepare("SELECT * FROM smart_proposals WHERE kind='voice_synonym'").get();
+  assert.equal(row.status,'pending');
+  assert.doesNotMatch(row.payload_json,/0501234567/);
+  const dup=await growth.voiceSynonymProposal(db,owner.org_id,
+    {phrase:'ابغى حلا ورق عنب',consent:true});
+  assert.equal(dup.duplicate,true);
+});
