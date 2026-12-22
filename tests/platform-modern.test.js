@@ -210,6 +210,8 @@ test('modern 6-7: agent API key/menu/idempotent order/isolation; dynamic offer a
 
 test('modern 8: unified customer across store/POS, consent gates offers/cart reminder, reviews',async()=>{
   const {db,owner}=await fixture();
+  await ops.setSettings(db,owner,{loyalty_owner_approved:'1',incentive_loyalty:'1',loyalty_points_per_10sar:'1',loyalty_point_value_sar:'1',loyalty_max_discount_pct:'20'});
+
   const branch=owner.branches[0];const p=await product(db,owner.org_id,'ورق عنب كلاسيك');
   const order=await ops.createOrder(db,{org_id:owner.org_id,branch_id:branch.id,customer_name:'عميل موحد',
     customer_phone:'0500000088',items:[{product_id:p.id,qty:20}]});

@@ -445,6 +445,60 @@ async function publicProductImage(db, productId, slug = null) {
     data: Buffer.isBuffer(row.data) ? row.data : Buffer.from(row.data), updated_at: row.updated_at };
 }
 
+
+/* ---------------- product videos (short box clips, owner upload) ---------------- */
+const VIDEO_MIMES = { 'video/mp4':'mp4', 'video/webm':'webm' };
+const VIDEO_MAX_BYTES = 12 * 1024 * 1024;
+function videoMagicOk(mime, buf) {
+  if (mime==='video/mp4') return buf.length>12 && buf.toString('ascii',4,8)==='ftyp';
+  if (mime==='video/webm') return buf.length>4 && buf[0]===0x1a && buf[1]===0x45 && buf[2]===0xdf && buf[3]===0xa3;
+  return false;
+}
+async function saveProductVideo(db,user,productId,body={}) {
+  assertOwner(user);
+  const product=await db.prepare('SELECT * FROM products WHERE id=? AND org_id=?').get(Number(productId),user.org_id);
+  if(!product) throw err('منتج غير موجود في مطعمك','NOT_FOUND');
+  let mime=clean(body.mime||body.content_type,60).toLowerCase();
+  let b64=String(body.data_base64||body.video_base64||body.base64||body.data||'').trim();
+  const dataUrl=b64.match(/^data:([^;,]+);base64,(.*)$/s);
+  if(dataUrl){mime=mime||dataUrl[1].toLowerCase();b64=dataUrl[2];}
+  if(!VIDEO_MIMES[mime]) throw err('فيديو المنتج MP4 أو WebM فقط');
+  b64=b64.replace(/\s/g,'');
+  if(!b64||!/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) throw err('بيانات الفيديو base64 غير صالحة');
+  const buf=Buffer.from(b64,'base64');
+  if(!buf.length) throw err('الفيديو فارغ');
+  if(buf.length>VIDEO_MAX_BYTES) throw err('حجم فيديو المنتج يتجاوز 12MB؛ قصّره قبل الرفع','TOO_LARGE');
+  if(!videoMagicOk(mime,buf)) throw err('محتوى الفيديو لا يطابق نوعه المعلن');
+  const filename=(clean(body.filename,120).split(/[\\/]/).pop()||`product-${product.id}.${VIDEO_MIMES[mime]}`).replace(/[^\w.\-\u0600-\u06FF ]/g,'_');
+  const ts=now();
+  await db.prepare(`INSERT INTO product_videos(org_id,product_id,mime,filename,size,data,created_by,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(org_id,product_id) DO UPDATE SET mime=excluded.mime,filename=excluded.filename,
+      size=excluded.size,data=excluded.data,created_by=excluded.created_by,updated_at=excluded.updated_at`)
+    .run(user.org_id,product.id,mime,filename,buf.length,buf,user.id,ts,ts);
+  await audit(db,{orgId:user.org_id,userId:user.id,action:'launch.product_video.save',entity:`product:${product.id}`,details:{mime,size:buf.length,filename}});
+  const org=await orgRow(db,user);
+  return {product_id:product.id,product:product.name,mime,filename,size:buf.length,updated_at:ts,has_video:true,
+    video_url:`/api/store/products/${product.id}/video?restaurant=${encodeURIComponent(org.slug)}&v=${encodeURIComponent(ts)}`};
+}
+async function deleteProductVideo(db,user,productId) {
+  assertOwner(user);
+  const product=await db.prepare('SELECT * FROM products WHERE id=? AND org_id=?').get(Number(productId),user.org_id);
+  if(!product) throw err('منتج غير موجود في مطعمك','NOT_FOUND');
+  const r=await db.prepare('DELETE FROM product_videos WHERE org_id=? AND product_id=?').run(user.org_id,product.id);
+  if(!Number(r.changes)) throw err('لا فيديو لهذا المنتج','NOT_FOUND');
+  await audit(db,{orgId:user.org_id,userId:user.id,action:'launch.product_video.delete',entity:`product:${product.id}`});
+  return {ok:true,product_id:product.id,has_video:false,video_url:null};
+}
+async function publicProductVideo(db,productId,slug=null) {
+  const org=await ops.orgBySlug(db,slug||null); if(!org) return null;
+  const row=await db.prepare(`SELECT pv.mime,pv.filename,pv.size,pv.data,pv.updated_at
+    FROM product_videos pv JOIN products p ON p.id=pv.product_id
+    WHERE pv.org_id=? AND pv.product_id=? AND p.org_id=? AND p.active=1`).get(org.id,Number(productId),org.id);
+  if(!row||!row.data) return null;
+  return {mime:row.mime,filename:row.filename,size:Number(row.size),
+    data:Buffer.isBuffer(row.data)?row.data:Buffer.from(row.data),updated_at:row.updated_at};
+}
+
 /* ---------------- 6) Moyasar payment readiness (no charge) ---------------- */
 function keyMode(key) {
   const k = String(key || '');
@@ -657,4 +711,5 @@ async function morningLaunch(db, user, { date = null } = {}) {
 module.exports = { firstDay, confirmFirstDayStore, whatsappLaunch, haseemDraft,
   TRIAL_STAGES, PAYMENT_BLOCKERS, listTrialClients, createTrialClient, followupTrialClient,
   saveProductImage, deleteProductImage, publicProductImage, IMAGE_MAX_BYTES,
+  saveProductVideo, deleteProductVideo, publicProductVideo, VIDEO_MAX_BYTES,
   paymentReadiness, paymentTest, weeklyReport, backupExternalStatus, backupExternalRun, morningLaunch };

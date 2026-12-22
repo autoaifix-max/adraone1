@@ -103,6 +103,9 @@ async function today(db,user,settings={}) {
     location: profile.location,
     orders, route,
     performance: perf.rows[0]||null,
+    thresholds:{order_late_minutes:Number(settings.order_late_minutes||60),
+      courier_stuck_minutes:Number(settings.courier_stuck_minutes||45),
+      note:'حدود مؤقتة من فرح تُغيّر من إعدادات النظام'},
     notifications: notifs.rows, notifications_open: notifs.open_count,
     push: await push.pushConfig(db,user).catch(()=>({enabled:false,subscriptions:0})),
     map:{ provider:'OpenStreetMap + Leaflet',
@@ -195,6 +198,17 @@ async function action(db,user,body={}) {
     result = { ok:true,kind:'shift_start',...(await startShift(db,user)) };
   } else if (kind==='shift_end') {
     result = { ok:true,kind:'shift_end',...(await endShift(db,user,{note:body.note||null})) };
+  } else if (kind==='emergency') {
+    const note=String(body.note||'طوارئ مندوب').slice(0,300);
+    const owners=await db.prepare("SELECT id FROM users WHERE org_id=? AND role='owner' AND COALESCE(active,1)=1").all(user.org_id);
+    for(const ow of owners) await delivery.notify(db,{orgId:user.org_id,userId:ow.id,orderId,
+      kind:'courier_emergency',title:`طوارئ مندوب ${user.name}`,body:note,
+      dedupe:`courier_emergency:${clientKey}:${ow.id}`}).catch(()=>false);
+    if(orderId){const o=await db.prepare('SELECT branch_id,code FROM orders WHERE id=? AND org_id=?').get(orderId,user.org_id);
+      if(o) await delivery.notifyBranchStaff(db,{orgId:user.org_id,branchId:o.branch_id,orderId,
+        kind:'courier_emergency',title:`طوارئ مندوب ${user.name} — طلب ${o.code}`,body:note,
+        dedupeBase:`courier_emergency:${clientKey}`}).catch(()=>0);}
+    result={ok:true,kind:'emergency',notified_owners:owners.length,note:'أُرسل تنبيه طوارئ للمالك وكاشير الفرع داخل النظام'};
   } else if (kind==='location') {
     result = { ok:true,kind:'location',
       ...(await delivery.updateCourierLocation(db,user,body.location||body)) };

@@ -647,6 +647,19 @@ async function ownerBoard(db,user,{at=new Date()}={}){
       sales_sar:revenue,yesterday_status:yDay?yDay.status:'not_started'});
     const B=view.day.branch;
     const comingSoon=ops.branchHours(settings,branchId).coming_soon;
+    const openingBefore=Number(settings.opening_alert_minutes_before||30);
+    if(!comingSoon&&view.day.status==='not_started'&&minutesNow<openMin&&minutesNow>=openMin-openingBefore)
+      problems.push({severity:2,kind:'branch_opening_soon',branch:B,
+        title:`${B}: لم يبدأ قبل الفتح`,reason:`بقي أقل من ${openingBefore} دقيقة للفتح (حد مؤقت من فرح يُغيّر من إعدادات النظام) ولا مستلم مدخل`,
+        evidence:`الحالة لم يبدأ · الفتح ${settings.open_time||'09:00'}`,
+        action:'إدخال مستلم اليوم أو تعبئة بضغطة ثم جاهز للبيع قبل الفتح'});
+    const closingBefore=Number(settings.closing_reminder_minutes_before||30);
+    const minsToClose=closeMin<=openMin?((closeMin+1440-minutesNow)%1440):(closeMin-minutesNow);
+    if(!comingSoon&&view.day.status!=='closed'&&minsToClose>0&&minsToClose<=closingBefore&&minutesNow>=openMin)
+      problems.push({severity:2,kind:'closing_reminder',branch:B,
+        title:`${B}: تذكير إغلاق قبل ${closingBefore} دقيقة`,reason:'حد مؤقت من فرح يُغيّر من إعدادات النظام؛ لا إغلاق تلقائي صامت',
+        evidence:`الإغلاق ${settings.close_time||'01:00'} · حالة اليوم ${view.day.status}`,
+        action:'إغلاق موجه: متبقٍ وهدر ومكسور وكاش وشبكة ولو صفراً ثم اعتماد'});
     if(!comingSoon&&view.day.status==='not_started'&&minutesNow>=openMin)
       problems.push({severity:3,kind:'branch_not_started',branch:B,
         title:`${B}: لم يبدأ اليوم`,reason:'لا مستلم مدخل بعد وقت الفتح، فالمتاح غير معروف والطلبات بلا مخزون مؤكد',
@@ -670,10 +683,18 @@ async function ownerBoard(db,user,{at=new Date()}={}){
   }
   const late=allOrders.filter(o=>['ready','out_for_delivery'].includes(o.status)
     &&(Date.now()-new Date(o.assigned_at||o.picked_up_at||o.updated_at).getTime())>lateMinutes*60000);
-  for(const o of late.slice(0,10)) problems.push({severity:3,kind:'courier_late',branch:o.branch,
+  for(const o of late.slice(0,10)) problems.push({severity:3,kind:o.status==='out_for_delivery'?'courier_stuck':'order_late',branch:o.branch,
     title:`طلب متأخر ${o.code} — ${o.branch}`,reason:`تجاوز حد التأخر ${lateMinutes} دقيقة وهو ${o.status==='ready'?'جاهز':'مع المندوب'}`,
     evidence:`المندوب ${o.courier_name||'غير مسند'} · منذ ${o.assigned_at||o.picked_up_at||o.updated_at}`,
     action:'اتصل بالمندوب أو أعد الإسناد من كاشير التوصيل'});
+  const stuckMin=Number(settings.courier_stuck_minutes||45);
+  const stuck=allOrders.filter(o=>o.status==='out_for_delivery'
+    &&(Date.now()-new Date(o.picked_up_at||o.assigned_at||o.updated_at).getTime())>stuckMin*60000);
+  for(const o of stuck.slice(0,10)) if(!late.some(x=>x.id===o.id))
+    problems.push({severity:3,kind:'courier_stuck',branch:o.branch,
+      title:`مندوب متعثر؟ طلب ${o.code} — ${o.branch}`,reason:`خارج منذ أكثر من ${stuckMin} دقيقة (حد مؤقت من فرح يُغيّر من إعدادات النظام courier_stuck_minutes)`,
+      evidence:`المندوب ${o.courier_name||'غير مسند'} · خرج ${o.picked_up_at||o.assigned_at||o.updated_at}`,
+      action:'اتصل بالمندوب من الكاشير وتحقق؛ لا تتبع خفي خارج إذنه وورديته'});
   const [anom,churn,proposals,stock,profit,occ]=await Promise.all([
     anomalies(db,user,{raise:false}).catch(()=>({anomalies:[]})),
     churnRisk(db,user).catch(()=>({at_risk:[]})),

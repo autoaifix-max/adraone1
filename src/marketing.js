@@ -958,12 +958,21 @@ async function storeIncentives(db, orgId, settings = {}) {
     free_over_sar: Number(settings.delivery_free_over || 50),
     quick_reorder: enabled && on('incentive_quick_reorder'),
     boxes: enabled && on('incentive_boxes'),
-    loyalty: enabled && on('incentive_loyalty'),
-    loyalty_note: 'نقطة لكل 10 ر.س تقريباً، نقطة = 1 ر.س عند الاستبدال بحد مضبوط',
+    loyalty: enabled && on('incentive_loyalty') && settings.loyalty_owner_approved==='1',
+    loyalty_note: settings.loyalty_owner_approved==='1'?'قواعد ولاء معتمدة من المالك':'الولاء موقوف حتى يعتمد المالك قيمه؛ الرصيد محفوظ',
     tracking_push: enabled && on('incentive_tracking_push'),
     card: { enabled: enabled && on('incentive_card_enabled'),
       cooldown_days: Number(settings.incentive_card_cooldown_days ?? 7) },
     first_order_coupon: firstCoupon,
+    cart_recovery: await (async()=>{
+      if(!enabled||settings.cart_recovery_enabled!=='1'||!settings.cart_recovery_coupon_code) return null;
+      const code=String(settings.cart_recovery_coupon_code).trim().toUpperCase();
+      const c=await db.prepare('SELECT * FROM coupons WHERE org_id=? AND code=? AND active=1').get(orgId,code);
+      if(!c||(c.expires_at&&c.expires_at<=now())) return null;
+      return {code:c.code,kind:c.kind,value:c.value,
+        max_discount_sar:settings.cart_recovery_max_discount_sar===''?null:Number(settings.cart_recovery_max_discount_sar),
+        label:`استرجاع سلة بكوبون ${c.code} باعتماد المالك وحد خصم مضبوط`};
+    })(),
     note: 'حوافز بلا خصم مخترع: التوصيل المجاني بقاعدة معتمدة، وكوبون أول طلب لا يظهر إلا إن فعّلته الإدارة وكان كوبوناً حقيقياً معتمداً ضمن حد الخصم.' };
 }
 async function recordIncentiveEvent(db, orgId, p = {}) {

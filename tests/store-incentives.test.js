@@ -19,7 +19,7 @@ async function fresh() {
   return { db, owner };
 }
 
-test('incentives default: free-over-50/reorder/boxes/loyalty/push on, first coupon hidden', async () => {
+test('incentives default: free-over-50/reorder/boxes/push on, loyalty off until owner approval, first coupon hidden', async () => {
   const { db, owner } = await fresh();
   const settings = await ops.getSettings(db, owner.org_id);
   const inc = await marketing.storeIncentives(db, owner.org_id, settings);
@@ -28,7 +28,7 @@ test('incentives default: free-over-50/reorder/boxes/loyalty/push on, first coup
   assert.equal(inc.free_over_sar, 50);
   assert.equal(inc.quick_reorder, true);
   assert.equal(inc.boxes, true);
-  assert.equal(inc.loyalty, true);
+  assert.equal(inc.loyalty, false,'loyalty off until owner approves values');
   assert.equal(inc.tracking_push, true);
   assert.equal(inc.card.enabled, true);
   assert.equal(inc.card.cooldown_days, 7);

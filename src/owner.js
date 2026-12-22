@@ -85,7 +85,7 @@ async function ownerAlertsCheck(db,user,{at=new Date()}={}){
   assertOwner(user);
   const board=await smart.ownerBoard(db,user,{at});
   const settings=await ops.getSettings(db,user.org_id);
-  const kinds=['branch_not_started','branch_not_closed','waste_high','unassigned_ready','courier_late'];
+  const kinds=['branch_not_started','branch_not_closed','waste_high','unassigned_ready','courier_late','order_late','courier_stuck','branch_opening_soon','closing_reminder','cash_variance','anomaly'];
   let created=0;
   for(const p of board.problems.filter(x=>kinds.includes(x.kind))){
     const dedupe=`owner_alert:${p.kind}:${p.branch||'all'}:${board.date}:${p.title}`.slice(0,240);
@@ -106,7 +106,31 @@ async function ownerAlertsCheck(db,user,{at=new Date()}={}){
       await delivery.notify(db,{orgId:user.org_id,userId:user.id,kind:'owner_alert',
         title:`انحراف هدف ${g.branch}`,body:`${g.metric_ar} ${g.actual} من ${g.target}`,dedupe:dedupe+':n'}).catch(()=>{}); }
   }
+  // Cash/card variance from entered closing financials vs recorded sales.
+  const opsPlus=require('./ops-plus');
+  const varThreshold=Number(settings.cash_variance_alert_sar||20);
+  for(const b of await branches(db,user)){
+    if(ops.branchHours(settings,b.id).coming_soon) continue;
+    for(const d of [board.date,ops.addDays(board.date,-1)]){
+      const fin=await opsPlus.getClosingFinancials(db,user,b.id,d).catch(()=>null);
+      if(!fin||!fin.financials) continue;
+      const worst=Math.max(Math.abs(fin.cash_variance||0),Math.abs(fin.card_variance||0),Math.abs(fin.variance||0));
+      if(worst<varThreshold) continue;
+      const prob={kind:'cash_variance',severity:2,branch:b.name_ar,
+        title:`فرق كاش/شبكة ${b.name_ar} ${d}: إجمالي ${fin.variance} ر.س (كاش ${fin.cash_variance} · شبكة ${fin.card_variance})`,
+        reason:`تجاوز حد التنبيه المؤقت ${varThreshold} ر.س (يُغيّر من إعدادات النظام cash_variance_alert_sar)`,
+        evidence:`مدخل ${fin.entered_sales} · مسجل ${fin.recorded_sales.total}`,action:'راجع إغلاق الفرع وملاحظة الفرق قبل الاعتماد'};
+      board.problems.push(prob);
+      const dedupe=`owner_alert:cash_variance:${b.id}:${d}:${fin.variance}:${fin.cash_variance}:${fin.card_variance}`;
+      if(await ops.raiseAlert(db,{orgId:user.org_id,branchId:b.id,kind:'owner_cash_variance',level:2,
+        title:'تنبيه مالك: '+prob.title,details:prob,dedupe})){created++;
+        await delivery.notify(db,{orgId:user.org_id,userId:user.id,kind:'owner_alert',title:'تنبيه مالك: '+prob.title,body:prob.reason+' — '+prob.action,dedupe:dedupe+':n'}).catch(()=>{});}
+    }
+  }
   return {date:board.date,created,problems:board.problems.filter(x=>kinds.includes(x.kind)),
+    thresholds:{cash_variance_alert_sar:varThreshold,order_late_minutes:Number(settings.order_late_minutes||60),
+      courier_stuck_minutes:Number(settings.courier_stuck_minutes||45),
+      note:'حدود مؤقتة من فرح تُغيّر من إعدادات النظام'},
     waste_limit_pct:Number(settings.waste_limit_pct||5),
     note:'تنبيهات داخل النظام وإشعار للمالك؛ لا إرسال خارجي تلقائي'};
 }
@@ -222,7 +246,20 @@ async function approvals(db,user){
   const prep=await smart.getPrepOrder(db,user,ops.addDays(mv.today(),1)).catch(()=>null);
   const campaigns=await db.prepare(`SELECT id,title,status,channel,coupon_code,coupon_value,budget_sar,branch_id
     FROM marketing_campaigns WHERE org_id=? AND status='draft' ORDER BY id DESC LIMIT 20`).all(user.org_id);
+  const purchases=await db.prepare(`SELECT id,code,supplier,destination_label,total_sar,status FROM purchase_orders
+    WHERE org_id=? AND status IN ('pending_approval','proposed','draft') ORDER BY id DESC LIMIT 20`).all(user.org_id).catch(()=>[]);
+  const transfers=await db.prepare(`SELECT t.id,t.code,t.qty_sent,t.sent_date,p.name product,fb.name_ar from_branch,tb.name_ar to_branch
+    FROM transfers t JOIN products p ON p.id=t.product_id JOIN branches fb ON fb.id=t.from_branch_id
+    JOIN branches tb ON tb.id=t.to_branch_id WHERE t.org_id=? AND t.status='pending' ORDER BY t.id DESC LIMIT 20`).all(user.org_id).catch(()=>[]);
+  const settings=await ops.getSettings(db,user.org_id);
+  const couponPending=settings.incentive_first_order_coupon_code&&settings.incentive_first_order_enabled!=='1';
   const items=[
+    ...purchases.map(x=>({key:`purchase:${x.id}`,kind:'purchase',ref_id:x.id,
+      title:`طلب شراء ${x.code||x.id} — ${x.supplier}`,detail:`${x.destination_label||''} · ${x.total_sar??'—'} ر.س · بلا دفع تلقائي`,approve_label:'اعتماد الشراء'})),
+    ...transfers.map(x=>({key:`transfer:${x.id}`,kind:'transfer',ref_id:x.id,
+      title:`تحويل ${x.code} — ${x.product} ×${x.qty_sent}`,detail:`${x.from_branch} ← ${x.to_branch} · ${x.sent_date} · الاعتماد يؤكد الاستلام بالكمية المرسلة صراحة`,approve_label:'تأكيد استلام بالكمية المرسلة'})),
+    ...(couponPending?[{key:'coupon:first-order',kind:'coupon',ref_id:null,
+      title:`كوبون أول طلب ${settings.incentive_first_order_coupon_code}`,detail:'موقوف حتى اعتمادك بقيمه المضبوطة؛ مرة لكل جوال',approve_label:'اعتماد وتفعيل الكوبون'}]:[]),
     ...proposals.map(p=>({key:`proposal:${p.id}`,kind:'proposal',ref_id:p.id,title:p.title,
       detail:p.kind,approve_label:'اعتماد وتنفيذ'})),
     ...(prep&&prep.status!=='approved'?[{key:'prep:'+prep.target_date,kind:'prep',ref_id:prep.id,
@@ -253,6 +290,29 @@ async function decideApproval(db,user,{key,approve=true}={}){
     title=c.title;
     result=approve?await marketing.approveCampaign(db,user,Number(ref),await ops.getSettings(db,user.org_id))
       :await marketing.campaignAction(db,user,Number(ref),'cancel',{},await ops.getSettings(db,user.org_id));
+  } else if(kind==='purchase'){
+    const opsPlus=require('./ops-plus');
+    const row=await db.prepare('SELECT code,supplier FROM purchase_orders WHERE id=? AND org_id=?').get(Number(ref),user.org_id);
+    if(!row) throw err('طلب شراء غير موجود','NOT_FOUND');
+    title=`طلب شراء ${row.code||ref} — ${row.supplier}`;
+    result=await opsPlus.decidePurchaseOwner(db,user,{id:Number(ref),approve});
+  } else if(kind==='transfer'){
+    const t=await db.prepare('SELECT * FROM transfers WHERE id=? AND org_id=?').get(Number(ref),user.org_id);
+    if(!t) throw err('تحويل غير موجود','NOT_FOUND');
+    title='تحويل '+t.code;
+    if(approve) result=await mv.confirmTransfer(db,user,Number(ref),{qty_received:t.qty_sent});
+    else { await db.prepare("UPDATE transfers SET status='cancelled' WHERE id=? AND status='pending'").run(Number(ref));
+      result={cancelled:true,note:'أُلغي التحويل المعلّق باعتماد المالك'}; }
+  } else if(kind==='coupon'){
+    const storePlus=require('./store-plus');
+    title='كوبون أول طلب';
+    if(approve){const st=await ops.getSettings(db,user.org_id);
+      result=await storePlus.approveFirstOrderCoupon(db,user,{code:st.incentive_first_order_coupon_code,
+        kind:st.incentive_first_order_kind,value:st.incentive_first_order_value,
+        days:st.incentive_first_order_days,max_uses:st.incentive_first_order_max_uses,
+        min_subtotal:st.incentive_first_order_min_subtotal,enabled:true},st);}
+    else { await setSetting(db,user.org_id,'incentive_first_order_enabled','0');
+      result={rejected:true,note:'بقي كوبون أول طلب موقوفاً'}; }
   } else throw err('نوع اعتماد غير معروف');
   const decision_id=await recordDecision(db,user,{kind,ref_id:Number(ref)||null,title,
     decision:approve?'approved':'rejected',result:{status:result?.status||null,

@@ -15,7 +15,8 @@ test('store improvement: catalog featured boxes, loyalty, payment honesty',async
     'featured only owner-priced boxes, no invented offer');
   assert.ok(cat.products.find(p=>p.name==='بوكس العائلة 50 حبة').featured);
   assert.ok(!cat.products.find(p=>p.name==='كبة').featured);
-  assert.equal(cat.loyalty.max_discount_pct,20);
+  assert.equal(cat.loyalty.enabled,false,'loyalty off until owner approves values (2026-12-22)');
+  assert.equal(cat.loyalty.max_discount_pct,null,'no invented loyalty values');
   assert.equal(cat.payment_methods.cash_on_delivery,true);
   assert.equal(cat.payment_methods.electronic_enabled,false,
     'electronic payment stays honestly disabled until owner enables it');

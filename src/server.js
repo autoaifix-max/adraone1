@@ -174,6 +174,15 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
             'ETag': `"${img.size}-${Date.parse(img.updated_at) || 0}"`,
             'Content-Disposition': `inline; filename="${img.filename.replace(/[^\w.\-]/g, '_')}"` }, env);
       }
+      const prodVidM = url.pathname.match(/^\/api\/store\/products\/(\d+)\/video$/);
+      if (prodVidM && req.method === 'GET') {
+        const vid = await launch.publicProductVideo(db, Number(prodVidM[1]), q.restaurant || null);
+        if (!vid) return send(res, 404, { error: 'لا فيديو لهذا المنتج' }, undefined, {}, env);
+        return send(res, 200, vid.data, vid.mime,
+          { 'Cache-Control': 'public, max-age=3600, stale-while-revalidate=86400',
+            'ETag': `"${vid.size}-${Date.parse(vid.updated_at) || 0}"`,
+            'Content-Disposition': `inline; filename="${vid.filename.replace(/[^\w.\-]/g, '_')}"` }, env);
+      }
       if (url.pathname === '/api/store/orders' && req.method === 'POST') {
         const key = `${clientIp(req, env)}|store-order`;
         const gate = limiter.check(key);
@@ -526,10 +535,14 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
         const prod = url.pathname.match(/^\/api\/products\/(\d+)$/);
         if (prod && req.method === 'PUT') return send(res, 200, await mv.updateProduct(db, user, Number(prod[1]), await json(req)), undefined, {}, env);
         /* branch day */
-        const dayM = url.pathname.match(/^\/api\/branches\/(\d+)\/day(?:\/(receiving|fill-receiving|ready|closing|approve|correct|attachment|financials|expenses|notify-owner))?$/);
+        const dayM = url.pathname.match(/^\/api\/branches\/(\d+)\/day(?:\/(receiving|fill-receiving|ready|closing|approve|correct|attachment|financials|expenses|notify-owner|readiness|start-suggestions|prep-tomorrow))?$/);
         if (dayM) {
           const branchId = Number(dayM[1]); const action = dayM[2];
           if (!action && req.method === 'GET') return send(res, 200, await mv.dayView(db, user, branchId, date), undefined, {}, env);
+          if (action === 'readiness' && req.method === 'GET')
+            return send(res, 200, await mv.branchReadiness(db, user, branchId, date), undefined, {}, env);
+          if (action === 'start-suggestions' && req.method === 'GET')
+            return send(res, 200, await mv.startSuggestions(db, user, branchId, date), undefined, {}, env);
           if (action === 'financials' && req.method === 'GET')
             return send(res, 200, await opsPlus.getClosingFinancials(db, user, branchId, date), undefined, {}, env);
           const body = await json(req); const d = body.date || date;
@@ -543,6 +556,11 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
           if (action === 'approve') return send(res, 200, await opsPlus.approveClosing(db, user, branchId, d, body, env), undefined, {}, env);
           if (action === 'correct') return send(res, 200, await mv.correctClosed(db, user, branchId, d, body), undefined, {}, env);
           if (action === 'attachment') return send(res, 201, await mv.saveAttachment(db, user, branchId, d, body), undefined, {}, env);
+          if (action === 'prep-tomorrow') {
+            const target = body.target_date || ops.addDays(d, 1);
+            const prep = await smart.generatePrepOrder(db, user, { target_date: target });
+            return send(res, 200, { ...prep, note: 'مسودة تجهيز غد من إغلاقات فعلية؛ الاعتماد للمالك من لوحته ولا تنفيذ قبل اعتماده' }, undefined, {}, env);
+          }
         }
         /* attachment bytes from DB (BLOB/BYTEA), branch-scoped */
         const attM = url.pathname.match(/^\/api\/attachments\/(\d+)$/);
@@ -949,6 +967,11 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
           return send(res, 200, await launch.saveProductImage(db, user, Number(launchImgM[1]), await json(req)), undefined, {}, env);
         if (launchImgM && req.method === 'DELETE')
           return send(res, 200, await launch.deleteProductImage(db, user, Number(launchImgM[1])), undefined, {}, env);
+        const launchVidM = url.pathname.match(/^\/api\/launch\/products\/(\d+)\/video$/);
+        if (launchVidM && req.method === 'POST')
+          return send(res, 200, await launch.saveProductVideo(db, user, Number(launchVidM[1]), await json(req)), undefined, {}, env);
+        if (launchVidM && req.method === 'DELETE')
+          return send(res, 200, await launch.deleteProductVideo(db, user, Number(launchVidM[1])), undefined, {}, env);
         if (url.pathname === '/api/launch/payment/readiness' && req.method === 'GET')
           return send(res, 200, await launch.paymentReadiness(db, user, env), undefined, {}, env);
         if (url.pathname === '/api/launch/payment/test' && req.method === 'POST')

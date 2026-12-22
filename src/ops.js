@@ -78,7 +78,17 @@ const DEFAULT_SETTINGS = { close_time:'23:00', escalation_minutes:'60', waste_li
   incentive_first_order_enabled:'0', incentive_first_order_coupon_code:'',
   incentive_first_order_kind:'percent', incentive_first_order_value:'',
   incentive_first_order_days:'', incentive_first_order_max_uses:'',
-  incentive_first_order_min_subtotal:'' };
+  incentive_first_order_min_subtotal:'',
+  // Owner/store/courier/open-close batch (2026-12-22): loyalty + courier
+  // incentives are OFF until owner approves entered values; thresholds are
+  // labelled temporary defaults changeable in settings.
+  loyalty_owner_approved:'0', loyalty_point_value_sar:'',
+  courier_incentives_enabled:'0', courier_incentive_per_delivery_sar:'',
+  courier_incentive_ontime_bonus_sar:'', courier_incentive_daily_target:'',
+  courier_incentive_target_bonus_sar:'', courier_stuck_minutes:'45',
+  cash_variance_alert_sar:'20', opening_alert_minutes_before:'30',
+  closing_reminder_minutes_before:'30', cart_recovery_enabled:'0',
+  cart_recovery_coupon_code:'', cart_recovery_max_discount_sar:'' };
 async function getSettings(db, orgId) {
   const rows = await db.prepare('SELECT key,value FROM settings WHERE org_id=?').all(orgId);
   const settings = { ...DEFAULT_SETTINGS, ...Object.fromEntries(rows.map(r=>[r.key,r.value])) };
@@ -96,7 +106,7 @@ async function setSettings(db, user, patch={}) {
     if (k==='whatsapp_number' && v && !/^\d{9,15}$/.test(v.replace(/[+\s-]/g,''))) throw err('رقم واتساب غير صالح');
     if (['open_time','close_time_slots','export_schedule_time','owner_report_time','backup_schedule_time','weekly_report_time'].includes(k) && v && !/^\d{2}:\d{2}$/.test(v)) throw err('الوقت بصيغة HH:MM');
     if (['delivery_fee_default','delivery_min_order','delivery_free_over','delivery_near_minutes','slot_minutes','slot_capacity_per_branch',
-      'stockout_threshold_hours','loyalty_points_per_10sar','loyalty_max_discount_pct','churn_days','anomaly_threshold_pct'].includes(k)
+      'stockout_threshold_hours','loyalty_points_per_10sar','loyalty_max_discount_pct','churn_days','anomaly_threshold_pct','loyalty_point_value_sar','courier_incentive_per_delivery_sar','courier_incentive_ontime_bonus_sar','courier_incentive_daily_target','courier_incentive_target_bonus_sar','cash_variance_alert_sar','cart_recovery_max_discount_sar'].includes(k)
       && (!Number.isFinite(Number(v))||Number(v)<0)) throw err(`قيمة رقمية غير صالحة: ${k}`);
     if (k==='delivery_zones_json' && v) { try { const z=JSON.parse(v);
       if(!Array.isArray(z)||z.some(x=>!x.name||!(Number(x.fee)>=0))) throw 0; }
@@ -114,8 +124,10 @@ async function setSettings(db, user, patch={}) {
     if (k==='ai_authority_level' && v && !['read_only','proposals','limited_auto'].includes(v)) throw err('مستوى صلاحية ذكاء غير صالح');
     if (['ai_max_discount_percent','ai_max_coupon_uses','ai_max_transfer_qty','ai_max_prep_qty'].includes(k) && (!Number.isFinite(Number(v))||Number(v)<0)) throw err('حد صلاحية ذكاء غير صالح');
     if (k==='courier_location_stale_minutes' && (!Number.isInteger(Number(v))||Number(v)<1)) throw err('حد قدم موقع المندوب دقائق صحيحة موجبة');
+    if (['courier_stuck_minutes','opening_alert_minutes_before','closing_reminder_minutes_before'].includes(k) && (!Number.isInteger(Number(v))||Number(v)<0||Number(v)>1440)) throw err('حد دقائق صحيح 0-1440: '+k);
+    if (k==='cart_recovery_coupon_code' && v && !/^[A-Z0-9_-]{3,24}$/i.test(v)) throw err('رمز كوبون استرجاع السلة غير صالح');
     if (k==='order_late_minutes' && (!Number.isInteger(Number(v))||Number(v)<1)) throw err('حد تأخر الطلب دقائق صحيحة موجبة');
-    if (['store_incentives_enabled','incentive_free_delivery','incentive_quick_reorder','incentive_boxes','incentive_loyalty','incentive_tracking_push','incentive_card_enabled','incentive_first_order_enabled'].includes(k) && v && !['0','1'].includes(v)) throw err('قيمة تفعيل الحافز: 0 أو 1');
+    if (['store_incentives_enabled','incentive_free_delivery','incentive_quick_reorder','incentive_boxes','incentive_loyalty','incentive_tracking_push','incentive_card_enabled','incentive_first_order_enabled','loyalty_owner_approved','courier_incentives_enabled','cart_recovery_enabled'].includes(k) && v && !['0','1'].includes(v)) throw err('قيمة تفعيل الحافز: 0 أو 1');
     if (k==='incentive_card_cooldown_days' && (!Number.isInteger(Number(v))||Number(v)<0||Number(v)>90)) throw err('تهدئة بطاقة التشجيع أيام 0-90');
     if (k==='incentive_first_order_coupon_code' && v && !/^[A-Z0-9_-]{3,24}$/i.test(v)) throw err('رمز كوبون أول طلب غير صالح');
     if (['marketing_max_discount_pct'].includes(k) && (!Number.isFinite(Number(v))||Number(v)<0||Number(v)>100)) throw err('حد خصم التسويق نسبة 0-100');
@@ -457,20 +469,25 @@ function assertWorkHours(settings,branchId,scheduledSlot=null,at=new Date()) {
 }
 async function storeCatalog(db,slug=null) {
   const org=await orgBySlug(db,slug); const oid=org?.id; if(!oid) return {branches:[],products:[],whatsapp_number:'',restaurant:null};
-  const [settings,branches,productRows,imageRows,best]=await Promise.all([
+  const [settings,branches,productRows,imageRows,videoRows,best]=await Promise.all([
     getSettings(db,oid),
     db.prepare('SELECT id,name_ar,city,slug FROM branches WHERE org_id=? ORDER BY id').all(oid),
     db.prepare('SELECT id,name,unit,category,reference_price,notes,min_qty FROM products WHERE org_id=? AND active=1 ORDER BY sort_order,id').all(oid),
     // Image metadata only (never bytes in the catalog): one indexed query.
     db.prepare('SELECT product_id,mime,size,updated_at FROM product_images WHERE org_id=?').all(oid).catch(()=>[]),
+    db.prepare('SELECT product_id,mime,size,updated_at FROM product_videos WHERE org_id=?').all(oid).catch(()=>[]),
     storePlus.bestSellers(db,oid).catch(()=>({}))]);
   const imageByProduct=Object.fromEntries(imageRows.map(r=>[r.product_id,r]));
+  const videoByProduct=Object.fromEntries((videoRows||[]).map(r=>[r.product_id,r]));
   const products=productRows
     .map(p=>({...p,price:p.reference_price,price_known:p.reference_price!==null,
       has_image:Boolean(imageByProduct[p.id]),
       image_url:imageByProduct[p.id]
         ?`/api/store/products/${p.id}/image?restaurant=${encodeURIComponent(org.slug)}&v=${encodeURIComponent(imageByProduct[p.id].updated_at)}`:null,
       image_updated_at:imageByProduct[p.id]?.updated_at||null,
+      has_video:Boolean(videoByProduct[p.id]),
+      video_url:videoByProduct[p.id]?`/api/store/products/${p.id}/video?restaurant=${encodeURIComponent(org.slug)}&v=${encodeURIComponent(videoByProduct[p.id].updated_at)}`:null,
+      video_mime:videoByProduct[p.id]?.mime||null,
       // Featured = family/gathering boxes the owner already priced; the
       // store highlights them, it never invents an offer or a discount.
       featured:/بوكس/.test(p.category||'')&&p.reference_price!==null&&p.reference_price>=50,
@@ -496,9 +513,12 @@ async function storeCatalog(db,slug=null) {
     coming_soon_branches:comingSoon, slots:growth.slotConfig(settings),
     slot_times:growth.slotTimes(settings),
     incentives:await marketing.storeIncentives(db,oid,settings),
-    loyalty:{points_per_10sar:Number(settings.loyalty_points_per_10sar||1),
-      max_discount_pct:Number(settings.loyalty_max_discount_pct||20),
-      note:'نقطة = 1 ر.س عند الاستبدال'},
+    loyalty:{enabled:settings.loyalty_owner_approved==='1'&&settings.incentive_loyalty==='1',
+      owner_approved:settings.loyalty_owner_approved==='1',
+      points_per_10sar:settings.loyalty_owner_approved==='1'?Number(settings.loyalty_points_per_10sar||0):null,
+      point_value_sar:settings.loyalty_owner_approved==='1'&&settings.loyalty_point_value_sar!==''?Number(settings.loyalty_point_value_sar):null,
+      max_discount_pct:settings.loyalty_owner_approved==='1'?Number(settings.loyalty_max_discount_pct||0):null,
+      note:settings.loyalty_owner_approved==='1'?'قواعد ولاء معتمدة من المالك':'الولاء موقوف حتى يعتمد المالك قيمه؛ الرصيد السابق محفوظ'},
     payment_methods:{cash_on_delivery:true,
       electronic_enabled:settings.payment_enabled==='1',
       electronic:['mada','apple_pay']},
@@ -565,11 +585,13 @@ async function createOrder(db,{branch_id,customer_name,customer_phone,customer_a
   let loyaltyRedeemed=0;
   const wantPoints=Math.floor(num(loyalty_redeem_points||0,'نقاط الولاء'));
   if (wantPoints>0) {
+    if (settings.loyalty_owner_approved!=='1'||settings.incentive_loyalty!=='1'||settings.loyalty_point_value_sar==='')
+      throw err('الولاء موقوف حتى يعتمد المالك قيمه؛ رصيدك محفوظ');
     if (wantPoints>customer.points_balance) throw err(`رصيد نقاطك ${customer.points_balance} فقط`);
     const cap=Math.floor(subtotal*Number(settings.loyalty_max_discount_pct||20)/100);
-    loyaltyRedeemed=Math.min(wantPoints,cap);
+    loyaltyRedeemed=Math.min(Math.floor(wantPoints*Number(settings.loyalty_point_value_sar)),cap);
     if (loyaltyRedeemed<=0) throw err('لا يمكن استبدال نقاط على هذا الطلب');
-    discount+=loyaltyRedeemed; // 1 point = 1 SAR
+    discount+=loyaltyRedeemed; // owner-approved point value
   }
   discount=growth.round2(Math.min(discount,subtotal));
   const discounted=growth.round2(subtotal-discount);
@@ -717,9 +739,10 @@ async function transitionOrder(db,user,id,{status,courier_id=null,delivery_code=
     await growth.saveDeliveryProof(db,id,courierId||user.id,proof_photo);
   if (status==='delivered' && o.customer_id && !o.loyalty_earned) {
     const settings=await getSettings(db,user.org_id);
+    if (settings.loyalty_owner_approved==='1'&&settings.incentive_loyalty==='1') {
     const earned=Math.floor((o.total_sar||0)/10)*Number(settings.loyalty_points_per_10sar||1);
     if (earned>0) { await growth.loyaltyMove(db,user.org_id,o.customer_id,id,'earn',earned,'نقاط تسليم '+o.code);
-      await db.prepare('UPDATE orders SET loyalty_earned=? WHERE id=?').run(earned,id); }
+      await db.prepare('UPDATE orders SET loyalty_earned=? WHERE id=?').run(earned,id); } }
   }
   if (status==='cancelled') { // refund coupon use + redeemed points, once
     if (o.coupon_code) await db.prepare('UPDATE coupons SET used_count=CASE WHEN used_count>0 THEN used_count-1 ELSE 0 END WHERE org_id=? AND code=?').run(user.org_id,o.coupon_code);

@@ -84,7 +84,7 @@ async function checkLateOrders(db,user,{lateMinutes=60}={}) {
 async function courierRows(db,user) {
   const rows = await db.prepare(`SELECT u.id,u.name,u.email,u.phone,COALESCE(u.active,1) active,
     COALESCE(u.courier_status,'available') courier_status,COALESCE(u.courier_max_active,3) courier_max_active,
-    u.courier_zone,
+    u.courier_zone,u.location_sharing,u.location_lat,u.location_lng,u.location_updated_at,
     (SELECT COUNT(*) FROM orders o WHERE o.courier_id=u.id AND o.status IN ('new','confirmed','preparing','ready','out_for_delivery')) active_deliveries,
     (SELECT COUNT(*) FROM orders o WHERE o.courier_id=u.id AND o.status='delivered') delivered_total,
     (SELECT COUNT(*) FROM orders o WHERE o.courier_id=u.id AND o.delivery_failed_at IS NOT NULL) failed_total
@@ -328,6 +328,10 @@ async function customerCourierWhatsapp(db,order,settings){
   return phone?waLink(phone,'مرحباً، بخصوص طلبي '+order.code):null;
 }
 
+function haversineKm(a,b,c,d){const R=6371,toRad=x=>x*Math.PI/180;
+  const dLat=toRad(c-a),dLng=toRad(d-b);
+  const h=Math.sin(dLat/2)**2+Math.cos(toRad(a))*Math.cos(toRad(c))*Math.sin(dLng/2)**2;
+  return Math.round(2*R*Math.asin(Math.sqrt(h))*10)/10;}
 async function assignmentSuggestion(db,user,orderId) {
   assertCan(user,'orders.read');
   const o = await db.prepare('SELECT * FROM orders WHERE id=? AND org_id=?').get(orderId,user.org_id);
@@ -345,13 +349,18 @@ async function assignmentSuggestion(db,user,orderId) {
     const zoneText = `${o.customer_neighborhood||''} ${o.delivery_zone||''} ${o.customer_address||''}`;
     if (c.courier_zone && zoneText.includes(c.courier_zone)) { score+=30; reasons.push('نفس الحي/المنطقة'); }
     if (c.courier_status==='available') { score+=15; reasons.push('متاح'); }
+    let distanceKm=null;
+    if (Number(c.location_sharing)===1&&validLatLng(c.location_lat,c.location_lng)&&validLatLng(o.customer_lat,o.customer_lng)){
+      distanceKm=haversineKm(Number(c.location_lat),Number(c.location_lng),Number(o.customer_lat),Number(o.customer_lng));
+      score+=Math.max(0,30-distanceKm*3); reasons.push(`الأقرب جغرافياً ~${distanceKm} كم من العميل (موقع بإذنه أثناء الوردية)`);
+    }
     score += Math.max(0,15-Number(c.active_deliveries)*5);
     reasons.push(`حمل حالي ${c.active_deliveries}/${c.courier_max_active}`);
     return { key:'u:'+c.id,status:c.courier_status,active_orders:Number(c.active_deliveries),
       courier_id:c.id,courier_profile_id:null,has_login:true,name:c.name,phone:c.phone,eligible,score,
       active_deliveries:Number(c.active_deliveries),capacity_left:c.capacity_left,
       courier_status:c.courier_status,courier_status_ar:c.courier_status_ar,
-      branches:c.branches,zone:c.courier_zone,reasons };
+      branches:c.branches,zone:c.courier_zone,distance_km:distanceKm,reasons };
   });
   const profiles=await profileRows(db,user).catch(()=>[]);
   for(const pr of profiles){
@@ -381,7 +390,7 @@ async function assignmentSuggestion(db,user,orderId) {
     suggested_courier_profile_id:best?.courier_profile_id??null,
     suggested:best?{key:best.key,name:best.name,has_login:best.has_login}:null,
     candidates:ranked,
-    note:'اقتراح حسب الفرع والحي والحمل والحالة — الإسناد الفعلي باعتماد المشرف فقط' };
+    note:'اقتراح حسب الفرع والقرب الجغرافي إن شارك المندوب موقعه بإذنه والحي والحمل والحالة — الإسناد الفعلي باعتماد المشرف مع تجاوز يدوي' };
 }
 async function assignCourier(db,user,orderId,courierId,{note=null}={}) {
   assertCan(user,'orders.write');
@@ -468,6 +477,23 @@ async function failDelivery(db,user,orderId,reason) {
 /* ---------- courier performance / daily report ---------- */
 const minutesBetween = (a,b)=>a&&b?Math.max(0,(new Date(b)-new Date(a))/60000):null;
 async function courierPerformance(db,user,{date=mv.today()}={}) {
+  const settings=await require('./ops').getSettings(db,user.org_id).catch(()=>({}));
+  const incentiveOn=settings.courier_incentives_enabled==='1';
+  const perDelivery=settings.courier_incentive_per_delivery_sar===''?null:Number(settings.courier_incentive_per_delivery_sar);
+  const ontimeBonus=settings.courier_incentive_ontime_bonus_sar===''?null:Number(settings.courier_incentive_ontime_bonus_sar);
+  const dailyTarget=settings.courier_incentive_daily_target===''?null:Number(settings.courier_incentive_daily_target);
+  const targetBonus=settings.courier_incentive_target_bonus_sar===''?null:Number(settings.courier_incentive_target_bonus_sar);
+  const lateMin=Number(settings.order_late_minutes||60);
+  const incentiveFor=(deliveredTodayRows)=>{
+    if(!incentiveOn||perDelivery===null) return {enabled:false,amount_sar:null,
+      note:'الحوافز موقوفة حتى يعتمد المالك قيمها من لوحته؛ الأداء ظاهر بلا مبلغ مخترع'};
+    const ontime=deliveredTodayRows.filter(o=>{const m=minutesBetween(o.picked_up_at||o.assigned_at,o.delivered_at);return m!==null&&m<=lateMin;}).length;
+    let amount=deliveredTodayRows.length*perDelivery+(ontimeBonus?ontime*ontimeBonus:0);
+    if(dailyTarget&&targetBonus&&deliveredTodayRows.length>=dailyTarget) amount+=targetBonus;
+    return {enabled:true,amount_sar:Math.round(amount*100)/100,per_delivery_sar:perDelivery,
+      ontime_count:ontime,ontime_bonus_sar:ontimeBonus,daily_target:dailyTarget,target_bonus_sar:targetBonus,
+      note:'حافز محسوب من قيم معتمدة مدخلة من المالك وطلبات مسلّمة فعلية اليوم'};
+  };
   const couriers = user.role==='courier'
     ? (await courierRows(db,user)).filter(c=>c.id===user.id)
     : await courierRows(db,user);
@@ -494,7 +520,7 @@ async function courierPerformance(db,user,{date=mv.today()}={}) {
       delivered_today:todayDelivered.length,delivered_total:delivered.length,
       avg_delivery_minutes_today:avg(durations),avg_delivery_minutes_total:avg(allDurations),
       failed_today:failedToday,failed_total:Number(c.failed_total),
-      rating_avg:fb.avg===null?null:Math.round(Number(fb.avg)*10)/10,rating_count:Number(fb.n) };
+      rating_avg:fb.avg===null?null:Math.round(Number(fb.avg)*10)/10,rating_count:Number(fb.n),incentive:incentiveFor(todayDelivered) };
     row.daily_report = `تقرير مندوب درة العنب — ${c.name} ${date}\nمسلّم اليوم: ${row.delivered_today} · نشط الآن: ${row.active_deliveries} · تعذر اليوم: ${row.failed_today}\nمتوسط زمن التوصيل اليوم: ${row.avg_delivery_minutes_today??'—'} دقيقة · التقييم: ${row.rating_avg??'—'} (${row.rating_count})`;
     row.whatsapp_link = waLink(c.phone,row.daily_report);
     out.push(row);
@@ -512,7 +538,7 @@ async function courierPerformance(db,user,{date=mv.today()}={}) {
         delivered_today:todayDelivered.length,delivered_total:delivered.length,
         avg_delivery_minutes_today:avg(dur(todayDelivered)),avg_delivery_minutes_total:avg(dur(delivered)),
         failed_today:failed.filter(o=>mv.riyadhDate(o.delivery_failed_at)===date).length,
-        failed_total:failed.length,rating_avg:null,rating_count:0};
+        failed_total:failed.length,rating_avg:null,rating_count:0,incentive:incentiveFor(todayDelivered)};
       row.daily_report=`تقرير مندوب درة العنب — ${pr.name} ${date}\nمسلّم اليوم: ${row.delivered_today} · نشط الآن: ${row.active_deliveries} · تعذر اليوم: ${row.failed_today}\nمتوسط زمن التوصيل اليوم: ${row.avg_delivery_minutes_today??'—'} دقيقة\nملف بلا حساب دخول بعد`;
       row.whatsapp_link=waLink(pr.phone,row.daily_report);
       out.push(row);

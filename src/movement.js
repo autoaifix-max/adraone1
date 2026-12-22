@@ -112,8 +112,11 @@ async function dayView(db, user, branchId, date=today()) {
     sold:a.sold+(l.sold??0), waste:a.waste+l.waste_total, remaining:a.remaining+(l.closing_remaining??0) }),
     {carryover:0,received:0,transfer_in:0,transfer_out:0,available:0,sold:0,waste:0,remaining:0});
   const attachments = await db.prepare('SELECT id,filename,mime,size,uploaded_by,created_at FROM attachments WHERE day_id=?').all(day.id);
+  const corrections = await db.prepare(`SELECT c.*,u.name user_name,p.name product FROM day_corrections c
+    JOIN day_lines l ON l.id=c.line_id JOIN products p ON p.id=l.product_id
+    LEFT JOIN users u ON u.id=c.user_id WHERE c.day_id=? ORDER BY c.id DESC`).all(day.id).catch(()=>[]);
   return { day:{...day,status_ar:STATUS_AR[day.status],branch:(await branchRow(db,branchId)).name_ar},
-    lines, totals, attachments, source:'إدخال يدوي في أدرى (حركة كميات)', date };
+    lines, totals, attachments, corrections, source:'إدخال يدوي في أدرى (حركة كميات)', date };
 }
 function assertDayWritable(day) { if (day.status==='closed') throw err('اليوم معتمد ومغلق؛ التعديل بصلاحية الإدارة مع سبب','CLOSED'); }
 async function saveReceiving(db, user, branchId, date, lines=[]) {
@@ -146,22 +149,33 @@ async function startSuggestions(db,user,branchId,date=today()){
   const yesterday=yDay?await db.prepare('SELECT product_id,received FROM day_lines WHERE day_id=?').all(yDay.id):[];
   const prep=await db.prepare("SELECT id,status FROM prep_orders WHERE org_id=? AND target_date=? AND status='approved'").get(user.org_id,date);
   const prepLines=prep?await db.prepare(`SELECT l.product_id,l.approved_qty FROM prep_order_lines l JOIN products p ON p.id=l.product_id WHERE l.prep_order_id=? AND l.branch_id=? AND p.category IN ('ورق عنب','ملفوف','محاشي')`).all(prep.id,branchId):[];
+  const labRows=await db.prepare(`SELECT i.product_id,i.qty_dispatched,i.qty_requested,i.qty_received,f.code,f.status
+    FROM factory_order_items i JOIN factory_orders f ON f.id=i.factory_order_id
+    JOIN products p ON p.id=i.product_id
+    WHERE f.org_id=? AND f.branch_id=? AND f.status='received' AND f.received_date=?
+      AND p.category IN ('ورق عنب','ملفوف','محاشي')`).all(user.org_id,branchId,date).catch(()=>[]);
+  const labBy={}; for(const r of labRows){const x=labBy[r.product_id]??={product_id:r.product_id,received:0,dispatched:0,codes:[]};
+    x.received+=Number(r.qty_received||0); x.dispatched+=Number(r.qty_dispatched??r.qty_requested??0); x.codes.push(r.code);}
+  const labLines=Object.values(labBy).map(x=>({...x,difference:Math.round((x.dispatched-x.received)*100)/100}));
   return {date,yesterday:{date:yDate,available:yesterday.some(l=>l.received>0),
       lines:yesterday.map(l=>({product_id:l.product_id,received:l.received}))},
     prep:{available:prepLines.some(l=>(l.approved_qty||0)>0),
-      lines:prepLines.map(l=>({product_id:l.product_id,received:l.approved_qty??0}))}};
+      lines:prepLines.map(l=>({product_id:l.product_id,received:l.approved_qty??0}))},
+    lab:{available:labLines.some(l=>l.received>0),lines:labLines,
+      note:'خرج معمل أكّد الفرع استلامه فعلياً؛ الفرق = خرج − مستلم، والتعبئة مسودة مراجعة لا تضيف مرتين لأنها تضبط المستلم لا تجمعه'}};
 }
 async function fillReceiving(db,user,branchId,date,source){
   assertCan(user,'day.write');
   const day=await ensureDay(db,user,branchId,date); assertDayWritable(day);
   const sug=await startSuggestions(db,user,branchId,date);
-  const src=source==='prep'?sug.prep:source==='yesterday'?sug.yesterday:null;
-  if(!src) throw err('مصدر التعبئة: yesterday أو prep');
+  const src=source==='prep'?sug.prep:source==='yesterday'?sug.yesterday:source==='lab'?sug.lab:null;
+  if(!src) throw err('مصدر التعبئة: yesterday أو prep أو lab');
   if(!src.available) throw err(source==='prep'
     ?'لا أمر تجهيز معتمد لهذا التاريخ؛ ولّده واعتمده من الذكاء والقرار أولاً'
+    :source==='lab'?'لا خرج معمل مؤكد الاستلام لهذا الفرع والتاريخ؛ أكّد الاستلام من تطبيق المعمل أولاً'
     :'لا كميات مستلمة أمس لهذا الفرع للتعبئة منها');
   const view=await saveReceiving(db,user,branchId,date,src.lines.map(l=>({...l,
-    source:source==='prep'?'أمر تجهيز معمل معتمد':'تعبئة من كمية أمس'})));
+    source:source==='prep'?'أمر تجهيز معمل معتمد':source==='lab'?'خرج معمل مؤكد الاستلام':'تعبئة من كمية أمس'})));
   await audit(db,{orgId:user.org_id,userId:user.id,action:'day.receiving.fill',entity:`day:${day.id}`,
     details:{branch_id:Number(branchId),date,source}});
   return {...view,filled_from:source,note:'مسودة معبأة للمراجعة والتعديل قبل جاهز للبيع'};
@@ -262,6 +276,32 @@ async function getAttachment(db,user,id) {
     data: Buffer.isBuffer(row.data) ? row.data : Buffer.from(row.data) };
 }
 
+async function branchReadiness(db,user,branchId,date=today()){
+  await assertBranchAccess(db,user,branchId);
+  const view=await dayView(db,user,branchId,date);
+  const branch=await branchRow(db,branchId);
+  const profiles=await db.prepare('SELECT * FROM courier_profiles WHERE org_id=? AND active=1').all(user.org_id).catch(()=>[]);
+  const linked=profiles.filter(x=>{try{return JSON.parse(x.branch_ids_json||'[]').map(Number).includes(Number(branchId));}catch(e){return false;}});
+  const accounts=await db.prepare(`SELECT u.id,u.name,u.courier_status FROM users u
+    JOIN user_branches ub ON ub.user_id=u.id WHERE u.org_id=? AND u.role='courier'
+    AND COALESCE(u.active,1)=1 AND ub.branch_id=?`).all(user.org_id,branchId).catch(()=>[]);
+  const openOrders=Number((await db.prepare(`SELECT COUNT(*) c FROM orders WHERE org_id=? AND branch_id=?
+    AND status IN ('new','confirmed','preparing','ready','out_for_delivery')`).get(user.org_id,branchId)).c);
+  const settingsRow=await db.prepare("SELECT value FROM settings WHERE org_id=? AND key='whatsapp_number'").get(user.org_id).catch(()=>null);
+  const checks=[
+    {key:'received',label:'مستلم بداية اليوم مدخل',done:view.totals.received>0||view.day.status==='ready'||view.day.status==='closed',
+      detail:`المستلم ${view.totals.received} · الحالة ${view.day.status_ar}`},
+    {key:'ready',label:'اليوم جاهز للبيع',done:['ready','closed'].includes(view.day.status),detail:view.day.status_ar},
+    {key:'couriers',label:'مناديب مرتبطون بالفرع',done:linked.length>0||accounts.length>0,
+      detail:`ملفات ${linked.length} · حسابات دخول ${accounts.length}${accounts.length?' · متاح '+accounts.filter(a=>a.courier_status==='available').length:''}`},
+    {key:'cashier',label:'كاشير التوصيل (طلبات مفتوحة ظاهرة)',done:true,detail:`طلبات مفتوحة الآن ${openOrders}`},
+    {key:'store',label:'متجر ورقم واتساب',done:Boolean(settingsRow?.value||process.env.ADRA_WHATSAPP_NUMBER),
+      detail:settingsRow?.value||process.env.ADRA_WHATSAPP_NUMBER?'رقم المتجر مضبوط لروابط wa.me':'رقم واتساب المتجر غير مضبوط في الإعدادات'},
+    {key:'connection',label:'اتصال قاعدة البيانات',done:true,detail:'استعلام اليوم نجح الآن'},
+  ];
+  return {branch_id:Number(branchId),branch:branch.name_ar,city:branch.city,date,checks,
+    ready:checks.every(c=>c.done),note:'فحص جاهزية من بيانات فعلية؛ لا يغيّر حالة اليوم ولا يرسل شيئاً'};
+}
 /* ---------- transfers ---------- */
 async function createTransfer(db,user,{from_branch_id,to_branch_id,product_id,qty,date=today(),note=null,idempotency_key=null}={}) {
   assertCan(user,'transfers');
@@ -372,5 +412,5 @@ async function forecastTomorrow(db,user,branchId) {
     source:'سجل إغلاقات أدرى الفعلي' };
 }
 module.exports = { WASTE_FIELDS, STATUS_AR, today, riyadhDate, listProducts, createProduct, updateProduct, ensureDay, dayView,
-  saveReceiving, startSuggestions, fillReceiving, markReady, saveClosingDraft, closingErrors, approveClose, correctClosed, saveAttachment, getAttachment,
+  saveReceiving, startSuggestions, fillReceiving, branchReadiness, markReady, saveClosingDraft, closingErrors, approveClose, correctClosed, saveAttachment, getAttachment,
   createTransfer, confirmTransfer, listTransfers, historyRows, dashboard, forecastTomorrow };

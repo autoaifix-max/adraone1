@@ -131,6 +131,7 @@ test('5 coupons: percent/fixed/free-delivery, limits, expiry, impact',async()=>{
 
 test('6 loyalty + addresses + profile/reorder identity (phone+token, no password)',async()=>{
   const {db,owner,mgrF,branches,byName}=await fixture();
+  await ops.setSettings(db,owner,{loyalty_owner_approved:'1',incentive_loyalty:'1',loyalty_points_per_10sar:'1',loyalty_point_value_sar:'1',loyalty_max_discount_pct:'20'});
   const o=await ops.createOrder(db,{branch_id:branches[0].id,customer_name:'عميل',customer_phone:'0500000007',
     fulfillment:'delivery',delivery_zone:'داخل الحي (قريب)',customer_address:'حي القادسية شارع 1',
     items:[{product_id:byName('بوكس العائلة 50 حبة').id,qty:1}]});
@@ -245,7 +246,7 @@ test('HTTP growth: slots, coupon validate, feedback, profile, export download, r
     const cat=await fetch(base+'/api/store/catalog').then(r=>r.json());
     assert.ok(cat.delivery.zones.length>=1); assert.ok(cat.slot_times.length>=1);
     const slots=await fetch(base+'/api/store/slots').then(r=>r.json());
-    assert.equal(slots.branches.length,3); assert.ok(slots.suggestion.suggested_branch);
+    assert.equal(slots.branches.length,10); assert.ok(slots.suggestion.suggested_branch);
     const kubba=cat.products.find(p=>p.name==='كبة');
     const created=await post('/api/store/orders',{branch_id:cat.branches[0].id,customer_name:'عميل',
       customer_phone:'0500000011',coupon_code:'HTTP10',items:[{product_id:kubba.id,qty:20}]}).then(r=>r.json());
@@ -266,7 +267,7 @@ test('HTTP growth: slots, coupon validate, feedback, profile, export download, r
     const setup=await fetch(base+'/api/whatsapp/setup',{headers:{Authorization:'Bearer '+ownerToken}}).then(r=>r.json());
     assert.equal(setup.live_activation,false);
     const stock=await fetch(base+'/api/stockout',{headers:{Authorization:'Bearer '+ownerToken}}).then(r=>r.json());
-    assert.equal(stock.branches.length,3);
+    assert.equal(stock.branches.length,10);
   } finally { server.close(); await db.close(); }
 });
 

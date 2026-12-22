@@ -918,7 +918,7 @@ async function linkPosCustomer(db,saleId){
   await db.prepare('UPDATE customers SET preferred_channel=?,last_seen_at=?,updated_at=? WHERE id=?')
     .run('pos',now(),now(),customer.id);
   const settings=await ops.getSettings(db,sale.org_id);
-  const earned=Math.floor((sale.total_sar||0)/10)*Number(settings.loyalty_points_per_10sar||1);
+  const earned=(settings.loyalty_owner_approved==='1'&&settings.incentive_loyalty==='1')?Math.floor((sale.total_sar||0)/10)*Number(settings.loyalty_points_per_10sar||0):0;
   const already=await db.prepare("SELECT id FROM loyalty_ledger WHERE org_id=? AND customer_id=? AND kind='pos_earn' AND note=?")
     .get(sale.org_id,customer.id,'نقاط كاشير '+sale.code);
   if(earned>0&&!already)await growth.loyaltyMove(db,sale.org_id,customer.id,null,'pos_earn',earned,'نقاط كاشير '+sale.code);
