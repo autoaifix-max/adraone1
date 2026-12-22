@@ -32,6 +32,10 @@ const storePlus = require('./store-plus');
 const owner = require('./owner');
 const opsPlus = require('./ops-plus');
 const labAccess = require('./lab-access');
+const x20System = require('./x20-system');
+const x20Store = require('./x20-store');
+const x20Courier = require('./x20-courier');
+const x20Lab = require('./x20-lab');
 const { toCsv, toXlsx, toCsvRows, toXlsxRows } = require('./exporter');
 const { backupDb, verifyBackup, POSTGRES_BACKUP_MSG } = require('./backup');
 const { createLoginLimiter } = require('./ratelimit');
@@ -164,6 +168,22 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
         // server-side at order time, so 30s staleness cannot mis-sell.
         return send(res, 200, await ops.storeCatalog(db, q.restaurant||null), undefined,
           { 'Cache-Control': 'public, max-age=30, stale-while-revalidate=120' }, env);
+      }
+      if (url.pathname === '/api/store/availability' && req.method === 'GET') {
+        const oid = (await ops.orgBySlug(db, q.restaurant||null))?.id;
+        if (!oid) return send(res, 404, { error: 'متجر غير موجود' }, undefined, {}, env);
+        return send(res, 200, await x20Store.branchAvailability(db, oid, Number(q.branch_id||0), { date: q.date||undefined }), undefined, {}, env);
+      }
+      if (url.pathname === '/api/store/payment-methods' && req.method === 'GET') {
+        const oid = (await ops.orgBySlug(db, q.restaurant||null))?.id;
+        if (!oid) return send(res, 404, { error: 'متجر غير موجود' }, undefined, {}, env);
+        return send(res, 200, await x20Store.paymentMethodsStatus(db, oid, env), undefined, {}, env);
+      }
+      if (url.pathname === '/api/store/recovery-consent' && req.method === 'POST') {
+        const body = await json(req);
+        const oid = (body.restaurant_slug ? await ops.orgBySlug(db, body.restaurant_slug) : await ops.orgBySlug(db, null))?.id;
+        if (!oid) return send(res, 404, { error: 'متجر غير موجود' }, undefined, {}, env);
+        return send(res, 201, await x20Store.registerRecoveryConsent(db, oid, body), undefined, {}, env);
       }
       const prodImgM = url.pathname.match(/^\/api\/store\/products\/(\d+)\/image$/);
       if (prodImgM && req.method === 'GET') {
@@ -417,7 +437,7 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
       if (url.pathname.startsWith('/api/')) {
         const user = await authed(req); if (!user) return send(res, 401, { error: 'يلزم تسجيل الدخول' }, undefined, {}, env);
         // Courier isolation: own assigned orders only.
-        if (user.role === 'courier' && !['/api/me','/api/logout','/api/orders','/api/scan','/api/courier/board','/api/smart/route','/api/notifications','/api/courier/status','/api/courier/location','/api/couriers/performance','/api/courier-app/today','/api/courier-app/shift/start','/api/courier-app/shift/end','/api/courier-app/action','/api/courier-app/push/config','/api/courier-app/push/subscribe','/api/courier-app/push/unsubscribe','/api/courier-app/push/test'].includes(url.pathname)
+        if (user.role === 'courier' && !['/api/me','/api/logout','/api/orders','/api/scan','/api/courier/board','/api/smart/route','/api/notifications','/api/courier/status','/api/courier/location','/api/couriers/performance','/api/courier-app/today','/api/courier-app/shift/start','/api/courier-app/shift/end','/api/courier-app/action','/api/courier-app/push/config','/api/courier-app/push/subscribe','/api/courier-app/push/unsubscribe','/api/courier-app/push/test','/api/courier/batch','/api/courier/cash-settlement','/api/courier/eta','/api/courier/incentives','/api/courier/safety'].includes(url.pathname)
             && !/^\/api\/orders\/\d+\/(transition|fail-delivery|print)$/.test(url.pathname)
             && !/^\/api\/notifications\/\d+\/ack$/.test(url.pathname))
           return send(res, 403, { error: 'حساب المندوب يصل إلى طلباته المسندة فقط' }, undefined, {}, env);
@@ -438,7 +458,7 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
         if (user.role === 'order_receiver' && url.pathname === '/api/settings' && req.method !== 'GET')
           return send(res, 403, { error: 'الإعدادات للإدارة العليا' }, undefined, {}, env);
         if (user.role === 'lab_manager'
-            && !['/api/me','/api/logout','/api/change-password','/api/products','/api/notifications','/api/lab/board','/api/lab/production','/api/lab/dispatch','/api/lab/labs','/api/factory-orders','/api/purchases/board','/api/purchases','/api/suppliers','/api/home'].includes(url.pathname)
+            && !['/api/me','/api/logout','/api/change-password','/api/products','/api/notifications','/api/lab/board','/api/lab/production','/api/lab/dispatch','/api/lab/labs','/api/factory-orders','/api/purchases/board','/api/purchases','/api/suppliers','/api/home','/api/lab/plan','/api/lab/batches','/api/lab/yield','/api/lab/qc','/api/lab/raw-draft','/api/lab/production-log'].includes(url.pathname)
             && !/^\/api\/factory-orders\/\d+\/transition$/.test(url.pathname)
             && !/^\/api\/purchases\/\d+\/(ordered|receive|cancel)$/.test(url.pathname)
             && !/^\/api\/notifications\/\d+\/ack$/.test(url.pathname))
@@ -761,7 +781,10 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
         }
         const ordM = url.pathname.match(/^\/api\/orders\/(\d+)\/transition$/);
         if (ordM && req.method === 'POST') {
-          const updated = await ops.transitionOrder(db, user, Number(ordM[1]), await json(req));
+          const tBody = await json(req);
+          const updated = await ops.transitionOrder(db, user, Number(ordM[1]), tBody);
+          if (['confirmed','preparing','ready'].includes(tBody.status))
+            await x20System.deductBoxComponents(db, Number(ordM[1])).catch(()=>{});
           if (['preparing','ready','delivered'].includes(updated.status))
             updated.inventory_deduction = await modern.deductForOrder(db, updated.id, user.id)
               .catch(e => ({ deducted:false, error:e.message }));
@@ -1252,6 +1275,96 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
           return send(res, 200, { rows: await db.prepare(`SELECT c.*,u.name user_name,p.name product FROM day_corrections c
             JOIN users u ON u.id=c.user_id JOIN day_lines l ON l.id=c.line_id JOIN products p ON p.id=l.product_id
             JOIN branch_days d ON d.id=c.day_id WHERE d.org_id=? ORDER BY c.id DESC LIMIT 100`).all(user.org_id) }, undefined, {}, env);
+
+        /* ---- X20: system/store/courier/lab twenty ---- */
+        if (url.pathname.startsWith('/api/owner/') && ['exceptions','forecast-tomorrow','profitability','audit-trail','channels','dual-approvals'].some(k=>url.pathname.startsWith('/api/owner/'+k))) {
+          if (user.role !== 'owner') return send(res,403,{error:'للمالك فقط'},undefined,{},env);
+          if (url.pathname === '/api/owner/exceptions' && req.method==='GET')
+            return send(res,200,await x20System.ownerExceptions(db,user.org_id,new Date().toISOString()),undefined,{},env);
+          if (url.pathname === '/api/owner/forecast-tomorrow' && req.method==='GET')
+            return send(res,200,await x20System.forecastTomorrow(db,user.org_id,q.date||null),undefined,{},env);
+          if (url.pathname === '/api/owner/profitability' && req.method==='GET')
+            return send(res,200,await x20System.profitability(db,user.org_id,q.from||null,q.to||null),undefined,{},env);
+          if (url.pathname === '/api/owner/audit-trail' && req.method==='GET')
+            return send(res,200,await x20System.auditTrail(db,user.org_id,{action:q.action,user_id:q.user_id?Number(q.user_id):undefined,entity:q.entity,from:q.from,to:q.to,limit:q.limit?Number(q.limit):undefined,offset:q.offset?Number(q.offset):undefined}),undefined,{},env);
+          if (url.pathname === '/api/owner/channels' && req.method==='GET')
+            return send(res,200,await x20Store.channelsModel(db,user.org_id),undefined,{},env);
+          if (url.pathname === '/api/owner/channels/import' && req.method==='POST')
+            return send(res,201,await x20Store.importChannelOrder(db,user.org_id,await json(req)),undefined,{},env);
+          if (url.pathname === '/api/owner/channels/listing' && req.method==='POST')
+            return send(res,200,await x20Store.upsertChannelListing(db,user.org_id,await json(req)),undefined,{},env);
+          if (url.pathname === '/api/owner/recovery' && req.method==='GET')
+            return send(res,200,await x20Store.recoveryCandidates(db,user.org_id,{inactive_days:q.inactive_days?Number(q.inactive_days):undefined}),undefined,{},env);
+          if (url.pathname === '/api/owner/dual-approvals' && req.method==='GET')
+            return send(res,200,await x20System.listDualApprovals(db,user.org_id,{status:q.status||undefined}),undefined,{},env);
+          if (url.pathname === '/api/owner/dual-approvals' && req.method==='POST') {
+            const b=await json(req);
+            return send(res,201,await x20System.requestDualApproval(db,user.org_id,{...b,requested_by:user.id}),undefined,{},env);
+          }
+          const daM=url.pathname.match(/^\/api\/owner\/dual-approvals\/(\d+)\/decide$/);
+          if (daM && req.method==='POST') {
+            const b=await json(req);
+            return send(res,200,await x20System.decideDualApproval(db,user.org_id,Number(daM[1]),{...b,decided_by:user.id}),undefined,{},env);
+          }
+        }
+        if (url.pathname.startsWith('/api/courier/') && ['batch','cash-settlement','eta','incentives','safety'].includes(url.pathname.split('/')[3])) {
+          const courierId = user.role==='courier' ? user.id : (q.courier_id?Number(q.courier_id):user.id);
+          if (url.pathname === '/api/courier/batch' && req.method==='GET') {
+            const rows=await db.prepare("SELECT * FROM orders WHERE org_id=? AND courier_id=? AND status IN ('confirmed','preparing','ready','out_for_delivery') ORDER BY created_at").all(user.org_id,courierId);
+            return send(res,200,x20Courier.batchOrders(rows),undefined,{},env);
+          }
+          if (url.pathname === '/api/courier/cash-settlement' && req.method==='GET')
+            return send(res,200,await x20Courier.cashSettlement(db,user.org_id,courierId,{date:q.date||date,branchId:q.branch_id?Number(q.branch_id):undefined}),undefined,{},env);
+          if (url.pathname === '/api/courier/cash-settlement' && req.method==='POST') {
+            const b=await json(req);
+            return send(res,200,await x20Courier.cashSettlement(db,user.org_id,courierId,{shiftId:b.shift_id||undefined,date:b.date||date,branchId:b.branch_id?Number(b.branch_id):undefined,receivedSar:b.received_sar,recordedBy:user.id}),undefined,{},env);
+          }
+          if (url.pathname === '/api/courier/eta' && req.method==='GET') {
+            const o=await db.prepare('SELECT * FROM orders WHERE id=? AND org_id=?').get(Number(q.order_id||0),user.org_id);
+            if(!o) return send(res,404,{error:'طلب غير موجود'},undefined,{},env);
+            if(user.role==='courier' && Number(o.courier_id)!==Number(user.id)) return send(res,403,{error:'طلب غير مسند إليك'},undefined,{},env);
+            const u=await db.prepare('SELECT location_sharing,location_lat,location_lng,location_updated_at FROM users WHERE id=?').get(o.courier_id||courierId);
+            const loc=u&&Number(u.location_sharing)===1?{lat:Number(u.location_lat),lng:Number(u.location_lng),sharing:true,updated_at:u.location_updated_at}:null;
+            const eta=x20Courier.etaForOrder(o,loc,new Date());
+            return send(res,200,{eta,delay:x20Courier.delayNotice(o,eta,new Date())},undefined,{},env);
+          }
+          if (url.pathname === '/api/courier/incentives' && req.method==='GET')
+            return send(res,200,await x20Courier.courierIncentives(db,user.org_id,courierId,q.period||undefined),undefined,{},env);
+          if (url.pathname === '/api/courier/safety' && req.method==='POST') {
+            const b=await json(req);
+            if(b.kind==='check') return send(res,200,await x20Courier.safetyCheck(db,user.org_id,courierId,b.location||null,new Date()),undefined,{},env);
+            return send(res,201,await x20Courier.raiseSafetyAlert(db,user.org_id,courierId,{note:b.note,orderId:b.order_id,location:b.location,clientKey:b.client_key}),undefined,{},env);
+          }
+        }
+        if (url.pathname.startsWith('/api/lab/') && ['plan','batches','yield','qc','raw-draft','production-log'].includes(url.pathname.split('/')[3])) {
+          const labKey=q.lab_key||null;
+          if (labKey) await labAccess.assertLabAccess(db,user,labKey);
+          if (url.pathname === '/api/lab/plan' && req.method==='GET')
+            return send(res,200,await x20Lab.dailyProductionPlan(db,user.org_id,labKey,q.date||date),undefined,{},env);
+          if (url.pathname === '/api/lab/batches' && req.method==='GET') {
+            const list=await x20Lab.listBatches(db,user.org_id,{lab_key:labKey||undefined});
+            return send(res,200,{...list,expiry:await x20Lab.expiryAlerts(db,user.org_id,{lab_key:labKey||undefined})},undefined,{},env);
+          }
+          if (url.pathname === '/api/lab/batches' && req.method==='POST') {
+            const b=await json(req); if(b.lab_key) await labAccess.assertLabAccess(db,user,b.lab_key);
+            if(b.action==='fifo') return send(res,200,await x20Lab.fifoAllocate(db,user.org_id,b),undefined,{},env);
+            return send(res,201,await x20Lab.createBatch(db,user.org_id,b),undefined,{},env);
+          }
+          if (url.pathname === '/api/lab/yield' && req.method==='GET')
+            return send(res,200,await x20Lab.yieldReport(db,user.org_id,{date:q.date||undefined,lab_key:labKey||undefined}),undefined,{},env);
+          if (url.pathname === '/api/lab/production-log' && req.method==='POST')
+            return send(res,201,await x20Lab.recordProductionLog(db,user.org_id,await json(req)),undefined,{},env);
+          if (url.pathname === '/api/lab/qc' && req.method==='GET')
+            return send(res,200,await x20Lab.listQcChecks(db,user.org_id,{lab_key:labKey||undefined,batch_id:q.batch_id?Number(q.batch_id):undefined}),undefined,{},env);
+          if (url.pathname === '/api/lab/qc' && req.method==='POST')
+            return send(res,201,await x20Lab.recordQcCheck(db,user.org_id,await json(req)),undefined,{},env);
+          if (url.pathname === '/api/lab/raw-draft' && req.method==='GET')
+            return send(res,200,await x20Lab.getRawDraft(db,user.org_id,q.date||date),undefined,{},env);
+          if (url.pathname === '/api/lab/raw-draft' && req.method==='POST') {
+            const b=await json(req);
+            return send(res,200,await x20Lab.rawMaterialDraft(db,user.org_id,b.date||date,b),undefined,{},env);
+          }
+        }
         return send(res, 404, { error: 'غير موجود' }, undefined, {}, env);
       }
       // Static files (local dev; on Vercel public/ is served by the platform).
