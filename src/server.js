@@ -265,6 +265,23 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
         const body = await json(req);
         return send(res, 200, await growth.customerProfile(db, (await ops.orgBySlug(db, body.restaurant_slug||null))?.id, body.phone, body.token), undefined, {}, env);
       }
+      if (url.pathname === '/api/store/otp/status' && req.method === 'GET')
+        return send(res, 200, growth.otpStatus(env), undefined, {}, env);
+      if (url.pathname === '/api/store/otp/request' && req.method === 'POST') {
+        const body = await json(req);
+        return send(res, 200, await growth.requestOtp(db,
+          (await ops.orgBySlug(db, body.restaurant_slug||null))?.id, body.phone, env), undefined, {}, env);
+      }
+      if (url.pathname === '/api/store/orders/manage' && req.method === 'POST') {
+        const body = await json(req);
+        return send(res, 200, await growth.manageScheduledOrder(db,
+          (await ops.orgBySlug(db, body.restaurant_slug||null))?.id, body), undefined, {}, env);
+      }
+      if (url.pathname === '/api/store/privacy' && req.method === 'POST') {
+        const body = await json(req);
+        return send(res, 200, await growth.customerPrivacy(db,
+          (await ops.orgBySlug(db, body.restaurant_slug||null))?.id, body), undefined, {}, env);
+      }
       if (url.pathname === '/api/store/reorder' && req.method === 'POST') {
         const key = `${clientIp(req, env)}|store-order`;
         const gate = limiter.check(key);

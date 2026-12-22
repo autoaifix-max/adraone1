@@ -324,7 +324,12 @@ async function customerProfile(db, orgId, phone, token) {
   const last = await db.prepare(`SELECT * FROM orders WHERE org_id=? AND customer_phone LIKE ?
     ORDER BY id DESC LIMIT 1`).get(orgId,'%'+p.slice(-9));
   const lastItems = last ? await db.prepare('SELECT product_id,product_name,unit,qty,unit_price FROM order_items WHERE order_id=?').all(last.id) : [];
-  return { phone:p, name:c.name, points_balance:c.points_balance, addresses,
+  const orderRows = await db.prepare(`SELECT id,code,branch_id,status,total_sar,scheduled_slot,created_at
+    FROM orders WHERE org_id=? AND customer_phone LIKE ? ORDER BY id DESC LIMIT 10`).all(orgId,'%'+p.slice(-9));
+  const orders = [];
+  for (const o of orderRows) orders.push({ ...o,
+    items: await db.prepare('SELECT product_id,product_name,unit,qty,unit_price FROM order_items WHERE order_id=?').all(o.id) });
+  return { phone:p, name:c.name, points_balance:c.points_balance, addresses, orders,
     loyalty_note:'نقطة لكل 10 ر.س تُحتسب عند التسليم؛ النقطة = 1 ر.س خصم بحد 20% من قيمة الأصناف (قابل للضبط)',
     last_order: last ? { code:last.code, branch_id:last.branch_id, status:last.status,
       total_sar:last.total_sar, items:lastItems } : null };
@@ -528,8 +533,71 @@ function whatsappSetup(env=process.env, settings={}) {
     note:'تجهيز فقط: لا تفعيل حي ولا إرسال رسمي دون بيانات WhatsApp Business من أبو مانع. روابط wa.me تعمل الآن.' };
 }
 
+/** OTP login: prepared but NOT enabled — no WhatsApp official/Telnyx or
+ * paid SMS channel is active, so no code is ever generated or sent here.
+ * When a channel is approved, implement the sender behind ADRA_OTP_CHANNEL
+ * with hashed storage, 5-minute expiry, attempt + rate limits. */
+function otpStatus(env = process.env) {
+  const channel = String(env.ADRA_OTP_CHANNEL || '').trim();
+  return { enabled: false, channel: channel || null,
+    note: 'دخول رمز التحقق قريباً: قناة واتساب الرسمية/SMS غير مفعلة بعد؛ الطلب كضيف والتحقق برمز تتبع طلب سابق يعملان الآن.' };
+}
+async function requestOtp(db, orgId, phone, env = process.env) {
+  return { ...otpStatus(env), sent: false };
+}
+/** Customer manages own scheduled order (proof = its tracking token):
+ * cancel/reschedule only before preparation starts. */
+async function manageScheduledOrder(db, orgId, { code, token, action, scheduled_slot } = {}) {
+  const o = await db.prepare('SELECT * FROM orders WHERE org_id=? AND code=?')
+    .get(orgId, String(code || '').trim().toUpperCase());
+  if (!o || !token || token !== o.tracking_token) throw err('تحقق غير صالح لهذا الطلب', 'FORBIDDEN');
+  if (!['new', 'confirmed'].includes(o.status))
+    throw err('بدأ تحضير الطلب؛ التعديل أو الإلغاء عبر الفرع مباشرة');
+  if (action === 'cancel') {
+    await db.prepare("UPDATE orders SET status='cancelled', updated_at=? WHERE id=?").run(now(), o.id);
+    await audit(db, { orgId, userId: null, action: 'order.customer_cancel', entity: `order:${o.id}` });
+    return { code: o.code, status: 'cancelled' };
+  }
+  if (action === 'reschedule') {
+    const when = new Date(scheduled_slot || '');
+    if (isNaN(when) || when <= new Date() || when > new Date(Date.now() + 14 * 864e5))
+      throw err('اختر موعداً مستقبلياً خلال 14 يوماً');
+    await db.prepare('UPDATE orders SET scheduled_slot=?, updated_at=? WHERE id=?')
+      .run(when.toISOString(), now(), o.id);
+    await audit(db, { orgId, userId: null, action: 'order.customer_reschedule', entity: `order:${o.id}` });
+    return { code: o.code, status: o.status, scheduled_slot: when.toISOString() };
+  }
+  throw err('إجراء غير معروف');
+}
+/** Privacy actions for the proven customer (phone + tracking token). */
+async function customerPrivacy(db, orgId, { phone, token, action, name } = {}) {
+  const profile = await customerProfile(db, orgId, phone, token);
+  const p = normalizePhone(phone);
+  const c = await db.prepare('SELECT * FROM customers WHERE org_id=? AND phone=?').get(orgId, p)
+    || await db.prepare('SELECT * FROM customers WHERE org_id=? AND phone LIKE ?').get(orgId, '%' + p.slice(-9));
+  if (action === 'export') return { exported_at: now(), profile };
+  if (action === 'rename') {
+    if (!String(name || '').trim()) throw err('الاسم مطلوب');
+    if (c) await db.prepare('UPDATE customers SET name=?, updated_at=? WHERE id=?')
+      .run(String(name).trim(), now(), c.id);
+    return { renamed: true, name: String(name).trim() };
+  }
+  if (action === 'delete') {
+    if (c) {
+      await db.prepare('DELETE FROM customer_addresses WHERE customer_id=?').run(c.id);
+      await db.prepare(`UPDATE customers SET name=NULL, points_balance=0,
+        consent_source=NULL, consent_at=NULL, updated_at=? WHERE id=?`).run(now(), c.id);
+    }
+    await audit(db, { orgId, userId: null, action: 'customer.self_delete', entity: `customer:${c?.id || 'unknown'}` });
+    return { deleted: true,
+      note: 'حُذفت عناوينك واسمك ونقاطك وموافقتك التسويقية؛ سجلات الطلبات التشغيلية تبقى لدى الفرع لأغراض المحاسبة.' };
+  }
+  throw err('إجراء غير معروف');
+}
+
 module.exports = { normalizePhone, arabicDigits, DEFAULT_ZONES, deliveryConfig, quoteDelivery, haversineKm, estimateDriveMinutes, slotConfig, slotTimes,
   listSlots, validateSlot, suggestBranch, createCoupon, updateCoupon, validateCoupon, listCoupons,
   upsertCustomer, saveAddress, loyaltyMove, customerProfile, submitFeedback, listFeedback,
+  otpStatus, requestOtp, manageScheduledOrder, customerPrivacy,
   stockoutForecast, courierBoard, saveDeliveryProof, weeklyExportRows, exportStatus,
   createStaff, listStaff, whatsappSetup, round2 };
