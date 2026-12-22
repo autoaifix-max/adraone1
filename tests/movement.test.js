@@ -25,7 +25,7 @@ before(async()=>{
 test('real catalog seeded editable, owner-confirmed prices and box sizes',async()=>{
   const names=(await mv.listProducts(db,owner)).map(p=>p.name);
   for(const n of ['ورق عنب كلاسيك','ورق عنب سبايسي','ملفوف كلاسيك','ملفوف سبايسي','محاشي مشكلة','كبة',
-    'فتة درة العنب صغير','فتة درة العنب كبير','بوكس العائلة 50 حبة','بوكس الجمعات 100 حبة'])
+    'فتة درة العنب صغير','فتة درة العنب كبير','بوكس العائلة المشكل','بوكس الجمعات المشكل'])
     assert.ok(names.includes(n),n);
   assert.equal(names.length,22);
   for(const n of ['بوكس ورق عنب 10 حبات','بوكس ورق عنب 80 حبة','بوكس ملفوف 20 حبة','بوكس ملفوف 40 حبة']) assert.ok(names.includes(n),n);

@@ -13,7 +13,7 @@ test('store improvement: catalog featured boxes, loyalty, payment honesty',async
   assert.ok(featured.length>=2,'family/gathering boxes featured');
   assert.ok(featured.every(p=>/بوكس/.test(p.category)&&p.price>=50&&p.price_known),
     'featured only owner-priced boxes, no invented offer');
-  assert.ok(cat.products.find(p=>p.name==='بوكس العائلة 50 حبة').featured);
+  assert.ok(cat.products.find(p=>p.name==='بوكس العائلة المشكل').featured);
   assert.ok(!cat.products.find(p=>p.name==='كبة').featured);
   assert.equal(cat.loyalty.enabled,false,'loyalty off until owner approves values (2026-12-22)');
   assert.equal(cat.loyalty.max_discount_pct,null,'no invented loyalty values');
@@ -81,7 +81,7 @@ test('store improvement HTTP: catalog cache header + order + track end to end',a
     assert.match(catRes.headers.get('cache-control')||'',/max-age=30/);
     const cat=await catRes.json();
     assert.equal(cat.products.length,22); assert.equal(cat.branches.length,9);
-    const box=cat.products.find(p=>p.name==='بوكس العائلة 50 حبة');
+    const box=cat.products.find(p=>p.name==='بوكس العائلة المشكل');
     const created=await fetch(base+'/api/store/orders',{method:'POST',
       headers:{'Content-Type':'application/json'},
       body:JSON.stringify({branch_id:cat.branches[1].id,customer_name:'عميل اختبار متجر',

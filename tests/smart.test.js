@@ -132,7 +132,7 @@ test('smart 6+7: assignment by coverage/load; courier route grouped + measured d
 
 test('smart 8+9: occasion box forecast labelled; photo checklist flags + human review, no fake vision',async()=>{
   const {db,owner,mgrF,branches,byName}=await fixture();
-  const box=byName('بوكس العائلة 50 حبة');
+  const box=byName('بوكس العائلة المشكل');
   for(let i=0;i<3;i++){ const o=await ops.createOrder(db,{branch_id:branches[0].id,customer_name:'عميل',
     customer_phone:'0500000013',items:[{product_id:box.id,qty:2}]}); await deliver(db,mgrF,o); }
   const occ=await smart.occasionForecast(db,owner);

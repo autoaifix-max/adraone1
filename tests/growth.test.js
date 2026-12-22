@@ -36,7 +36,7 @@ test('1 delivery: owner-approved policy (near free, >=50 free, far under 50 = 10
   // free at 50+ anywhere in Unaizah
   const free=await ops.createOrder(db,{branch_id:branches[0].id,customer_name:'عميل',customer_phone:'0500000001',
     fulfillment:'delivery',delivery_zone:'داخل عنيزة',customer_address:'حي القادسية',
-    items:[{product_id:byName('بوكس العائلة 50 حبة').id,qty:1}]});
+    items:[{product_id:byName('بوكس العائلة المشكل').id,qty:1}]});
   assert.equal(free.delivery_fee,0); assert.equal(free.total_sar,80);
   // pickup: no fee, no minimum (legacy behaviour intact)
   const pick=await ops.createOrder(db,{branch_id:branches[0].id,customer_name:'عميل',customer_phone:'0500000001',
@@ -134,13 +134,13 @@ test('6 loyalty + addresses + profile/reorder identity (phone+token, no password
   await ops.setSettings(db,owner,{loyalty_owner_approved:'1',incentive_loyalty:'1',loyalty_points_per_10sar:'1',loyalty_point_value_sar:'1',loyalty_max_discount_pct:'20'});
   const o=await ops.createOrder(db,{branch_id:branches[0].id,customer_name:'عميل',customer_phone:'0500000007',
     fulfillment:'delivery',delivery_zone:'داخل الحي (قريب)',customer_address:'حي القادسية شارع 1',
-    items:[{product_id:byName('بوكس العائلة 50 حبة').id,qty:1}]});
+    items:[{product_id:byName('بوكس العائلة المشكل').id,qty:1}]});
   assert.equal(o.total_sar,80); // free-over reached
   await deliver(db,mgrF,o);
   const profile=await growth.customerProfile(db,owner.org_id,'0500000007',o.tracking_token);
   assert.equal(profile.points_balance,8,'1 pt per 10 SAR on delivery');
   assert.equal(profile.addresses.length,1);
-  assert.equal(profile.last_order.items[0].product_name,'بوكس العائلة 50 حبة');
+  assert.equal(profile.last_order.items[0].product_name,'بوكس العائلة المشكل');
   await assert.rejects(()=>growth.customerProfile(db,owner.org_id,'0500000007','bad-token'),/تحقق غير صالح/);
   // redeem 8 points (cap 20% of 40 = 8)
   const o2=await ops.createOrder(db,{branch_id:branches[0].id,customer_name:'عميل',customer_phone:'0500000007',

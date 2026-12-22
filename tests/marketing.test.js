@@ -49,7 +49,7 @@ test('campaign: draft has no coupon, owner approval creates it, dispatch is cons
   const c2 = await addCustomer(db, owner.org_id, '966500000102');
   await addCustomer(db, owner.org_id, '966500000103', { marketingConsent: 0, whatsappConsent: 0 });
   await addOrder(db, owner, { customer: c1, branch: branches[0], total: 80,
-    items: [[byName('بوكس العائلة 50 حبة'), 1]] });
+    items: [[byName('بوكس العائلة المشكل'), 1]] });
   await marketing.recordOptout(db, owner, { phone: c2.phone, channel: 'all' });
 
   const preview = await marketing.audiencePreview(db, owner,
@@ -58,7 +58,7 @@ test('campaign: draft has no coupon, owner approval creates it, dispatch is cons
 
   const camp = await marketing.createCampaign(db, mgr, {
     title: 'بوكس نهاية الأسبوع', channel: 'whatsapp', audience: 'all_consented',
-    branch_id: branches[0].id, product_id: byName('بوكس العائلة 50 حبة').id,
+    branch_id: branches[0].id, product_id: byName('بوكس العائلة المشكل').id,
     goal: 'رفع طلبات الجمعة', budget_sar: 50, max_messages: 10,
     coupon_code: 'WEEKEND10', coupon_kind: 'percent', coupon_value: 10,
     coupon_min_subtotal: 50, coupon_max_uses: 20 }, settings);
@@ -92,7 +92,7 @@ test('campaign: draft has no coupon, owner approval creates it, dispatch is cons
   assert.equal(again.skipped_duplicates, 1);
 
   await addOrder(db, owner, { customer: c1, branch: branches[0], daysAgo: 0,
-    total: 72, coupon: 'WEEKEND10', discount: 8, items: [[byName('بوكس العائلة 50 حبة'), 1]] });
+    total: 72, coupon: 'WEEKEND10', discount: 8, items: [[byName('بوكس العائلة المشكل'), 1]] });
   await assert.rejects(() => marketing.recordCampaignSpend(db, owner, camp.id,
     { spent_sar: 60 }, settings), /يتجاوز ميزانية/);
   await marketing.recordCampaignSpend(db, owner, camp.id, { spent_sar: 20 }, settings);
@@ -136,7 +136,7 @@ test('birthday/occasion + abandoned cart automations need consent data', async (
   const { db, owner, branches, settings, byName } = await fixture();
   const c = await addCustomer(db, owner.org_id, '966500000301');
   await addOrder(db, owner, { customer: c, branch: branches[0], daysAgo: 2, total: 55,
-    items: [[byName('بوكس العائلة 50 حبة'), 1]] });
+    items: [[byName('بوكس العائلة المشكل'), 1]] });
   await assert.rejects(() => marketing.setCustomerOccasion(db, owner,
     { phone: c.phone, birthday_md: '12-21', consent: false }), /موافقة/);
   await marketing.setCustomerOccasion(db, owner,

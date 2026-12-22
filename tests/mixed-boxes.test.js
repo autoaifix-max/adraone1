@@ -3,15 +3,15 @@ const test=require('node:test'); const assert=require('node:assert/strict');
 const {openDb}=require('../src/db'); const {seed,ensureCatalog}=require('../src/seed');
 const ops=require('../src/ops'); const {productSource}=require('../src/product-source');
 
-// Owner-approved mixed boxes 2026-12-22: exact contents/prices, no duplicates.
+// Owner-approved mixed boxes 2026-12-22: verbatim names/descriptions/prices.
 const BOXES=[
-  ['بوكس اللمة 30 حبة',50,'10 ورق عنب + 10 ملفوف + 5 محاشي مشكلة + 5 كبة + فتة صغير'],
-  ['بوكس العائلة 50 حبة',80,'20 ورق عنب + 10 ملفوف + 10 محاشي مشكلة + 10 كبة + فتة صغير'],
-  ['بوكس الجمعات 100 حبة',150,'40 ورق عنب + 20 ملفوف + 20 محاشي مشكلة + 20 كبة + فتة صغير'],
-  ['بوكس المناسبات 125 حبة',200,'50 ورق عنب + 30 ملفوف + 25 محاشي مشكلة + 20 كبة + فتتان كبيرتان'],
+  ['بوكس اللمة المشكل',50,'10 حبات ورق عنب، و10 حبات ملفوف، و5 حبات محاشي مشكلة، و5 حبات كبة'],
+  ['بوكس العائلة المشكل',80,'20 حبة ورق عنب، و10 حبات ملفوف، و10 حبات محاشي مشكلة، و10 حبات كبة'],
+  ['بوكس الجمعات المشكل',150,'40 حبة ورق عنب، و20 حبة ملفوف، و20 حبة محاشي مشكلة، و20 حبة كبة'],
+  ['بوكس المناسبات المشكل',200,'50 حبة ورق عنب، و30 حبة ملفوف، و25 حبة محاشي مشكلة، و20 حبة كبة'],
 ];
 
-test('mixed boxes: catalog 22, approved prices/contents, branch packing only',async()=>{
+test('mixed boxes: catalog 22, approved names/prices/descriptions, branch packing',async()=>{
   const db=openDb(':memory:'); await seed(db,process.env,{enforceWorkHours:false});
   const cat=await ops.storeCatalog(db);
   assert.equal(cat.products.length,22);
@@ -29,16 +29,25 @@ test('mixed boxes: catalog 22, approved prices/contents, branch packing only',as
   await db.close();
 });
 
-test('mixed boxes: pre-existing 20-product catalog gains 2 boxes + contents once',async()=>{
+test('mixed boxes: live pre-rename catalog renamed in place, no duplicates',async()=>{
   const db=openDb(':memory:'); await seed(db,process.env,{enforceWorkHours:false});
-  // Simulate production before this batch: remove the two new boxes and
-  // clear contents of the two pre-existing boxes, then run ensureCatalog.
-  await db.prepare("DELETE FROM products WHERE name IN ('بوكس اللمة 30 حبة','بوكس المناسبات 125 حبة')").run();
-  await db.prepare("UPDATE products SET notes=NULL WHERE name IN ('بوكس العائلة 50 حبة','بوكس الجمعات 100 حبة')").run();
+  // Simulate production before the rename batch: old names, short notes.
+  const oldNames={'بوكس اللمة المشكل':'بوكس اللمة 30 حبة','بوكس العائلة المشكل':'بوكس العائلة 50 حبة',
+    'بوكس الجمعات المشكل':'بوكس الجمعات 100 حبة','بوكس المناسبات المشكل':'بوكس المناسبات 125 حبة'};
+  const ids={};
+  for(const [newName,oldName] of Object.entries(oldNames)){
+    const row=await db.prepare('SELECT id FROM products WHERE name=?').get(newName);
+    ids[newName]=row.id;
+    await db.prepare('UPDATE products SET name=?, notes=? WHERE id=?').run(oldName,'وصف قصير',row.id);
+  }
   await ensureCatalog(db);
   const cat=await ops.storeCatalog(db);
   assert.equal(cat.products.length,22);
-  for(const [name,,contents] of BOXES)
-    assert.ok(cat.products.find(p=>p.name===name).notes.includes(contents),name);
+  for(const [name,,contents] of BOXES){
+    const p=cat.products.find(x=>x.name===name);
+    assert.ok(p,name+' renamed');
+    assert.equal(p.id,ids[name],name+' same product id');
+    assert.ok(p.notes.includes(contents),name+' full description');
+  }
   await db.close();
 });

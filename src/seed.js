@@ -58,17 +58,29 @@ const CATALOG = [
   ['بوكس ملفوف 30 حبة','بوكس','بوكسات',69,30,null],
   ['بوكس ملفوف 40 حبة','بوكس','بوكسات',70,40,null],
   ['بوكس ملفوف 80 حبة','بوكس','بوكسات',71,80,null],
-  // Mixed boxes approved by owner 2026-12-22 (contents in notes, shown in
-  // store; grape/malfouf half classic half spicy, swappable via order note).
-  // Priced at the exact sum of component list prices; packaging cost is not
-  // included. Boxes are packed at branches (product-source), no component
-  // stock deduction exists, so contents travel as product notes to branch.
-  ['بوكس اللمة 30 حبة','بوكس','بوكسات',59,50,'30 حبة وفتة صغير: 10 ورق عنب + 10 ملفوف + 5 محاشي مشكلة + 5 كبة + فتة صغير. ورق العنب والملفوف نصف كلاسيك ونصف سبايسي، وقابلان للتبديل بملاحظة الطلب.'],
-  ['بوكس العائلة 50 حبة','بوكس','بوكسات',60,80,'50 حبة وفتة صغير: 20 ورق عنب + 10 ملفوف + 10 محاشي مشكلة + 10 كبة + فتة صغير. ورق العنب والملفوف نصف كلاسيك ونصف سبايسي، وقابلان للتبديل بملاحظة الطلب.'],
-  ['بوكس الجمعات 100 حبة','بوكس','بوكسات',61,150,'100 حبة وفتة صغير: 40 ورق عنب + 20 ملفوف + 20 محاشي مشكلة + 20 كبة + فتة صغير. ورق العنب والملفوف نصف كلاسيك ونصف سبايسي، وقابلان للتبديل بملاحظة الطلب.'],
-  ['بوكس المناسبات 125 حبة','بوكس','بوكسات',72,200,'125 حبة وفتتان كبيرتان: 50 ورق عنب + 30 ملفوف + 25 محاشي مشكلة + 20 كبة + فتتان كبيرتان. ورق العنب والملفوف نصف كلاسيك ونصف سبايسي، وقابلان للتبديل بملاحظة الطلب.'],
+  // Mixed boxes approved by owner 2026-12-22; names/descriptions verbatim
+  // from his approved details file (same day). Priced at the exact sum of
+  // component list prices; packaging cost is not included. Boxes are packed
+  // at branches (product-source), no component stock deduction exists, so
+  // contents travel as product notes to the branch with the order.
+  ['بوكس اللمة المشكل','بوكس','بوكسات',59,50,'بوكس مشكل من درة العنب يجمع أصنافنا في علبة واحدة مقسمة: 10 حبات ورق عنب، و10 حبات ملفوف، و5 حبات محاشي مشكلة، و5 حبات كبة، مع فتة درة العنب الصغيرة في علبة مرافقة. يُحضّر طازجاً يومياً ويُقدّم مع شرائح الليمون وحبات الرمان. ورق العنب والملفوف نصف كلاسيك ونصف سبايسي، ويمكنك طلبها كلها كلاسيك أو كلها سبايسي في ملاحظات الطلب.'],
+  ['بوكس العائلة المشكل','بوكس','بوكسات',60,80,'بوكس عائلي مشكل من درة العنب في علبة مقسمة: 20 حبة ورق عنب، و10 حبات ملفوف، و10 حبات محاشي مشكلة، و10 حبات كبة، مع فتة درة العنب الصغيرة في علبة مرافقة. مجموع الحبات 50 حبة، تُحضّر طازجة يومياً وتُقدّم مع شرائح الليمون وحبات الرمان. ورق العنب والملفوف نصف كلاسيك ونصف سبايسي، ويمكنك طلبها كلها كلاسيك أو كلها سبايسي في ملاحظات الطلب.'],
+  ['بوكس الجمعات المشكل','بوكس','بوكسات',61,150,'بوكس جمعات مشكل من درة العنب للمناسبات واللمات الكبيرة: 40 حبة ورق عنب، و20 حبة ملفوف، و20 حبة محاشي مشكلة، و20 حبة كبة، مع فتة درة العنب الصغيرة في علبة مرافقة. مجموع الحبات 100 حبة، تُحضّر طازجة يومياً وتُقدّم مع شرائح الليمون وحبات الرمان. ورق العنب والملفوف نصف كلاسيك ونصف سبايسي، ويمكنك طلبها كلها كلاسيك أو كلها سبايسي في ملاحظات الطلب.'],
+  ['بوكس المناسبات المشكل','بوكس','بوكسات',72,200,'أكبر بوكسات درة العنب المشكلة للمناسبات: 50 حبة ورق عنب، و30 حبة ملفوف، و25 حبة محاشي مشكلة، و20 حبة كبة، مع علبتين كبيرتين من فتة درة العنب في علب مرافقة. مجموع الحبات 125 حبة، تُحضّر طازجة يومياً وتُقدّم مع شرائح الليمون وحبات الرمان. ورق العنب والملفوف نصف كلاسيك ونصف سبايسي، ويمكنك طلبها كلها كلاسيك أو كلها سبايسي في ملاحظات الطلب.'],
 ];
 async function seedCatalog(db, orgId) {
+  // Owner-approved mixed-box names (2026-12-22): rename the same products
+  // in place (ids/order history preserved) instead of creating duplicates.
+  const RENAMES = [
+    ['بوكس اللمة 30 حبة', 'بوكس اللمة المشكل'],
+    ['بوكس العائلة 50 حبة', 'بوكس العائلة المشكل'],
+    ['بوكس الجمعات 100 حبة', 'بوكس الجمعات المشكل'],
+    ['بوكس المناسبات 125 حبة', 'بوكس المناسبات المشكل'],
+  ];
+  for (const [oldName, newName] of RENAMES)
+    await db.prepare(`UPDATE products SET name=?, updated_at=? WHERE org_id=? AND name=?
+      AND NOT EXISTS (SELECT 1 FROM products WHERE org_id=? AND name=?)`)
+      .run(newName, now(), orgId, oldName, orgId, newName);
   // ON CONFLICT DO NOTHING is valid on both SQLite and Postgres.
   const ins = db.prepare(`INSERT INTO products(org_id,name,unit,category,sort_order,active,reference_price,notes,created_at,updated_at)
     VALUES(?,?,?,?,?,1,?,?,?,?) ON CONFLICT DO NOTHING`);
@@ -101,7 +113,9 @@ const catalogReady=new WeakMap();
 async function ensureCatalog(db){
   if(!catalogReady.has(db)) catalogReady.set(db,(async()=>{
     const { orgId } = await ensureOrg(db);
-    const r = await db.prepare('SELECT COUNT(*) AS c FROM products WHERE org_id=?').get(orgId);
+    const names = CATALOG.map(([name]) => name);
+    const r = await db.prepare(`SELECT COUNT(*) AS c FROM products WHERE org_id=?
+      AND name IN (${names.map(() => '?').join(',')})`).get(orgId, ...names);
     if (Number(r.c) < CATALOG.length) await seedCatalog(db, orgId);
     return orgId;
   })().catch(e=>{ catalogReady.delete(db); throw e; }));

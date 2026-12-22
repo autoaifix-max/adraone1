@@ -83,7 +83,7 @@ test('prep order and store catalog: lab prep excludes branch items, store prices
   assert.equal(catalog.products.length,22);
   assert.equal(catalog.products.find(p=>p.category==='كبة').price,2);
   assert.equal(catalog.products.find(p=>p.category==='فتة').price,10);
-  assert.equal(catalog.products.find(p=>p.name==='بوكس العائلة 50 حبة').price,80);
+  assert.equal(catalog.products.find(p=>p.name==='بوكس العائلة المشكل').price,80);
   const html=fs.readFileSync(path.join(__dirname,'..','public','index.html'),'utf8');
   const app5=fs.readFileSync(path.join(__dirname,'..','public','app5.js'),'utf8');
   const app15=fs.readFileSync(path.join(__dirname,'..','public','app15.js'),'utf8');
