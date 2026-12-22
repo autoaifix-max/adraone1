@@ -58,8 +58,15 @@ const CATALOG = [
   ['بوكس ملفوف 30 حبة','بوكس','بوكسات',69,30,null],
   ['بوكس ملفوف 40 حبة','بوكس','بوكسات',70,40,null],
   ['بوكس ملفوف 80 حبة','بوكس','بوكسات',71,80,null],
-  ['بوكس العائلة 50 حبة','بوكس','بوكسات',60,80,null],
-  ['بوكس الجمعات 100 حبة','بوكس','بوكسات',61,150,null],
+  // Mixed boxes approved by owner 2026-12-22 (contents in notes, shown in
+  // store; grape/malfouf half classic half spicy, swappable via order note).
+  // Priced at the exact sum of component list prices; packaging cost is not
+  // included. Boxes are packed at branches (product-source), no component
+  // stock deduction exists, so contents travel as product notes to branch.
+  ['بوكس اللمة 30 حبة','بوكس','بوكسات',59,50,'30 حبة وفتة صغير: 10 ورق عنب + 10 ملفوف + 5 محاشي مشكلة + 5 كبة + فتة صغير. ورق العنب والملفوف نصف كلاسيك ونصف سبايسي، وقابلان للتبديل بملاحظة الطلب.'],
+  ['بوكس العائلة 50 حبة','بوكس','بوكسات',60,80,'50 حبة وفتة صغير: 20 ورق عنب + 10 ملفوف + 10 محاشي مشكلة + 10 كبة + فتة صغير. ورق العنب والملفوف نصف كلاسيك ونصف سبايسي، وقابلان للتبديل بملاحظة الطلب.'],
+  ['بوكس الجمعات 100 حبة','بوكس','بوكسات',61,150,'100 حبة وفتة صغير: 40 ورق عنب + 20 ملفوف + 20 محاشي مشكلة + 20 كبة + فتة صغير. ورق العنب والملفوف نصف كلاسيك ونصف سبايسي، وقابلان للتبديل بملاحظة الطلب.'],
+  ['بوكس المناسبات 125 حبة','بوكس','بوكسات',72,200,'125 حبة وفتتان كبيرتان: 50 ورق عنب + 30 ملفوف + 25 محاشي مشكلة + 20 كبة + فتتان كبيرتان. ورق العنب والملفوف نصف كلاسيك ونصف سبايسي، وقابلان للتبديل بملاحظة الطلب.'],
 ];
 async function seedCatalog(db, orgId) {
   // ON CONFLICT DO NOTHING is valid on both SQLite and Postgres.
@@ -70,6 +77,14 @@ async function seedCatalog(db, orgId) {
   const results = await Promise.all(CATALOG.map(([name, unit, category, sort, price, notes]) =>
     ins.run(orgId, name, unit, category, sort, price, notes, now(), now())));
   const added = results.reduce((a, r) => a + Number(r.changes), 0);
+  // Owner-approved mixed-box contents (2026-12-22): fill/update notes for
+  // boxes that already existed without contents. Runs only from seed paths
+  // (fresh DB or ensureCatalog finding fewer products than CATALOG), so a
+  // later admin edit of the description is not overwritten on every request.
+  const updNotes = db.prepare(`UPDATE products SET notes=?, updated_at=?
+    WHERE org_id=? AND name=? AND category='بوكسات' AND (notes IS NULL OR notes<>?)`);
+  await Promise.all(CATALOG.filter(([, , category, , , notes]) => category === 'بوكسات' && notes)
+    .map(([name, , , , , notes]) => updNotes.run(notes, now(), orgId, name, notes)));
   // Owner-confirmed piece price (2026-12-19) for catalogs seeded before it:
   // fill only where still unknown, never overwrite an admin-set price.
   await db.prepare(`UPDATE products SET reference_price=1, updated_at=?
@@ -81,7 +96,7 @@ async function seedCatalog(db, orgId) {
 const catalogReady=new WeakMap();
 /** Seed the catalog only when it is actually missing: one COUNT query per
  * process, then process memory. The store catalog endpoint used to run the
- * full seed (20 inserts + update, each a Neon round-trip) on EVERY request,
+ * full seed (catalog inserts + updates, each a Neon round-trip) on EVERY request,
  * which made the catalog take ~3.1s. */
 async function ensureCatalog(db){
   if(!catalogReady.has(db)) catalogReady.set(db,(async()=>{

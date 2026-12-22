@@ -46,8 +46,8 @@ test('launch first-day: one branch checklist, courier link, Groq, costs x/y, own
   assert.equal(view.items.find(i => i.key === 'store_confirmed').done, false);
   assert.equal(view.items.find(i => i.key === 'delivery_fees').done, true); // approved 2026-12-20
   assert.equal(view.items.find(i => i.key === 'branch_coordinates').done, true);
-  assert.match(view.items.find(i => i.key === 'product_costs').detail, /0 من 20/);
-  assert.ok(view.links.store === '/store' && view.actual.active_products === 20);
+  assert.match(view.items.find(i => i.key === 'product_costs').detail, /0 من 22/);
+  assert.ok(view.links.store === '/store' && view.actual.active_products === 22);
   await assert.rejects(() => launch.firstDay(db, mgr, { branch_id: branch.id, env: {} }), /عليا/);
   await assert.rejects(() => launch.firstDay(db, owner, { branch_id: 99999, env: {} }), /فرع غير موجود/);
 
@@ -81,8 +81,8 @@ test('launch first-day: one branch checklist, courier link, Groq, costs x/y, own
   const ing = await modern.upsertIngredient(db, owner, { name: 'لحم إطلاق', unit: 'كجم', unit_cost: 40 });
   await modern.setRecipe(db, owner, { product_id: classic.id, lines: [{ ingredient_id: ing.id, qty: 0.01 }] });
   view = await launch.firstDay(db, owner, { branch_id: branch.id, env: {} });
-  assert.equal(view.costs.complete, 2); assert.equal(view.costs.total, 20);
-  assert.match(view.items.find(i => i.key === 'product_costs').detail, /2 من 20/);
+  assert.equal(view.costs.complete, 2); assert.equal(view.costs.total, 22);
+  assert.match(view.items.find(i => i.key === 'product_costs').detail, /2 من 22/);
 
   // Confirm: owner only, explicit true, per branch.
   await assert.rejects(() => launch.confirmFirstDayStore(db, mgr,

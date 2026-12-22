@@ -80,7 +80,7 @@ test('prep order and store catalog: lab prep excludes branch items, store prices
   assert.ok(prep.lines.every(l=>['ورق عنب','ملفوف','محاشي'].includes(
     products.find(p=>p.id===l.product_id).category)));
   const catalog=await ops.storeCatalog(db);
-  assert.equal(catalog.products.length,20);
+  assert.equal(catalog.products.length,22);
   assert.equal(catalog.products.find(p=>p.category==='كبة').price,2);
   assert.equal(catalog.products.find(p=>p.category==='فتة').price,10);
   assert.equal(catalog.products.find(p=>p.name==='بوكس العائلة 50 حبة').price,80);

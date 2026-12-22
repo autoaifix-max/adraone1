@@ -31,7 +31,7 @@ test('Riyadh branch: seeded once, owner linked, Unaizah manager isolated, owner 
   assert.equal(cat.whatsapp_number,''); // Unaizah/global number unchanged by Riyadh branch contact
   assert.match(cat.delivery_by_branch[riyadh.id].policy_label,/داخل الرياض/);
   assert.match(cat.delivery_by_branch[branches[0].id].policy_label,/داخل عنيزة/);
-  assert.equal(cat.products.length,20);
+  assert.equal(cat.products.length,22);
   await db.close();
 });
 
