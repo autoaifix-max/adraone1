@@ -510,7 +510,7 @@ async function storeCatalog(db,slug=null) {
     gates[b.id]=await fieldBest.branchGate(db,oid,b.id).catch(()=>null);}));
   return { branches:openBranches.map(b=>{const h=branchHours(settings,b.id);
       const label=String(b.name_ar||'').replace(new RegExp(`^${b.city}\\s*[—-]\\s*`),'');
-      return {...b,...h,display_name:`${b.city} — ${label}`,branch_label:label,
+      return {...b,...h,display_name: label === b.city ? b.city : `${b.city} — ${label}`,branch_label:label,
       coords_missing:h.lat===null,coords_note:h.lat===null?'إحداثيات الفرع غير مدخلة — تُدخل من الإدارة ولا تُخترع':null,
       gate:gates[b.id],order_allowed:gates[b.id]?gates[b.id].allowed:true,
       day_status:availability[b.id].status,availability_known:availability[b.id].known};}),
