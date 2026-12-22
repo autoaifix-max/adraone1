@@ -37,6 +37,7 @@ const x20Store = require('./x20-store');
 const x20Courier = require('./x20-courier');
 const x20Lab = require('./x20-lab');
 const fieldBest = require('./field-best');
+const ideas15 = require('./ideas15');
 const { toCsv, toXlsx, toCsvRows, toXlsxRows } = require('./exporter');
 const { backupDb, verifyBackup, POSTGRES_BACKUP_MSG } = require('./backup');
 const { createLoginLimiter } = require('./ratelimit');
@@ -324,6 +325,34 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
           coupon_code: body.coupon_code || null, channel: 'store',
           org_id: (await ops.orgBySlug(db, body.restaurant_slug||null))?.id || null,
           items: profile.last_order.items.map(i => ({ product_id: i.product_id, qty: i.qty })) });
+        limiter.recordSuccess(key);
+        return send(res, 201, r, undefined, {}, env);
+      }
+
+
+      /* ---- ideas15 public customer surfaces (no login) ---- */
+      if (url.pathname.startsWith('/api/store/ideas/') && req.method === 'POST') {
+        const key = `${clientIp(req, env)}|store-ideas`;
+        const gate = limiter.check(key);
+        if (!gate.allowed) return send(res, 429, { error: 'طلبات كثيرة؛ انتظر ثم حاول مجدداً' }, undefined, {}, env);
+        const body = await json(req);
+        const oid = (await ops.orgBySlug(db, body.restaurant_slug||null))?.id;
+        if (!oid) return send(res, 404, { error: 'متجر غير موجود' }, undefined, {}, env);
+        const seg = url.pathname.split('/')[4];
+        const subM = url.pathname.match(/^\/api\/store\/ideas\/subscriptions\/(\d+)\/manage$/);
+        let r;
+        if (seg==='subscriptions' && subM) r = await ideas15.manageSubscription(db, oid, Number(subM[1]), body);
+        else if (seg==='subscriptions') r = await ideas15.createSubscription(db, oid, body);
+        else if (seg==='occasions') r = await ideas15.createOccasionBooking(db, oid, body);
+        else if (seg==='gifts' && url.pathname.endsWith('/redeem')) r = await ideas15.redeemGift(db, oid, body);
+        else if (seg==='gifts') r = await ideas15.createGift(db, oid, body);
+        else if (seg==='taste' && url.pathname.endsWith('/delete')) r = await ideas15.deleteTaste(db, oid, body.phone);
+        else if (seg==='taste' && url.pathname.endsWith('/get')) r = await ideas15.getTaste(db, oid, body.phone);
+        else if (seg==='taste') r = await ideas15.saveTaste(db, oid, body);
+        else if (seg==='item-rating') r = await ideas15.rateItem(db, oid, body);
+        else if (seg==='delivery-quote') r = await ideas15.deliveryQuote(db, oid, body);
+        else if (seg==='batching-accept') r = await ideas15.acceptBatching(db, oid, body);
+        else return send(res,404,{error:'مسار أفكار غير موجود'},undefined,{},env);
         limiter.recordSuccess(key);
         return send(res, 201, r, undefined, {}, env);
       }
@@ -1411,6 +1440,61 @@ function createHandler({ db, env = process.env, limiter = createLoginLimiter() }
           if (seg==='qr' && req.method==='GET')
             return send(res,200,await fieldBest.branchQr(db,user.org_id),undefined,{},env);
           return send(res,404,{error:'مسار أفضل المجال غير موجود'},undefined,{},env);
+        }
+
+        /* ---- Ideas 15 (2026-12-22) ---- */
+        if (url.pathname.startsWith('/api/ideas/')) {
+          const seg=url.pathname.split('/')[3];
+          const idM=url.pathname.match(/^\/api\/ideas\/[a-z-]+\/(\d+)\/(\w[\w-]*)$/);
+          if (seg==='board' && req.method==='GET')
+            return send(res,200,await ideas15.board(db,user,env),undefined,{},env);
+          if (seg==='config' && req.method==='GET')
+            return send(res,200,await ideas15.getConfig(db,user.org_id),undefined,{},env);
+          if (seg==='config' && req.method==='POST')
+            return send(res,200,await ideas15.setConfig(db,user,await json(req)),undefined,{},env);
+          if (seg==='subscriptions' && url.pathname.endsWith('/generate') && req.method==='POST')
+            return send(res,200,await ideas15.generateSubscriptionDrafts(db,user,await json(req)),undefined,{},env);
+          if (seg==='subscription-drafts' && idM && req.method==='POST')
+            return send(res,200,await ideas15.approveSubscriptionDraft(db,user,Number(idM[1])),undefined,{},env);
+          if (seg==='occasions' && idM && req.method==='POST')
+            return send(res,200,await ideas15.confirmOccasionBooking(db,user,Number(idM[1])),undefined,{},env);
+          if (seg==='companies' && req.method==='POST' && !idM)
+            return send(res,201,await ideas15.createCompany(db,user,await json(req)),undefined,{},env);
+          if (seg==='company-orders' && req.method==='POST')
+            return send(res,201,await ideas15.recordCompanyOrder(db,user,await json(req)),undefined,{},env);
+          if (seg==='companies' && idM && req.method==='GET')
+            return send(res,200,await ideas15.companyStatement(db,user,Number(idM[1]),q.period),undefined,{},env);
+          if (seg==='quiet' && req.method==='GET')
+            return send(res,200,await ideas15.quietHours(db,user.org_id,{branch_id:q.branch_id?Number(q.branch_id):null}),undefined,{},env);
+          if (seg==='quiet-offers' && req.method==='POST' && !idM)
+            return send(res,201,await ideas15.createQuietOffer(db,user,await json(req)),undefined,{},env);
+          if (seg==='quiet-offers' && idM && req.method==='POST')
+            return send(res,200,await ideas15.approveQuietOffer(db,user,Number(idM[1]),await json(req)),undefined,{},env);
+          if (seg==='forecast' && req.method==='GET')
+            return send(res,200,await ideas15.forecastFactors(db,user,{date:q.date||undefined}),undefined,{},env);
+          if (seg==='batching' && req.method==='GET')
+            return send(res,200,await ideas15.batchingCandidates(db,user),undefined,{},env);
+          if (seg==='cash-leak' && req.method==='GET')
+            return send(res,200,await ideas15.cashLeak(db,user,{days:Number(q.days||14)}),undefined,{},env);
+          if (seg==='group-buys' && req.method==='POST' && !idM)
+            return send(res,201,await ideas15.createGroupBuy(db,user,await json(req)),undefined,{},env);
+          if (seg==='group-quotes' && req.method==='POST')
+            return send(res,201,await ideas15.addGroupQuote(db,user,await json(req)),undefined,{},env);
+          if (seg==='group-buys' && idM && req.method==='POST')
+            return send(res,200,await ideas15.approveGroupBuy(db,user,Number(idM[1]),await json(req)),undefined,{},env);
+          if (seg==='ratings' && req.method==='GET')
+            return send(res,200,await ideas15.itemRatingSummary(db,user),undefined,{},env);
+          if (seg==='compensations' && req.method==='POST' && !idM)
+            return send(res,201,await ideas15.createCompensation(db,user,await json(req)),undefined,{},env);
+          if (seg==='compensations' && idM && req.method==='POST')
+            return send(res,200,await ideas15.approveCompensation(db,user,Number(idM[1]),await json(req)),undefined,{},env);
+          if (seg==='trials' && req.method==='POST' && !idM)
+            return send(res,201,await ideas15.createTrial(db,user,await json(req)),undefined,{},env);
+          if (seg==='trials' && idM && req.method==='POST')
+            return send(res,200,await ideas15.startTrial(db,user,Number(idM[1])),undefined,{},env);
+          if (seg==='marketplace' && req.method==='GET')
+            return send(res,200,await ideas15.marketplace(db,user.org_id,env),undefined,{},env);
+          return send(res,404,{error:'مسار أفكار أدرى غير موجود'},undefined,{},env);
         }
         return send(res, 404, { error: 'غير موجود' }, undefined, {}, env);
       }
